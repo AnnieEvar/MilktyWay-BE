@@ -23,7 +23,9 @@ export function menuProduct(ctx: CatalogContext, product: Product) {
     }));
   const available = variants.filter((variant) => variant.isAvailable && variant.priceVnd !== null);
   const priced = variants.filter((variant) => variant.priceVnd !== null);
-  const priceFromVnd = Math.min(...(available.length ? available : priced).map((v) => v.priceVnd as number));
+  const priceFromVnd = Math.min(
+    ...(available.length ? available : priced).map((v) => v.priceVnd as number),
+  );
 
   const optionGroups = [...product.optionGroups]
     .sort((a, b) => a.sortOrder - b.sortOrder)
@@ -84,7 +86,9 @@ export function menuProduct(ctx: CatalogContext, product: Product) {
 /** ACTIVE products of active categories, ordered for display. */
 export function menuProducts(ctx: CatalogContext) {
   return [...ctx.products.values()]
-    .filter((product) => product.status === "ACTIVE" && ctx.categories.get(product.categoryId)?.isActive)
+    .filter(
+      (product) => product.status === "ACTIVE" && ctx.categories.get(product.categoryId)?.isActive,
+    )
     .sort((a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code))
     .map((product) => menuProduct(ctx, product));
 }
@@ -103,7 +107,12 @@ export function menuOptionGroups(ctx: CatalogContext) {
       values: [...ctx.values.values()]
         .filter((value) => value.optionGroupId === group.id && value.isActive)
         .sort((a, b) => a.sortOrder - b.sortOrder)
-        .map((value) => ({ id: value.id, code: value.code, name: value.name, sortOrder: value.sortOrder })),
+        .map((value) => ({
+          id: value.id,
+          code: value.code,
+          name: value.name,
+          sortOrder: value.sortOrder,
+        })),
     }));
 }
 
@@ -111,5 +120,10 @@ export function menuCategories(ctx: CatalogContext) {
   return [...ctx.categories.values()]
     .filter((category) => category.isActive)
     .sort((a, b) => a.sortOrder - b.sortOrder)
-    .map((category) => ({ id: category.id, code: category.code, name: category.name, sortOrder: category.sortOrder }));
+    .map((category) => ({
+      id: category.id,
+      code: category.code,
+      name: category.name,
+      sortOrder: category.sortOrder,
+    }));
 }

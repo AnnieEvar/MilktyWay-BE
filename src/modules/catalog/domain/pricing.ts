@@ -76,10 +76,15 @@ export function buildCatalogContext(data: CatalogData, at: Date): CatalogContext
   };
 }
 
-export const isPricedKind = (group: OptionGroup) => group.kind === "TOPPING" || group.kind === "OTHER";
+export const isPricedKind = (group: OptionGroup) =>
+  group.kind === "TOPPING" || group.kind === "OTHER";
 
 /** Price of a value for a product; sugar/ice are always free (BR-07). */
-export function optionPriceFor(ctx: CatalogContext, product: Product, value: OptionValue): number | null {
+export function optionPriceFor(
+  ctx: CatalogContext,
+  product: Product,
+  value: OptionValue,
+): number | null {
   const group = ctx.groups.get(value.optionGroupId);
   if (!group || !isPricedKind(group)) return 0;
   return ctx.prices.optionPrice(value.id, product.id);
@@ -89,7 +94,8 @@ export function optionPriceFor(ctx: CatalogContext, product: Product, value: Opt
 // Availability (BR-09)
 // ---------------------------------------------------------------------------
 
-export type ProductUnavailableReason = "LOCKED" | "VARIANTS_UNAVAILABLE" | "COMPONENT_UNAVAILABLE" | "PRICE_MISSING";
+export type ProductUnavailableReason =
+  "LOCKED" | "VARIANTS_UNAVAILABLE" | "COMPONENT_UNAVAILABLE" | "PRICE_MISSING";
 export type VariantUnavailableReason =
   | "PRODUCT_UNAVAILABLE"
   | "VARIANT_INACTIVE"
@@ -121,20 +127,25 @@ export function variantUnavailableReason(
     for (const component of product.comboItems) {
       const entry = ctx.variants.get(component.variantId);
       if (!entry || entry.product.type === "COMBO") return "COMPONENT_UNAVAILABLE";
-      if (variantUnavailableReason(ctx, entry.product, entry.variant, depth + 1) !== null) return "COMPONENT_UNAVAILABLE";
+      if (variantUnavailableReason(ctx, entry.product, entry.variant, depth + 1) !== null)
+        return "COMPONENT_UNAVAILABLE";
     }
   }
   return null;
 }
 
-export function productUnavailableReason(ctx: CatalogContext, product: Product): ProductUnavailableReason | null {
+export function productUnavailableReason(
+  ctx: CatalogContext,
+  product: Product,
+): ProductUnavailableReason | null {
   if (ctx.locks.productIds.has(product.id)) return "LOCKED";
   const reasons = product.variants
     .filter((variant) => variant.isActive)
     .map((variant) => variantUnavailableReason(ctx, product, variant));
   if (reasons.some((reason) => reason === null)) return null;
   if (reasons.includes("COMPONENT_UNAVAILABLE")) return "COMPONENT_UNAVAILABLE";
-  if (reasons.length > 0 && reasons.every((reason) => reason === "PRICE_MISSING")) return "PRICE_MISSING";
+  if (reasons.length > 0 && reasons.every((reason) => reason === "PRICE_MISSING"))
+    return "PRICE_MISSING";
   return "VARIANTS_UNAVAILABLE";
 }
 
@@ -207,22 +218,35 @@ export function resolveSelection(
 ): { selected: SelectedOption[]; errors: LineError[] } {
   const errors: LineError[] = [];
   const configs = new Map(product.optionGroups.map((config) => [config.optionGroupId, config]));
-  const allowed = new Set(product.optionGroups.flatMap((config) => config.values.map((v) => v.optionValueId)));
+  const allowed = new Set(
+    product.optionGroups.flatMap((config) => config.values.map((v) => v.optionValueId)),
+  );
 
   const merged = new Map<string, number>();
   for (const option of requested)
-    merged.set(option.optionValueId, (merged.get(option.optionValueId) ?? 0) + (option.quantity ?? 1));
+    merged.set(
+      option.optionValueId,
+      (merged.get(option.optionValueId) ?? 0) + (option.quantity ?? 1),
+    );
 
   const byGroup = new Map<string, SelectedOption[]>();
   for (const [optionValueId, quantity] of merged) {
     const value = ctx.values.get(optionValueId);
     const group = value ? ctx.groups.get(value.optionGroupId) : undefined;
     const config = value ? configs.get(value.optionGroupId) : undefined;
-    if (!value || !group || !config || !allowed.has(optionValueId) || !value.isActive || !group.isActive) {
+    if (
+      !value ||
+      !group ||
+      !config ||
+      !allowed.has(optionValueId) ||
+      !value.isActive ||
+      !group.isActive
+    ) {
       errors.push(lineError("CA_OPTION_NOT_ALLOWED", optionValueId));
       continue;
     }
-    if (ctx.locks.optionValueIds.has(optionValueId)) errors.push(lineError("CA_OPTION_UNAVAILABLE", optionValueId));
+    if (ctx.locks.optionValueIds.has(optionValueId))
+      errors.push(lineError("CA_OPTION_UNAVAILABLE", optionValueId));
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > config.maxQuantityPerValue)
       errors.push(lineError("CA_OPTION_LIMIT_EXCEEDED", optionValueId));
     const list = byGroup.get(group.id) ?? [];
@@ -240,7 +264,8 @@ export function resolveSelection(
       const fallback = config.values.find((v) => v.isDefault);
       const value = fallback ? ctx.values.get(fallback.optionValueId) : undefined;
       if (value) {
-        if (!isOptionValueAvailable(ctx, value)) errors.push(lineError("CA_OPTION_UNAVAILABLE", value.id));
+        if (!isOptionValueAvailable(ctx, value))
+          errors.push(lineError("CA_OPTION_UNAVAILABLE", value.id));
         chosen = [{ group, config, value, quantity: 1, isDefaultApplied: true }];
       }
     }
@@ -305,8 +330,10 @@ export function priceLine(ctx: CatalogContext, line: QuoteLineInput, index: numb
   if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 999)
     errors.push(lineError("CA_QUANTITY_INVALID"));
   const reason = variantUnavailableReason(ctx, product, variant);
-  if (reason === "PRODUCT_UNAVAILABLE" || reason === "COMPONENT_UNAVAILABLE") errors.push(lineError("CA_PRODUCT_UNAVAILABLE"));
-  else if (reason === "VARIANT_INACTIVE" || reason === "VARIANT_LOCKED") errors.push(lineError("CA_VARIANT_UNAVAILABLE"));
+  if (reason === "PRODUCT_UNAVAILABLE" || reason === "COMPONENT_UNAVAILABLE")
+    errors.push(lineError("CA_PRODUCT_UNAVAILABLE"));
+  else if (reason === "VARIANT_INACTIVE" || reason === "VARIANT_LOCKED")
+    errors.push(lineError("CA_VARIANT_UNAVAILABLE"));
 
   const selection = resolveSelection(ctx, product, line.options);
   errors.push(...selection.errors);
@@ -330,10 +357,12 @@ export function priceLine(ctx: CatalogContext, line: QuoteLineInput, index: numb
     });
   }
 
-  if (errors.length > 0 || basePrice === null) return { ...invalid(errors), quantity: line.quantity };
+  if (errors.length > 0 || basePrice === null)
+    return { ...invalid(errors), quantity: line.quantity };
 
   const unitPriceVnd = basePrice + optionsTotal;
-  const priceChanged = line.clientUnitPriceVnd !== undefined && line.clientUnitPriceVnd !== unitPriceVnd;
+  const priceChanged =
+    line.clientUnitPriceVnd !== undefined && line.clientUnitPriceVnd !== unitPriceVnd;
   return {
     index,
     status: "OK",
@@ -373,7 +402,10 @@ export function priceLines(ctx: CatalogContext, lines: readonly QuoteLineInput[]
   const priced = lines.map((line, index) => priceLine(ctx, line, index));
   return {
     isValid: priced.every((line) => line.status === "OK"),
-    subtotalVnd: priced.reduce((sum, line) => sum + (line.status === "OK" ? (line.lineTotalVnd ?? 0) : 0), 0),
+    subtotalVnd: priced.reduce(
+      (sum, line) => sum + (line.status === "OK" ? (line.lineTotalVnd ?? 0) : 0),
+      0,
+    ),
     lines: priced,
   };
 }

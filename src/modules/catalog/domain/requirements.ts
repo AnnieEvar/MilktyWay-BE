@@ -1,5 +1,10 @@
 import { fromMilli, type ApprovedRecipe, type RecipeLine } from "./catalog.js";
-import { resolveSelection, type CatalogContext, type LineError, type QuoteLineInput } from "./pricing.js";
+import {
+  resolveSelection,
+  type CatalogContext,
+  type LineError,
+  type QuoteLineInput,
+} from "./pricing.js";
 
 export interface RequirementItem {
   inventoryItemId: string;
@@ -40,32 +45,57 @@ const scaled = (quantityMilli: number, factorMilli: number, servings: number) =>
   Math.round((quantityMilli * factorMilli * servings) / 1000);
 
 /** Ingredient requirements for order lines (BR-14). */
-export function computeRequirements(ctx: CatalogContext, recipes: RecipeBook, lines: readonly QuoteLineInput[]) {
+export function computeRequirements(
+  ctx: CatalogContext,
+  recipes: RecipeBook,
+  lines: readonly QuoteLineInput[],
+) {
   const grand: Totals = new Map();
   const results = lines.map((input, index) => {
     const entry = ctx.variants.get(input.variantId);
-    const errors: (LineError | { code: "CA_RECIPE_NOT_FOUND"; message: string; variantId?: string; optionValueId?: string })[] = [];
+    const errors: (
+      | LineError
+      | { code: "CA_RECIPE_NOT_FOUND"; message: string; variantId?: string; optionValueId?: string }
+    )[] = [];
     if (!entry)
-      return { index, sku: null, quantity: input.quantity, recipeIds: [], steps: [], items: [], errors: [{ code: "CA_VARIANT_NOT_FOUND" as const, message: "Món hoặc size không tồn tại." }] };
+      return {
+        index,
+        sku: null,
+        quantity: input.quantity,
+        recipeIds: [],
+        steps: [],
+        items: [],
+        errors: [
+          { code: "CA_VARIANT_NOT_FOUND" as const, message: "Món hoặc size không tồn tại." },
+        ],
+      };
     const { product, variant } = entry;
     const selection = resolveSelection(ctx, product, input.options);
     errors.push(...selection.errors.filter((error) => error.code !== "CA_OPTION_UNAVAILABLE"));
     const factors = new Map<string, number>();
     for (const option of selection.selected)
-      if (option.value.recipeFactorMilli !== null) factors.set(option.group.kind, option.value.recipeFactorMilli);
+      if (option.value.recipeFactorMilli !== null)
+        factors.set(option.group.kind, option.value.recipeFactorMilli);
 
     const totals: Totals = new Map();
     const recipeIds: string[] = [];
     let steps: string[] = [];
     const drinks =
       product.type === "COMBO"
-        ? product.comboItems.map((component) => ({ variantId: component.variantId, servings: component.quantity * input.quantity }))
+        ? product.comboItems.map((component) => ({
+            variantId: component.variantId,
+            servings: component.quantity * input.quantity,
+          }))
         : [{ variantId: variant.id, servings: input.quantity }];
     for (const drink of drinks) {
       const recipe = recipes.forVariant(drink.variantId);
       if (!recipe) {
         if (product.type !== "FOOD")
-          errors.push({ code: "CA_RECIPE_NOT_FOUND", message: "Món chưa có công thức đã duyệt.", variantId: drink.variantId });
+          errors.push({
+            code: "CA_RECIPE_NOT_FOUND",
+            message: "Món chưa có công thức đã duyệt.",
+            variantId: drink.variantId,
+          });
         continue;
       }
       recipeIds.push(recipe.id);
@@ -79,14 +109,27 @@ export function computeRequirements(ctx: CatalogContext, recipes: RecipeBook, li
       if (option.group.kind !== "TOPPING") continue;
       const recipe = recipes.forOptionValue(option.value.id);
       if (!recipe) {
-        errors.push({ code: "CA_RECIPE_NOT_FOUND", message: "Topping chưa có công thức đã duyệt.", optionValueId: option.value.id });
+        errors.push({
+          code: "CA_RECIPE_NOT_FOUND",
+          message: "Topping chưa có công thức đã duyệt.",
+          optionValueId: option.value.id,
+        });
         continue;
       }
       recipeIds.push(recipe.id);
-      for (const line of recipe.items) add(totals, line, scaled(line.quantityMilli, 1000, option.quantity * input.quantity));
+      for (const line of recipe.items)
+        add(totals, line, scaled(line.quantityMilli, 1000, option.quantity * input.quantity));
     }
     for (const value of totals.values()) add(grand, value.line, value.milli);
-    return { index, sku: variant.sku, quantity: input.quantity, recipeIds, steps, items: toItems(totals), errors };
+    return {
+      index,
+      sku: variant.sku,
+      quantity: input.quantity,
+      recipeIds,
+      steps,
+      items: toItems(totals),
+      errors,
+    };
   });
   return { lines: results, totals: toItems(grand) };
 }

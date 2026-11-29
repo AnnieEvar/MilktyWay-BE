@@ -104,25 +104,173 @@ interface DrinkSeed {
 const img = (id: string) =>
   `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=720&q=85`;
 const DRINKS: DrinkSeed[] = [
-  { code: "TS01", name: "Trà sữa trân châu", category: "milk-tea", priceM: 39000, tags: ["BEST_SELLER"], featuredRank: 1, description: "Trà đậm vị kết hợp sữa tươi béo nhẹ và trân châu dai mềm.", image: img("1558857563-b371033873b8"), teaBase: "BTP-001", flavour: null },
-  { code: "TS02", name: "Trà sữa ô long", category: "milk-tea", priceM: 39000, tags: [], featuredRank: 2, description: "Hương ô long rang thơm dịu, hậu vị thanh.", image: img("1544145945-f90425340c7e"), teaBase: "BTP-002", flavour: null },
-  { code: "TS03", name: "Trà sữa matcha", category: "milk-tea", priceM: 45000, tags: ["FAVORITE"], featuredRank: null, description: "Matcha thơm dịu, cân bằng cùng sữa.", image: img("1515823064-d6e0c04616a7"), teaBase: "BTP-001", flavour: "NL-003" },
-  { code: "TS04", name: "Trà sữa khoai môn", category: "milk-tea", priceM: 42000, tags: [], featuredRank: null, description: "Vị khoai môn bùi béo, ngọt dịu.", image: img("1572490122747-3968b75cc699"), teaBase: "BTP-001", flavour: "NL-004" },
-  { code: "TS05", name: "Trà sữa chocolate", category: "milk-tea", priceM: 42000, tags: [], featuredRank: null, description: "Chocolate thơm đậm, dành cho tín đồ vị cacao.", image: img("1577805947697-89e18249d767"), teaBase: "BTP-001", flavour: "NL-005" },
-  { code: "TS06", name: "Trà sữa đường đen", category: "milk-tea", priceM: 45000, tags: [], featuredRank: null, description: "Đường đen caramel thơm cùng sữa tươi.", image: img("1525385133512-2f3bdd039054"), teaBase: "BTP-001", flavour: "NL-006" },
-  { code: "TT01", name: "Trà đào", category: "fruit-tea", priceM: 35000, tags: ["REFRESHING"], featuredRank: 3, description: "Trà thanh mát với hương đào dịu nhẹ.", image: img("1556679343-c7306c1976bc"), teaBase: "BTP-001", flavour: "NL-007" },
-  { code: "TT02", name: "Trà vải", category: "fruit-tea", priceM: 35000, tags: [], featuredRank: 4, description: "Vị vải ngọt thanh và hương trà nhẹ.", image: img("1544145945-f90425340c7e"), teaBase: "BTP-001", flavour: "NL-008" },
-  { code: "TT03", name: "Trà chanh dây", category: "fruit-tea", priceM: 35000, tags: [], featuredRank: null, description: "Chua ngọt tự nhiên, sảng khoái.", image: img("1513558161293-cfaf765edfd4"), teaBase: "BTP-001", flavour: "NL-009" },
-  { code: "TT04", name: "Trà xoài", category: "fruit-tea", priceM: 39000, tags: [], featuredRank: 5, description: "Xoài thơm ngọt kết hợp trà thanh.", image: img("1546173159-315724a31696"), teaBase: "BTP-001", flavour: "NL-010" },
-  { code: "MM01", name: "Trà dâu hibiscus", category: "seasonal", priceM: 42000, tags: ["SEASONAL"], featuredRank: null, description: "Hibiscus chua nhẹ cùng vị dâu.", image: img("1499636136210-6f4ee915583e"), teaBase: "BTP-003", flavour: "NL-011" },
-  { code: "MM02", name: "Trà sen nhãn", category: "seasonal", priceM: 45000, tags: ["SEASONAL"], featuredRank: null, description: "Hương sen thanh tao kết hợp nhãn.", image: img("1547595628-c61a29f496f0"), teaBase: "BTP-004", flavour: "NL-012" },
+  {
+    code: "TS01",
+    name: "Trà sữa trân châu",
+    category: "milk-tea",
+    priceM: 39000,
+    tags: ["BEST_SELLER"],
+    featuredRank: 1,
+    description: "Trà đậm vị kết hợp sữa tươi béo nhẹ và trân châu dai mềm.",
+    image: img("1558857563-b371033873b8"),
+    teaBase: "BTP-001",
+    flavour: null,
+  },
+  {
+    code: "TS02",
+    name: "Trà sữa ô long",
+    category: "milk-tea",
+    priceM: 39000,
+    tags: [],
+    featuredRank: 2,
+    description: "Hương ô long rang thơm dịu, hậu vị thanh.",
+    image: img("1544145945-f90425340c7e"),
+    teaBase: "BTP-002",
+    flavour: null,
+  },
+  {
+    code: "TS03",
+    name: "Trà sữa matcha",
+    category: "milk-tea",
+    priceM: 45000,
+    tags: ["FAVORITE"],
+    featuredRank: null,
+    description: "Matcha thơm dịu, cân bằng cùng sữa.",
+    image: img("1515823064-d6e0c04616a7"),
+    teaBase: "BTP-001",
+    flavour: "NL-003",
+  },
+  {
+    code: "TS04",
+    name: "Trà sữa khoai môn",
+    category: "milk-tea",
+    priceM: 42000,
+    tags: [],
+    featuredRank: null,
+    description: "Vị khoai môn bùi béo, ngọt dịu.",
+    image: img("1572490122747-3968b75cc699"),
+    teaBase: "BTP-001",
+    flavour: "NL-004",
+  },
+  {
+    code: "TS05",
+    name: "Trà sữa chocolate",
+    category: "milk-tea",
+    priceM: 42000,
+    tags: [],
+    featuredRank: null,
+    description: "Chocolate thơm đậm, dành cho tín đồ vị cacao.",
+    image: img("1577805947697-89e18249d767"),
+    teaBase: "BTP-001",
+    flavour: "NL-005",
+  },
+  {
+    code: "TS06",
+    name: "Trà sữa đường đen",
+    category: "milk-tea",
+    priceM: 45000,
+    tags: [],
+    featuredRank: null,
+    description: "Đường đen caramel thơm cùng sữa tươi.",
+    image: img("1525385133512-2f3bdd039054"),
+    teaBase: "BTP-001",
+    flavour: "NL-006",
+  },
+  {
+    code: "TT01",
+    name: "Trà đào",
+    category: "fruit-tea",
+    priceM: 35000,
+    tags: ["REFRESHING"],
+    featuredRank: 3,
+    description: "Trà thanh mát với hương đào dịu nhẹ.",
+    image: img("1556679343-c7306c1976bc"),
+    teaBase: "BTP-001",
+    flavour: "NL-007",
+  },
+  {
+    code: "TT02",
+    name: "Trà vải",
+    category: "fruit-tea",
+    priceM: 35000,
+    tags: [],
+    featuredRank: 4,
+    description: "Vị vải ngọt thanh và hương trà nhẹ.",
+    image: img("1544145945-f90425340c7e"),
+    teaBase: "BTP-001",
+    flavour: "NL-008",
+  },
+  {
+    code: "TT03",
+    name: "Trà chanh dây",
+    category: "fruit-tea",
+    priceM: 35000,
+    tags: [],
+    featuredRank: null,
+    description: "Chua ngọt tự nhiên, sảng khoái.",
+    image: img("1513558161293-cfaf765edfd4"),
+    teaBase: "BTP-001",
+    flavour: "NL-009",
+  },
+  {
+    code: "TT04",
+    name: "Trà xoài",
+    category: "fruit-tea",
+    priceM: 39000,
+    tags: [],
+    featuredRank: 5,
+    description: "Xoài thơm ngọt kết hợp trà thanh.",
+    image: img("1546173159-315724a31696"),
+    teaBase: "BTP-001",
+    flavour: "NL-010",
+  },
+  {
+    code: "MM01",
+    name: "Trà dâu hibiscus",
+    category: "seasonal",
+    priceM: 42000,
+    tags: ["SEASONAL"],
+    featuredRank: null,
+    description: "Hibiscus chua nhẹ cùng vị dâu.",
+    image: img("1499636136210-6f4ee915583e"),
+    teaBase: "BTP-003",
+    flavour: "NL-011",
+  },
+  {
+    code: "MM02",
+    name: "Trà sen nhãn",
+    category: "seasonal",
+    priceM: 45000,
+    tags: ["SEASONAL"],
+    featuredRank: null,
+    description: "Hương sen thanh tao kết hợp nhãn.",
+    image: img("1547595628-c61a29f496f0"),
+    teaBase: "BTP-004",
+    flavour: "NL-012",
+  },
 ];
 const SIZE_L_SURCHARGE = 6000;
 const SIZE_L_FACTOR = 1.25;
 
 const COMBOS = [
-  { code: "CB01", name: "Combo đôi · 2 trà sữa M", price: 69000, tags: ["SAVING"] as Tag[], description: "Hai ly trà sữa cho một cuộc hẹn.", image: img("1525385133512-2f3bdd039054"), component: "TS01-M" },
-  { code: "CB02", name: "Combo tươi mát · 2 trà đào M", price: 62000, tags: [] as Tag[], description: "Hai ly trà đào mát lạnh.", image: img("1556679343-c7306c1976bc"), component: "TT01-M" },
+  {
+    code: "CB01",
+    name: "Combo đôi · 2 trà sữa M",
+    price: 69000,
+    tags: ["SAVING"] as Tag[],
+    description: "Hai ly trà sữa cho một cuộc hẹn.",
+    image: img("1525385133512-2f3bdd039054"),
+    component: "TS01-M",
+  },
+  {
+    code: "CB02",
+    name: "Combo tươi mát · 2 trà đào M",
+    price: 62000,
+    tags: [] as Tag[],
+    description: "Hai ly trà đào mát lạnh.",
+    image: img("1556679343-c7306c1976bc"),
+    component: "TT01-M",
+  },
 ];
 
 const MILK_TEA_STEPS = [
@@ -139,14 +287,21 @@ const FRUIT_TEA_STEPS = [
 ];
 
 /** Branch code → locked product codes (mapped from the Customer FE seed). */
-const LOCKS: Record<string, string[]> = { CN01: ["TS03", "TT02"], CN02: ["TS01", "TS06"], CN05: ["TT01", "MM02"] };
+const LOCKS: Record<string, string[]> = {
+  CN01: ["TS03", "TT02"],
+  CN02: ["TS01", "TS06"],
+  CN05: ["TT01", "MM02"],
+};
 
 const PRICE_LIST_CODE = "PL-2026-0001";
 const PRICE_EFFECTIVE_FROM = new Date("2026-01-01T00:00:00+07:00");
 
 const scale = (quantity: number) => (quantity * SIZE_L_FACTOR).toString();
 
-export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?: boolean; seedLocks?: boolean } = {}) {
+export async function seedCatalog(
+  prisma: PrismaClient,
+  options: { seedBranches?: boolean; seedLocks?: boolean } = {},
+) {
   const { seedBranches = true, seedLocks = true } = options;
 
   if (seedBranches) {
@@ -167,7 +322,11 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
 
   const units = new Map<string, string>();
   for (const [code, name, dimension] of UNITS) {
-    const row = await prisma.unit.upsert({ where: { code }, update: { name, dimension }, create: { code, name, dimension } });
+    const row = await prisma.unit.upsert({
+      where: { code },
+      update: { name, dimension },
+      create: { code, name, dimension },
+    });
     units.set(code, row.id);
   }
   const items = new Map<string, string>();
@@ -186,14 +345,26 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
     return id;
   };
 
-  async function group(code: string, name: string, kind: "SUGAR_LEVEL" | "ICE_LEVEL" | "TOPPING", selectionMode: "SINGLE" | "MULTIPLE", sortOrder: number) {
+  async function group(
+    code: string,
+    name: string,
+    kind: "SUGAR_LEVEL" | "ICE_LEVEL" | "TOPPING",
+    selectionMode: "SINGLE" | "MULTIPLE",
+    sortOrder: number,
+  ) {
     return prisma.optionGroup.upsert({
       where: { code },
       update: { name, kind, selectionMode, sortOrder },
       create: { code, name, kind, selectionMode, sortOrder },
     });
   }
-  async function value(optionGroupId: string, code: string, name: string, recipeFactor: string | null, sortOrder: number) {
+  async function value(
+    optionGroupId: string,
+    code: string,
+    name: string,
+    recipeFactor: string | null,
+    sortOrder: number,
+  ) {
     return prisma.optionValue.upsert({
       where: { optionGroupId_code: { optionGroupId, code } },
       update: { name, recipeFactor, sortOrder },
@@ -219,11 +390,28 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
       [ice.id, true, 1, 1, iceValues, "NORMAL"],
     ];
     if (withToppings) groups.push([topping.id, false, 0, null, toppingValues, null]);
-    for (const [sortOrder, [optionGroupId, isRequired, minSelect, maxSelect, values, defaultCode]] of groups.entries()) {
+    for (const [
+      sortOrder,
+      [optionGroupId, isRequired, minSelect, maxSelect, values, defaultCode],
+    ] of groups.entries()) {
       await prisma.productOptionGroup.upsert({
         where: { productId_optionGroupId: { productId, optionGroupId } },
-        update: { isRequired, minSelect, maxSelect, maxQuantityPerValue: 1, sortOrder: sortOrder + 1 },
-        create: { productId, optionGroupId, isRequired, minSelect, maxSelect, maxQuantityPerValue: 1, sortOrder: sortOrder + 1 },
+        update: {
+          isRequired,
+          minSelect,
+          maxSelect,
+          maxQuantityPerValue: 1,
+          sortOrder: sortOrder + 1,
+        },
+        create: {
+          productId,
+          optionGroupId,
+          isRequired,
+          minSelect,
+          maxSelect,
+          maxQuantityPerValue: 1,
+          sortOrder: sortOrder + 1,
+        },
       });
       let valueOrder = 1;
       for (const [code, optionValueId] of values) {
@@ -240,7 +428,17 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
 
   const variants = new Map<string, string>();
   const variantPrices = new Map<string, number>();
-  async function upsertProduct(input: { code: string; name: string; type: "DRINK" | "COMBO"; category: string; tags: Tag[]; featuredRank: number | null; description: string; image: string; sortOrder: number }) {
+  async function upsertProduct(input: {
+    code: string;
+    name: string;
+    type: "DRINK" | "COMBO";
+    category: string;
+    tags: Tag[];
+    featuredRank: number | null;
+    description: string;
+    image: string;
+    sortOrder: number;
+  }) {
     const data = {
       name: input.name,
       type: input.type,
@@ -259,7 +457,14 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
       create: { ...data, code: input.code, createdById: SEED_CREATOR_ID },
     });
   }
-  async function upsertVariant(productId: string, productCode: string, sizeCode: "M" | "L" | "ONE", displayName: string, sortOrder: number, price: number) {
+  async function upsertVariant(
+    productId: string,
+    productCode: string,
+    sizeCode: "M" | "L" | "ONE",
+    displayName: string,
+    sortOrder: number,
+    price: number,
+  ) {
     const sku = `${productCode}-${sizeCode}`;
     const row = await prisma.productVariant.upsert({
       where: { sku },
@@ -278,12 +483,20 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
     await configureOptions(product.id, true);
   }
   for (const [index, combo] of COMBOS.entries()) {
-    const product = await upsertProduct({ ...combo, type: "COMBO", category: "combo", featuredRank: null, sortOrder: DRINKS.length + index + 1 });
+    const product = await upsertProduct({
+      ...combo,
+      type: "COMBO",
+      category: "combo",
+      featuredRank: null,
+      sortOrder: DRINKS.length + index + 1,
+    });
     await upsertVariant(product.id, combo.code, "ONE", "Combo", 1, combo.price);
     await configureOptions(product.id, false);
     const componentVariantId = variants.get(combo.component) as string;
     await prisma.comboItem.upsert({
-      where: { comboProductId_componentVariantId: { comboProductId: product.id, componentVariantId } },
+      where: {
+        comboProductId_componentVariantId: { comboProductId: product.id, componentVariantId },
+      },
       update: { quantity: 2 },
       create: { comboProductId: product.id, componentVariantId, quantity: 2 },
     });
@@ -302,8 +515,14 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
         reviewedAt: PRICE_EFFECTIVE_FROM,
         items: {
           create: [
-            ...[...variantPrices].map(([sku, priceVnd]) => ({ variantId: variants.get(sku) as string, priceVnd })),
-            ...TOPPINGS.map(([code, , priceVnd]) => ({ optionValueId: toppingValues.get(code) as string, priceVnd })),
+            ...[...variantPrices].map(([sku, priceVnd]) => ({
+              variantId: variants.get(sku) as string,
+              priceVnd,
+            })),
+            ...TOPPINGS.map(([code, , priceVnd]) => ({
+              optionValueId: toppingValues.get(code) as string,
+              priceVnd,
+            })),
           ],
         },
       },
@@ -318,7 +537,12 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
     steps: string[],
   ) {
     if (await prisma.recipe.findUnique({ where: { code } })) return;
-    const targetType = "variantId" in target ? "VARIANT" : "optionValueId" in target ? "OPTION_VALUE" : "INVENTORY_ITEM";
+    const targetType =
+      "variantId" in target
+        ? "VARIANT"
+        : "optionValueId" in target
+          ? "OPTION_VALUE"
+          : "INVENTORY_ITEM";
     await prisma.recipe.create({
       data: {
         ...target,
@@ -334,7 +558,12 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
         reviewedAt: PRICE_EFFECTIVE_FROM,
         approvedAt: PRICE_EFFECTIVE_FROM,
         items: {
-          create: lines.map(([itemCode, quantity, scaleBy], sortOrder) => ({ inventoryItemId: item(itemCode), quantity, scaleBy, sortOrder })),
+          create: lines.map(([itemCode, quantity, scaleBy], sortOrder) => ({
+            inventoryItemId: item(itemCode),
+            quantity,
+            scaleBy,
+            sortOrder,
+          })),
         },
         steps: { create: steps.map((instruction, index) => ({ stepNo: index + 1, instruction })) },
       },
@@ -345,19 +574,50 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
     const isMilkTea = drink.category === "milk-tea";
     for (const size of ["M", "L"] as const) {
       const q = (base: number) => (size === "M" ? base.toString() : scale(base));
-      const lines: [string, string, "NONE" | "SUGAR_LEVEL" | "ICE_LEVEL"][] = [[drink.teaBase, q(150), "NONE"]];
+      const lines: [string, string, "NONE" | "SUGAR_LEVEL" | "ICE_LEVEL"][] = [
+        [drink.teaBase, q(150), "NONE"],
+      ];
       if (isMilkTea) lines.push(["NL-002", q(35), "NONE"]);
       if (drink.flavour) lines.push([drink.flavour, q(25), "NONE"]);
-      lines.push(["BTP-005", q(25), "SUGAR_LEVEL"], ["NL-013", q(180), "ICE_LEVEL"], ["BB-001", "1", "NONE"], ["BB-002", "1", "NONE"]);
+      lines.push(
+        ["BTP-005", q(25), "SUGAR_LEVEL"],
+        ["NL-013", q(180), "ICE_LEVEL"],
+        ["BB-001", "1", "NONE"],
+        ["BB-002", "1", "NONE"],
+      );
       const sku = `${drink.code}-${size}`;
-      await approvedRecipe({ variantId: variants.get(sku) as string }, `RC-${sku}-V1`, "1", lines, isMilkTea ? MILK_TEA_STEPS : FRUIT_TEA_STEPS);
+      await approvedRecipe(
+        { variantId: variants.get(sku) as string },
+        `RC-${sku}-V1`,
+        "1",
+        lines,
+        isMilkTea ? MILK_TEA_STEPS : FRUIT_TEA_STEPS,
+      );
     }
   }
   for (const [code, , , itemCode, quantity] of TOPPINGS) {
-    await approvedRecipe({ optionValueId: toppingValues.get(code) as string }, `RC-${code}-V1`, "1", [[itemCode, quantity, "NONE"]], []);
+    await approvedRecipe(
+      { optionValueId: toppingValues.get(code) as string },
+      `RC-${code}-V1`,
+      "1",
+      [[itemCode, quantity, "NONE"]],
+      [],
+    );
   }
-  await approvedRecipe({ outputItemId: item("BTP-001") }, "RC-BTP-001-V1", "10000", [["NL-001", "800", "NONE"]], ["Ủ trà đen với nước nóng, lọc lấy cốt."]);
-  await approvedRecipe({ outputItemId: item("BTP-006") }, "RC-BTP-006-V1", "5000", [["NL-014", "2000", "NONE"]], ["Luộc trân châu khô, ngâm đường."]);
+  await approvedRecipe(
+    { outputItemId: item("BTP-001") },
+    "RC-BTP-001-V1",
+    "10000",
+    [["NL-001", "800", "NONE"]],
+    ["Ủ trà đen với nước nóng, lọc lấy cốt."],
+  );
+  await approvedRecipe(
+    { outputItemId: item("BTP-006") },
+    "RC-BTP-006-V1",
+    "5000",
+    [["NL-014", "2000", "NONE"]],
+    ["Luộc trân châu khô, ngâm đường."],
+  );
 
   if (seedLocks) {
     for (const [branchCode, productCodes] of Object.entries(LOCKS)) {
@@ -370,7 +630,13 @@ export async function seedCatalog(prisma: PrismaClient, options: { seedBranches?
         });
         if (!active)
           await prisma.branchMenuLock.create({
-            data: { branchId: branch.id, productId: product.id, reason: "OUT_OF_STOCK", note: "Seed từ FE Customer", lockedById: SEED_CREATOR_ID },
+            data: {
+              branchId: branch.id,
+              productId: product.id,
+              reason: "OUT_OF_STOCK",
+              note: "Seed từ FE Customer",
+              lockedById: SEED_CREATOR_ID,
+            },
           });
       }
     }

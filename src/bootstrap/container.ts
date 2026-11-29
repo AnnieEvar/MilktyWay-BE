@@ -17,6 +17,8 @@ import {
   createPrismaBranchUnitOfWork,
 } from "../modules/branch/infrastructure/prisma-branch.repository.js";
 import { createR2ImageStorage } from "../shared/infrastructure/storage/r2-image-storage.js";
+import { createCatalogService } from "../modules/catalog/index.js";
+import { createPrismaCatalogRepository } from "../modules/catalog/infrastructure/prisma-catalog.repository.js";
 
 export async function createContainer(
   config: Config,
@@ -52,5 +54,18 @@ export async function createContainer(
     clock: overrides.clock ?? (() => new Date()),
   });
   const imageStorage = config.R2_ENABLED ? createR2ImageStorage(config) : null;
-  return { service, branchService, repository, unitOfWork, passwords, tokens, imageStorage };
+  const catalogService = createCatalogService({
+    repository: createPrismaCatalogRepository(prisma),
+    clock: overrides.clock ?? (() => new Date()),
+  });
+  return {
+    service,
+    branchService,
+    catalogService,
+    repository,
+    unitOfWork,
+    passwords,
+    tokens,
+    imageStorage,
+  };
 }

@@ -24,9 +24,14 @@ export interface ReadinessProblem {
  * Checklist a product must pass to become ACTIVE (BR-10).
  * `approvedRecipeTargets` holds variant ids and option value ids that have an APPROVED recipe.
  */
-export function checkReadiness(ctx: CatalogContext, product: Product, approvedRecipeTargets: ReadonlySet<string>) {
+export function checkReadiness(
+  ctx: CatalogContext,
+  product: Product,
+  approvedRecipeTargets: ReadonlySet<string>,
+) {
   const problems: ReadinessProblem[] = [];
-  if (!ctx.categories.get(product.categoryId)?.isActive) problems.push({ code: "CATEGORY_INACTIVE" });
+  if (!ctx.categories.get(product.categoryId)?.isActive)
+    problems.push({ code: "CATEGORY_INACTIVE" });
 
   const activeVariants = product.variants.filter((variant) => variant.isActive);
   if (activeVariants.length === 0) problems.push({ code: "NO_ACTIVE_VARIANT" });
@@ -40,13 +45,21 @@ export function checkReadiness(ctx: CatalogContext, product: Product, approvedRe
   for (const config of product.optionGroups) {
     const group = ctx.groups.get(config.optionGroupId);
     if (!group) continue;
-    if (config.isRequired && group.selectionMode === "SINGLE" && config.values.filter((v) => v.isDefault).length !== 1)
+    if (
+      config.isRequired &&
+      group.selectionMode === "SINGLE" &&
+      config.values.filter((v) => v.isDefault).length !== 1
+    )
       problems.push({ code: "OPTION_DEFAULT_MISSING", optionGroupId: group.id });
     if (!isPricedKind(group)) continue;
     for (const link of config.values) {
       if (ctx.prices.optionPrice(link.optionValueId, product.id) === null)
         problems.push({ code: "OPTION_PRICE_MISSING", optionValueId: link.optionValueId });
-      if (product.type === "DRINK" && group.kind === "TOPPING" && !approvedRecipeTargets.has(link.optionValueId))
+      if (
+        product.type === "DRINK" &&
+        group.kind === "TOPPING" &&
+        !approvedRecipeTargets.has(link.optionValueId)
+      )
         problems.push({ code: "OPTION_RECIPE_MISSING", optionValueId: link.optionValueId });
     }
   }
@@ -55,7 +68,12 @@ export function checkReadiness(ctx: CatalogContext, product: Product, approvedRe
     if (product.comboItems.length === 0) problems.push({ code: "COMBO_EMPTY" });
     for (const component of product.comboItems) {
       const entry = ctx.variants.get(component.variantId);
-      if (!entry || entry.product.type === "COMBO" || entry.product.status !== "ACTIVE" || !entry.variant.isActive)
+      if (
+        !entry ||
+        entry.product.type === "COMBO" ||
+        entry.product.status !== "ACTIVE" ||
+        !entry.variant.isActive
+      )
         problems.push({ code: "COMBO_COMPONENT_INVALID", variantId: component.variantId });
     }
   }

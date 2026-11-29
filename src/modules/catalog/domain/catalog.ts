@@ -101,7 +101,11 @@ export interface BranchLocks {
   optionValueIds: ReadonlySet<string>;
 }
 
-export const NO_LOCKS: BranchLocks = { productIds: new Set(), variantIds: new Set(), optionValueIds: new Set() };
+export const NO_LOCKS: BranchLocks = {
+  productIds: new Set(),
+  variantIds: new Set(),
+  optionValueIds: new Set(),
+};
 
 export interface RecipeLine {
   inventoryItemId: string;

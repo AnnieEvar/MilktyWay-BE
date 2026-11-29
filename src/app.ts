@@ -9,15 +9,17 @@ import type { Config } from "./config/env.js";
 import { createAuthRouter, type AuthService } from "./modules/auth-users/index.js";
 import { AppError } from "./shared/application/errors.js";
 import { createBranchRouter, type BranchService } from "./modules/branch/index.js";
+import { createCatalogRouter, type CatalogService } from "./modules/catalog/index.js";
 
 export function createApp(deps: {
   config: Config;
   service: AuthService;
   branchService: BranchService;
+  catalogService: CatalogService;
   logger: Logger;
   ready: () => Promise<void>;
 }) {
-  const { config, service, branchService, logger, ready } = deps;
+  const { config, service, branchService, catalogService, logger, ready } = deps;
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.TRUST_PROXY_HOPS);
@@ -61,6 +63,7 @@ export function createApp(deps: {
   });
   app.use("/api/v1", createAuthRouter(service, config));
   app.use("/api/v1", createBranchRouter(branchService, service, config));
+  app.use("/api/v1", createCatalogRouter(catalogService, service));
   app.use((_req, _res, next) => next(new AppError(404, "ROUTE_NOT_FOUND", "Route not found.")));
   const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {
     if (res.headersSent) {
