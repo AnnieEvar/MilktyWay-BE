@@ -93,7 +93,12 @@ export function createApp(deps: {
       .set("Cache-Control", "no-store")
       .status(appError.status)
       .json({
-        error: { code: appError.code, message: appError.message, requestId: res.locals.requestId },
+        error: {
+          code: appError.code,
+          message: appError.message,
+          ...(appError.details === undefined ? {} : { details: appError.details }),
+          requestId: res.locals.requestId,
+        },
       });
   };
   app.use(errorHandler);

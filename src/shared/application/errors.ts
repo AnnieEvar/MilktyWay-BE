@@ -3,6 +3,8 @@ export class AppError extends Error {
     public readonly status: number,
     public readonly code: string,
     message: string,
+    /** Optional structured, non-sensitive context returned to clients (e.g. readiness problems). */
+    public readonly details?: unknown,
   ) {
     super(message);
     this.name = "AppError";

@@ -23,6 +23,8 @@ const databaseDir = path.resolve(dataRoot, `test-postgres-${randomUUID()}`);
 if (!databaseDir.startsWith(dataRoot + path.sep)) throw new Error("Unsafe test database path.");
 const postgres = new EmbeddedPostgres({ databaseDir, user: "postgres", password, port, persistent: false,
   authMethod: "scram-sha-256", postgresFlags: ["-h", "127.0.0.1"],
+  // Match Supabase: UTF8 storage (Windows initdb otherwise defaults to WIN1252 and rejects Vietnamese text).
+  initdbFlags: ["--encoding=UTF8", "--locale=C"],
   onLog: () => undefined, onError: () => undefined });
 let started = false;
 try {
@@ -63,6 +65,10 @@ try {
         await prisma.user.create({ data: { employeeCode: code, role, email, fullName: code, passwordHash,
           ...(branchId || warehouseId ? { assignments: { create: { branchId, warehouseId } } } : {}) } });
       }
+      // Catalog demo data (12 branches upserted by code, menu, prices, recipes, locks).
+      const { seedCatalog } = await import("./seed/catalog.seed.js");
+      await seedCatalog(prisma);
+      await seedCatalog(prisma); // must be idempotent
       process.env.TEST_BRANCH_ONE = branchOne.id;
       process.env.TEST_BRANCH_TWO = branchTwo.id;
       process.env.TEST_BRANCH_WAREHOUSE = branchWarehouse.id;

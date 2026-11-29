@@ -1,0 +1,19 @@
+/**
+ * Seeds demo data into a development database: `npm run db:seed`.
+ * Uses DIRECT_URL (migration credentials) because seeding writes reference data.
+ */
+import "dotenv/config";
+import { createPrismaClient } from "../src/shared/infrastructure/database/prisma-client.js";
+import { seedCatalog } from "./seed/catalog.seed.js";
+
+if (process.env.NODE_ENV === "production") throw new Error("Refusing to seed a production environment.");
+const url = process.env.DIRECT_URL;
+if (!url) throw new Error("DIRECT_URL is required to seed.");
+
+const prisma = createPrismaClient(url);
+try {
+  await seedCatalog(prisma);
+  console.log("Catalog seed completed.");
+} finally {
+  await prisma.$disconnect();
+}
