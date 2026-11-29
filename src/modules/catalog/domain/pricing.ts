@@ -14,10 +14,29 @@ import type {
 // Effective prices (BR-07)
 // ---------------------------------------------------------------------------
 
+export interface ResolvedPrice {
+  priceVnd: number;
+  priceListId: string;
+}
+
+export interface CurrentPriceLine {
+  variantId: string | null;
+  optionValueId: string | null;
+  productId: string | null;
+  priceVnd: number;
+}
+
 export interface PriceBook {
   variantPrice(variantId: string): number | null;
   /** Price of a priced option value for a product: override first, then chain default. */
   optionPrice(optionValueId: string, productId: string): number | null;
+  variantEntry(variantId: string): ResolvedPrice | null;
+  optionEntry(
+    optionValueId: string,
+    productId: string,
+  ): (ResolvedPrice & { source: "OVERRIDE" | "DEFAULT" }) | null;
+  /** Every effective price line (one per target), e.g. to copy into a new draft. */
+  current(): CurrentPriceLine[];
 }
 
 /** Latest effectiveFrom ≤ at wins; ties go to the latest reviewedAt. */
@@ -29,20 +48,42 @@ export function resolvePriceBook(entries: readonly PriceEntry[], at: Date): Pric
         b.effectiveFrom.getTime() - a.effectiveFrom.getTime() ||
         (b.reviewedAt?.getTime() ?? 0) - (a.reviewedAt?.getTime() ?? 0),
     );
-  const variants = new Map<string, number>();
-  const options = new Map<string, number>();
+  const variants = new Map<string, PriceEntry>();
+  const options = new Map<string, PriceEntry>();
   for (const entry of ordered) {
     if (entry.variantId) {
-      if (!variants.has(entry.variantId)) variants.set(entry.variantId, entry.priceVnd);
+      if (!variants.has(entry.variantId)) variants.set(entry.variantId, entry);
     } else if (entry.optionValueId) {
       const key = `${entry.optionValueId}:${entry.productId ?? "*"}`;
-      if (!options.has(key)) options.set(key, entry.priceVnd);
+      if (!options.has(key)) options.set(key, entry);
     }
   }
+  const resolved = (entry: PriceEntry): ResolvedPrice => ({
+    priceVnd: entry.priceVnd,
+    priceListId: entry.priceListId,
+  });
+  const optionEntry: PriceBook["optionEntry"] = (optionValueId, productId) => {
+    const override = options.get(`${optionValueId}:${productId}`);
+    if (override) return { ...resolved(override), source: "OVERRIDE" };
+    const fallback = options.get(`${optionValueId}:*`);
+    return fallback ? { ...resolved(fallback), source: "DEFAULT" } : null;
+  };
   return {
-    variantPrice: (variantId) => variants.get(variantId) ?? null,
+    variantPrice: (variantId) => variants.get(variantId)?.priceVnd ?? null,
     optionPrice: (optionValueId, productId) =>
-      options.get(`${optionValueId}:${productId}`) ?? options.get(`${optionValueId}:*`) ?? null,
+      optionEntry(optionValueId, productId)?.priceVnd ?? null,
+    variantEntry: (variantId) => {
+      const entry = variants.get(variantId);
+      return entry ? resolved(entry) : null;
+    },
+    optionEntry,
+    current: () =>
+      [...variants.values(), ...options.values()].map((entry) => ({
+        variantId: entry.variantId,
+        optionValueId: entry.optionValueId,
+        productId: entry.productId,
+        priceVnd: entry.priceVnd,
+      })),
   };
 }
 

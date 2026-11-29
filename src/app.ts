@@ -63,7 +63,7 @@ export function createApp(deps: {
   });
   app.use("/api/v1", createAuthRouter(service, config));
   app.use("/api/v1", createBranchRouter(branchService, service, config));
-  app.use("/api/v1", createCatalogRouter(catalogService, service));
+  app.use("/api/v1", createCatalogRouter(catalogService, service, config));
   app.use((_req, _res, next) => next(new AppError(404, "ROUTE_NOT_FOUND", "Route not found.")));
   const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {
     if (res.headersSent) {
@@ -73,7 +73,14 @@ export function createApp(deps: {
     let appError: AppError;
     if (error instanceof AppError) appError = error;
     else if (error instanceof ZodError)
-      appError = new AppError(422, "VALIDATION_ERROR", "Request validation failed.");
+      appError = new AppError(
+        422,
+        "VALIDATION_ERROR",
+        "Request validation failed.",
+        error.issues
+          .slice(0, 20)
+          .map((issue) => ({ path: issue.path.join("."), code: issue.code })),
+      );
     else if (error instanceof SyntaxError && "body" in error)
       appError = new AppError(400, "INVALID_JSON", "Malformed JSON request.");
     else if (

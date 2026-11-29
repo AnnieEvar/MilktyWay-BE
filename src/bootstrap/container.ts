@@ -16,14 +16,18 @@ import {
   createPrismaBranchRepository,
   createPrismaBranchUnitOfWork,
 } from "../modules/branch/infrastructure/prisma-branch.repository.js";
+import type { ImageStorage } from "../shared/application/image-storage.js";
 import { createR2ImageStorage } from "../shared/infrastructure/storage/r2-image-storage.js";
 import { createCatalogService } from "../modules/catalog/index.js";
-import { createPrismaCatalogRepository } from "../modules/catalog/infrastructure/prisma-catalog.repository.js";
+import {
+  createPrismaCatalogRepository,
+  createPrismaCatalogUnitOfWork,
+} from "../modules/catalog/infrastructure/prisma-catalog.repository.js";
 
 export async function createContainer(
   config: Config,
   prisma: PrismaClient,
-  overrides: { clock?: () => Date; otp?: OtpGateway } = {},
+  overrides: { clock?: () => Date; otp?: OtpGateway; imageStorage?: ImageStorage | null } = {},
 ) {
   const passwords = await createPasswordHasher();
   const tokens = createTokenGateway({
@@ -53,10 +57,22 @@ export async function createContainer(
     identity: service,
     clock: overrides.clock ?? (() => new Date()),
   });
-  const imageStorage = config.R2_ENABLED ? createR2ImageStorage(config) : null;
+  const imageStorage =
+    overrides.imageStorage !== undefined
+      ? overrides.imageStorage
+      : config.R2_ENABLED
+        ? createR2ImageStorage(config)
+        : null;
   const catalogService = createCatalogService({
     repository: createPrismaCatalogRepository(prisma),
+    unitOfWork: createPrismaCatalogUnitOfWork(prisma),
+    identity: service,
     clock: overrides.clock ?? (() => new Date()),
+    images: imageStorage,
+    settings: {
+      requireSeparateApprover: config.CATALOG_REQUIRE_SEPARATE_APPROVER,
+      maxImageBytes: config.R2_MAX_IMAGE_BYTES,
+    },
   });
   return {
     service,

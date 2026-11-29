@@ -24,6 +24,8 @@ const schema = z.object({
   OTP_MAILBOX_DIR: z.string().default(".data/otp"),
   OTP_WEBHOOK_URL: z.string().default(""),
   OTP_WEBHOOK_TOKEN: z.string().default(""),
+  // BR-15: price lists and recipes must be approved by someone other than their author.
+  CATALOG_REQUIRE_SEPARATE_APPROVER: boolean.default(false),
   R2_ENABLED: boolean.default(false),
   R2_ENDPOINT: z.string().trim().default(""),
   R2_BUCKET: z.string().trim().default(""),

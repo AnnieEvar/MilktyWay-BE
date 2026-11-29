@@ -1,8 +1,14 @@
 import { AppError, notFound } from "../../../shared/application/errors.js";
+import type { AuthContext } from "../../../shared/application/auth-context.js";
 import { menuCategories, menuOptionGroups, menuProduct, menuProducts } from "../domain/menu.js";
 import { buildCatalogContext, priceLines, type QuoteLineInput } from "../domain/pricing.js";
 import { computeRequirements } from "../domain/requirements.js";
-import type { CatalogRepository, MenuBranch } from "./ports/catalog.repository.js";
+import { requireStaff, type CatalogDeps } from "./catalog.deps.js";
+import { createMenuLocksService } from "./menu-locks.service.js";
+import type { MenuBranch } from "./ports/catalog.repository.js";
+import { createPriceListsService } from "./price-lists.service.js";
+import { createProductsService } from "./products.service.js";
+import { createRecipesService } from "./recipes.service.js";
 
 const branchNotFound = () =>
   new AppError(
@@ -11,7 +17,24 @@ const branchNotFound = () =>
     "Chi nhánh không tồn tại hoặc đang tạm ngừng hoạt động.",
   );
 
-export function createCatalogService(deps: { repository: CatalogRepository; clock: () => Date }) {
+/** The catalog module's single entry point: public menu/pricing plus every staff use case. */
+export function createCatalogService(deps: CatalogDeps) {
+  const publicService = createPublicCatalogService(deps);
+  return {
+    ...publicService,
+    ...createProductsService(deps),
+    ...createPriceListsService(deps),
+    ...createRecipesService(deps),
+    ...createMenuLocksService(deps),
+    /** E10 over HTTP: kitchen display or inventory staff. */
+    async requirementsFor(context: AuthContext, input: { lines: QuoteLineInput[] }) {
+      await requireStaff(deps, context, "orders.kitchen", "inventory.read");
+      return publicService.requirements(input);
+    },
+  };
+}
+
+function createPublicCatalogService(deps: Pick<CatalogDeps, "repository" | "clock">) {
   const { repository, clock } = deps;
 
   async function activeBranch(branchId: string): Promise<MenuBranch> {
