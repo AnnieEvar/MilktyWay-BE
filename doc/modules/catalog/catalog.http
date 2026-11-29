@@ -1,0 +1,131 @@
+# Thử nhanh API Catalog bằng extension "REST Client" (humao.rest-client) trong VS Code.
+# Chạy server: npm run dev. Bấm "Send Request" phía trên từng request, theo thứ tự từ trên xuống.
+# Tài khoản: tạo bằng npm run provision:staff (xem 06-kiem-thu.md).
+
+@base = http://localhost:3000/api/v1
+@origin = http://localhost:1800
+@adminEmail = admin1@milktyway.local
+@admin2Email = admin2@milktyway.local
+@password = Doi-mat-khau-nay-2026!
+
+### 1. Danh sách chi nhánh (công khai)
+# @name branches
+GET {{base}}/branches
+
+@branchId = {{branches.response.body.$.data[2].id}}
+
+### 2. Menu một chi nhánh (P1)
+# @name menu
+GET {{base}}/catalog/menu?branchId={{branchId}}
+
+@variantM = {{menu.response.body.$.data.products[0].variants[0].id}}
+@productId = {{menu.response.body.$.data.products[0].id}}
+
+### 3. Báo giá (P3): không gửi đường/đá thì BE tự áp mặc định
+POST {{base}}/catalog/price-quotes
+Content-Type: application/json
+
+{ "branchId": "{{branchId}}", "lines": [ { "variantId": "{{variantM}}", "quantity": 2, "options": [] } ] }
+
+### 4. Đăng nhập ADMIN #1
+# @name login
+POST {{base}}/auth/login
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "email": "{{adminEmail}}", "password": "{{password}}" }
+
+@token = {{login.response.body.$.data.accessToken}}
+
+### 5. Đăng nhập ADMIN #2 (người duyệt)
+# @name login2
+POST {{base}}/auth/login
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "email": "{{admin2Email}}", "password": "{{password}}" }
+
+@token2 = {{login2.response.body.$.data.accessToken}}
+
+### 6. Danh sách món quản trị (R1)
+GET {{base}}/catalog/products?sort=code&pageSize=5
+Authorization: Bearer {{token}}
+
+### 7. Chi tiết quản trị + readiness (R2)
+# @name product
+GET {{base}}/catalog/products/{{productId}}
+Authorization: Bearer {{token}}
+
+### 8. Bảng giá nháp tăng giá size M từ ngày mai (L3)
+# @name draft
+POST {{base}}/catalog/price-lists
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "name": "Thử tăng giá", "effectiveFrom": "2030-01-01T00:00:00+07:00", "items": [ { "variantId": "{{variantM}}", "priceVnd": 41000 } ] }
+
+@priceListId = {{draft.response.body.$.data.id}}
+
+### 9. Gửi duyệt (L6)
+POST {{base}}/catalog/price-lists/{{priceListId}}/submit
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "lockVersion": 0 }
+
+### 10. ADMIN #1 tự duyệt → 403 CA_SELF_APPROVAL_FORBIDDEN (khi CATALOG_REQUIRE_SEPARATE_APPROVER=true)
+POST {{base}}/catalog/price-lists/{{priceListId}}/approve
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{}
+
+### 11. ADMIN #2 duyệt (L8)
+POST {{base}}/catalog/price-lists/{{priceListId}}/approve
+Authorization: Bearer {{token2}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "note": "OK" }
+
+### 12. Giá hiệu lực tại một thời điểm (L10)
+GET {{base}}/catalog/prices?productId={{productId}}&at=2030-01-02T00:00:00%2B07:00
+Authorization: Bearer {{token}}
+
+### 13. Khóa món ở chi nhánh (B2)
+# @name lock
+POST {{base}}/catalog/branches/{{branchId}}/menu-locks
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "productId": "{{productId}}", "reason": "OUT_OF_STOCK", "note": "Thử khóa" }
+
+### 14. Menu lúc này: món vừa khóa có isAvailable=false, unavailableReason=LOCKED
+GET {{base}}/catalog/menu?branchId={{branchId}}
+
+### 15. Mở khóa (B3)
+POST {{base}}/catalog/menu-locks/{{lock.response.body.$.data.id}}/release
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "note": "Đã có hàng" }
+
+### 16. Định lượng nguyên liệu (E10) — cần quyền orders.kitchen hoặc inventory.read (ADMIN có inventory.read)
+POST {{base}}/catalog/requirements
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "lines": [ { "variantId": "{{variantM}}", "quantity": 2, "options": [] } ] }

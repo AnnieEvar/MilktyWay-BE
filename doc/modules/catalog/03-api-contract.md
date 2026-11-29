@@ -10,6 +10,8 @@ Thuộc [đặc tả Catalog](README.md). Đường dẫn gốc `/api/v1`. Mọi
 - Route của nhân viên cần `Authorization: Bearer <accessToken>`. Route ghi dữ liệu của nhân viên cần thêm `Origin` hợp lệ và `X-Requested-With: MilktyWay`.
 - Sửa món, bảng giá nháp và công thức nháp phải gửi `lockVersion`; response trả về `lockVersion` mới.
 - Route công khai (`/catalog/menu…`, `/catalog/price-quotes`) không cần token và bị giới hạn tần suất theo IP.
+- `422 VALIDATION_ERROR` kèm `details: [{ "path": "variants.0.sizeCode", "code": "invalid_value" }]` (tối đa 20 phần tử) để FE tô đỏ đúng field.
+- Route đọc của nhân viên (GET và `POST /catalog/requirements`) chỉ cần Bearer token; route ghi cần thêm `Origin` + `X-Requested-With`.
 
 ## 2. Danh sách endpoint
 
@@ -120,7 +122,7 @@ Chỉ trả món `ACTIVE` thuộc danh mục đang dùng. Món không bán đư�
 }
 ```
 
-- `priceFromVnd` = giá thấp nhất trong các size còn bán (giá in trên thẻ món, dùng để sắp xếp tăng/giảm).
+- `priceFromVnd` = giá thấp nhất trong các size còn bán (giá in trên thẻ món, dùng để sắp xếp tăng/giảm); `null` nếu chưa size nào có giá.
 - `unavailableReason` ∈ `LOCKED`, `VARIANTS_UNAVAILABLE`, `COMPONENT_UNAVAILABLE`, `PRICE_MISSING`. Lý do khóa chi tiết (ví dụ `OUT_OF_STOCK`) chỉ nhân viên xem được (B1).
 - Chỉ liệt kê các giá trị tùy chọn được bật cho món; `priceVnd` là giá hiệu lực áp cho riêng món đó.
 - `branch.acceptsOnline` lấy từ module branch để Customer FE biết chi nhánh có nhận đơn online không.
@@ -191,7 +193,7 @@ Response `200` (payload đúng định dạng thì luôn trả 200; vấn đề 
 
 - Dòng có vấn đề: `status: "INVALID"`, `errors: [{ "code", "message", "optionValueId"? }]`, `lineTotalVnd: null` nếu không tính được giá. `isValid` = false nếu có dòng không hợp lệ; `subtotalVnd` chỉ cộng các dòng hợp lệ.
 - `priceChanged` = true khi có `clientUnitPriceVnd` mà khác `unitPriceVnd`; dòng vẫn `OK` nhưng `errors` có `CA_PRICE_CHANGED` để FE hiện giá mới.
-- Mã lỗi theo dòng: `CA_VARIANT_NOT_FOUND`, `CA_PRODUCT_UNAVAILABLE`, `CA_VARIANT_UNAVAILABLE`, `CA_OPTION_NOT_ALLOWED`, `CA_OPTION_UNAVAILABLE`, `CA_OPTION_REQUIRED`, `CA_OPTION_LIMIT_EXCEEDED`, `CA_PRICE_NOT_FOUND`, `CA_PRICE_CHANGED`.
+- Mã lỗi theo dòng: `CA_QUANTITY_INVALID`, `CA_VARIANT_NOT_FOUND`, `CA_PRODUCT_UNAVAILABLE`, `CA_VARIANT_UNAVAILABLE`, `CA_OPTION_NOT_ALLOWED`, `CA_OPTION_UNAVAILABLE`, `CA_OPTION_REQUIRED`, `CA_OPTION_LIMIT_EXCEEDED`, `CA_PRICE_NOT_FOUND`, `CA_PRICE_CHANGED`.
 - Lỗi cấp request: `404 CA_BRANCH_NOT_FOUND`, `422 VALIDATION_ERROR`.
 
 Object `snapshot` chính là **hợp đồng snapshot dòng đơn** (quyết định D-B7). Module order lưu nguyên object này cùng `quantity` và `lineTotalVnd`, kèm ID các công thức đã dùng (lấy qua port nội bộ, §8).
@@ -280,9 +282,9 @@ Body `{ "lockVersion": 3, "items": [ { "componentVariantId": "pv1…", "quantity
 
 ### R13 `PUT /catalog/products/{productId}/image`
 
-`multipart/form-data`, một field `file` (JPEG/PNG/WebP, tối đa `R2_MAX_IMAGE_BYTES`). Server upload qua `ImageStorage`, cập nhật `imageKey`/`imageUrl`, rồi xóa ảnh cũ (BR-19). Response `200`: `{ "imageUrl": "https://…", "lockVersion": 4 }`.
+Body là **nội dung nhị phân của ảnh**, header `Content-Type: image/jpeg | image/png | image/webp` (không dùng multipart để BE không cần thêm thư viện; FE gọi `fetch(url, { method: "PUT", body: file, headers: { "Content-Type": file.type, … } })`). Tối đa `R2_MAX_IMAGE_BYTES`. Server upload qua `ImageStorage`, cập nhật `imageKey`/`imageUrl`, rồi xóa ảnh cũ (BR-19). Response `200`: `{ "imageUrl": "https://…", "lockVersion": 4 }`.
 
-Lỗi: `422 CA_IMAGE_INVALID` (sai định dạng, quá dung lượng), `503 CA_IMAGE_STORAGE_DISABLED` (R2 đang tắt), `502 MEDIA_UPLOAD_FAILED` (lỗi phía R2).
+Lỗi: `422 CA_IMAGE_INVALID` (sai định dạng, nội dung không phải ảnh, quá dung lượng), `413 PAYLOAD_TOO_LARGE` (body vượt xa giới hạn), `503 CA_IMAGE_STORAGE_DISABLED` (R2 đang tắt), `502 MEDIA_UPLOAD_FAILED` (lỗi phía R2).
 
 ### R14 `DELETE /catalog/products/{productId}/image`
 
@@ -306,7 +308,7 @@ Xóa ảnh trên R2 và đặt `imageKey`/`imageUrl` về null. Response `204`.
 }
 ```
 
-- `copyFromCurrent: true` điền sẵn vào bản nháp mọi dòng giá đang hiệu lực; `items` gửi kèm sẽ ghi đè hoặc bổ sung.
+- `copyFromCurrent: true` điền sẵn vào bản nháp mọi dòng giá đang hiệu lực; `copyFromPriceListId` sao chép các dòng của một bảng khác (ví dụ bảng bị từ chối, BR-12). `items` gửi kèm sẽ ghi đè hoặc bổ sung theo đối tượng.
 - MVP từ chối `branchId` và `channel`: `422 CA_PRICE_SCOPE_NOT_SUPPORTED`.
 - Lỗi dòng giá: `422 CA_PRICE_TARGET_INVALID` (có cả hai hoặc không có variant/option, có product mà không có option, dòng cho giá trị đường/đá, trùng đối tượng).
 - Response `201`: `{ id, code, name, effectiveFrom, status, note, createdById, lockVersion, items: [{ id, variantId, sku, optionValueId, optionCode, productId, priceVnd, currentPriceVnd }] }`.
@@ -390,7 +392,7 @@ Body `{ "note": "" }`. `409 CA_INVALID_STATE` nếu đã mở khóa.
 
 ### Một phần tử của B1
 
-`{ id, branchId, target: { type: "PRODUCT" | "VARIANT" | "OPTION_VALUE", productId, productName, variantId, sku, optionValueId, optionName }, reason, note, lockedBy: { id, fullName }, lockedAt, releasedBy, releasedAt, releaseNote }`.
+`{ id, branchId, target: { type: "PRODUCT" | "VARIANT" | "OPTION_VALUE", productId, productName, variantId, sku, optionValueId, optionName }, reason, note, lockedById, lockedAt, releasedById, releasedAt, releaseNote, isActive }`. CA không đọc bảng `users` của module auth; FE tra tên nhân viên qua API người dùng nếu cần.
 
 ## 8. Port nội bộ cho module khác
 
@@ -417,7 +419,8 @@ export interface CatalogPricingPort {
 | 409 | `CA_PRODUCT_NOT_READY` | Mở bán hoặc đổi cấu hình không đạt readiness (`details.problems`) |
 | 409 | `CA_IN_USE` | Xóa món/size đang được tham chiếu |
 | 409 | `CA_LOCK_ALREADY_ACTIVE` | Trùng khóa đang hiệu lực |
-| 403 | `CA_SELF_APPROVAL_FORBIDDEN` | Người duyệt trùng người tạo (BR-15) |
+| 409 | `CA_CONFLICT` / `CA_CONCURRENT_UPDATE` | Hai request ghi cùng lúc va chạm (ràng buộc duy nhất / giao dịch serializable); thử lại |
+| 403 | `CA_SELF_APPROVAL_FORBIDDEN` | Người duyệt trùng người tạo (BR-15, bật bằng `CATALOG_REQUIRE_SEPARATE_APPROVER=true`) |
 | 422 | `CA_INVALID_SIZE_SET` | BR-02 |
 | 422 | `CA_OPTION_CONFIG_INVALID` | BR-04/05 |
 | 422 | `CA_COMBO_INVALID` | Thành phần combo không hợp lệ |

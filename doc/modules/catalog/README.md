@@ -1,6 +1,6 @@
 # Module Catalog (CA) — Đặc tả
 
-Trạng thái: **bản v1.1, đã chốt quyết định, sẵn sàng triển khai** · 29/11/2026 · Phụ trách: nhóm BE
+Trạng thái: **bản v1.2, đã triển khai đủ 48 endpoint** · 29/11/2026 · Phụ trách: nhóm BE
 Thay thế phần CA trong các tài liệu cũ v0.1 ở [doc/](../../) (`00`–`04`), các tài liệu đó đã lỗi thời.
 
 Đặc tả tuân theo chuẩn chung ở [doc/backend-standards](../../backend-standards/README.md): modular monolith; khóa UUID tách riêng mã nghiệp vụ; JSON camelCase; enum UPPER_SNAKE; phản hồi `{ data, meta }`; lỗi `{ error: { code, message, requestId } }`; thời gian ISO 8601 UTC; tiền là số nguyên VND; 4 vai trò nhân viên `ADMIN`, `BRANCH_MANAGER`, `POS_STAFF`, `INVENTORY_STAFF`.
@@ -15,7 +15,8 @@ Ngoại lệ có chủ đích: tài liệu viết bằng **tiếng Việt** (chu
 | 2 | [02-data-model.md](02-data-model.md) | ERD, bảng, enum, ràng buộc, Prisma schema nháp, SQL bổ sung |
 | 3 | [03-api-contract.md](03-api-contract.md) | Endpoint, request/response, mã lỗi |
 | 4 | [04-seed-and-acceptance.md](04-seed-and-acceptance.md) | Dữ liệu seed, test nghiệm thu, việc FE phải sửa |
-| 5 | [05-implementation-plan.md](05-implementation-plan.md) | Kế hoạch triển khai nhanh |
+| 5 | [05-implementation-plan.md](05-implementation-plan.md) | Kế hoạch triển khai nhanh, trạng thái từng bước |
+| 6 | [06-kiem-thu.md](06-kiem-thu.md) | Cách chạy test tự động, thử thủ công ([catalog.http](catalog.http)), kiểm tra cùng FE |
 
 ## 2. Nguồn đầu vào
 

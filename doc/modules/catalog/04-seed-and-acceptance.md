@@ -8,7 +8,7 @@ Thuộc [đặc tả Catalog](README.md). Seed chạy lại được nhiều l�
 
 Lấy từ QLY `business-demo.ts:19-37`: `CN01` Bến Nghé, `CN02` Bàn Cờ, `CN03` Chợ Lớn, `CN04` Tân Hưng, `CN05` Hàng Xanh, `CN06` Làng Đại Học, `CN07` Bảy Hiền, `CN08` Cityland, `CN09` Phan Xích Long, `CN10` Bắc Hải, `CN11` Lãnh Binh Thăng, `CN12` Kênh Nước Đen. Tất cả đang hoạt động, nhận đơn online.
 
-Tạo 2 tài khoản ADMIN bằng `npm run provision:staff` với mật khẩu lấy từ biến môi trường (để tách người lập và người duyệt, O-04). Không commit mật khẩu.
+Tạo 2 tài khoản ADMIN bằng `npm run provision:staff` với mật khẩu lấy từ biến môi trường (để tách người lập và người duyệt, O-04; cách chạy ở [06](06-kiem-thu.md) §2). Không commit mật khẩu. Dữ liệu seed (bảng giá, công thức, khóa) ghi người tạo/duyệt là hai UUID cố định `00000000-0000-4000-8000-000000000001`/`…0002`, không phải tài khoản thật.
 
 ### 1.2 Danh mục
 

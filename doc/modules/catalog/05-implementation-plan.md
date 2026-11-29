@@ -33,6 +33,8 @@ Tổng khoảng **7 ngày công**. Có 2 người thì chia song song sau bướ
 
 Bước 1–2 làm chung hoặc một người làm trước, vì cả hai phía đều dùng.
 
+**Trạng thái (29/11/2026): đã xong cả 7 bước.** 48/48 endpoint, 25/25 AT có test; `npm test` 51 test, `npm run test:integration` 52 test đều pass. Khác với kế hoạch: dùng một unit of work `Serializable` (thử lại khi xung đột) và update có điều kiện theo `status` + `lockVersion` thay vì `FOR UPDATE`.
+
 ## 2. Cách tăng tốc
 
 - **Domain thuần trước, HTTP sau.** Các quy tắc giá/còn-hết/readiness viết thành hàm thuần nhận dữ liệu đã nạp sẵn, test bằng Vitest không cần DB. Endpoint chỉ còn là nạp dữ liệu + gọi hàm.
