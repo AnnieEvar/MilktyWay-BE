@@ -45,7 +45,7 @@ Thuộc [đặc tả Catalog](README.md). Đường dẫn gốc `/api/v1`. Mọi
 | G2 | POST | `/catalog/option-groups` | `catalog.manage` | Thêm nhóm |
 | G3 | PATCH | `/catalog/option-groups/{optionGroupId}` | `catalog.manage` | name, sortOrder, isActive |
 | G4 | POST | `/catalog/option-groups/{optionGroupId}/values` | `catalog.manage` | Thêm giá trị |
-| G5 | PATCH | `/catalog/option-values/{optionValueId}` | `catalog.manage` | name, recipeFactor, sortOrder, isActive |
+| G5 | PATCH | `/catalog/option-values/{optionValueId}` | `catalog.manage` | name, recipeFactor, sortOrder, isActive. Đổi `recipeFactor` ghi audit `CATALOG_OPTION_FACTOR_CHANGED` |
 | **Giá** | | | | |
 | L1 | GET | `/catalog/price-lists?status=&page=&pageSize=` | `catalog.read` | Danh sách bảng giá |
 | L2 | GET | `/catalog/price-lists/{priceListId}` | `catalog.read` | Chi tiết kèm các dòng |
@@ -56,6 +56,7 @@ Thuộc [đặc tả Catalog](README.md). Đường dẫn gốc `/api/v1`. Mọi
 | L7 | POST | `/catalog/price-lists/{priceListId}/withdraw` | `catalog.manage` | `PENDING_APPROVAL → DRAFT` |
 | L8 | POST | `/catalog/price-lists/{priceListId}/approve` | `catalog.approve` | `→ APPROVED` |
 | L9 | POST | `/catalog/price-lists/{priceListId}/reject` | `catalog.approve` | `→ REJECTED` |
+| L11 | POST | `/catalog/price-lists/{priceListId}/apply` | `catalog.manage` + `catalog.approve` | Áp dụng: `DRAFT → APPROVED` trong một bước (gửi duyệt + duyệt) |
 | L10 | GET | `/catalog/prices?productId=&at=` | `catalog.read` | Giá hiệu lực của một món (size và tùy chọn) tại một thời điểm |
 | **Công thức** | | | | |
 | E1 | GET | `/catalog/recipes?targetType=&productId=&optionValueId=&outputItemId=&status=&page=&pageSize=` | `catalog.read` | Danh sách |
@@ -67,6 +68,7 @@ Thuộc [đặc tả Catalog](README.md). Đường dẫn gốc `/api/v1`. Mọi
 | E7 | POST | `/catalog/recipes/{recipeId}/withdraw` | `catalog.manage` | `PENDING_APPROVAL → DRAFT` |
 | E8 | POST | `/catalog/recipes/{recipeId}/approve` | `catalog.approve` | `→ APPROVED`, bản trước → `SUPERSEDED` |
 | E9 | POST | `/catalog/recipes/{recipeId}/reject` | `catalog.approve` | `→ REJECTED` |
+| E11 | POST | `/catalog/recipes/{recipeId}/apply` | `catalog.manage` + `catalog.approve` | Áp dụng: `DRAFT → APPROVED` trong một bước, bản trước → `SUPERSEDED` |
 | E10 | POST | `/catalog/requirements` | `orders.kitchen` hoặc `inventory.read` | Định lượng nguyên liệu và các bước pha cho các dòng |
 | **Khóa bán theo chi nhánh** | | | | |
 | B1 | GET | `/catalog/branches/{branchId}/menu-locks?active=` | `catalog.branchAvailability` | Danh sách khóa của chi nhánh |
@@ -272,6 +274,8 @@ Mở bán: body `{ "lockVersion": 3 }`. Ngừng bán: `{ "lockVersion": 3, "reas
 
 R9 body `{ "sizeCode": "L", "displayName": "Size L", "sortOrder": 2 }`; trả `422 CA_INVALID_SIZE_SET` nếu món không phải DRINK hoặc trùng size. R10: ngừng dùng size cuối cùng của món `ACTIVE` trả `409 CA_INVALID_STATE`.
 
+Với món đang `ACTIVE`: size mới thêm ở R9 được tạo ở trạng thái **ngừng dùng** (`isActive: false`) vì chưa có giá và công thức. Bật size (R10 `isActive: true`) phải đạt readiness của cả món, nếu không trả `409 CA_PRODUCT_NOT_READY` kèm `details.problems`. Nhờ vậy duyệt giá cho size mới không làm size đó bán được khi chưa có công thức.
+
 ### R11 `PUT /catalog/products/{productId}/options`
 
 Body `{ "lockVersion": 3, "optionGroups": [ …cùng cấu trúc với R3… ] }`. Thay toàn bộ cấu hình. Với món `ACTIVE`, kết quả vẫn phải đạt readiness, nếu không trả `409 CA_PRODUCT_NOT_READY`.
@@ -321,6 +325,9 @@ Xóa ảnh trên R2 và đặt `imageKey`/`imageUrl` về null. Response `204`.
 | withdraw | `{ "lockVersion": 2 }` | `409 CA_INVALID_STATE` |
 | approve | `{ "note": "" }` | `409 CA_INVALID_STATE`, `403 CA_SELF_APPROVAL_FORBIDDEN` |
 | reject | `{ "note": "Giá L chưa hợp lý" }` (bắt buộc) | `409 CA_INVALID_STATE`, `403 CA_SELF_APPROVAL_FORBIDDEN`, `422 VALIDATION_ERROR` |
+| apply (L11) | `{ "lockVersion": 0, "note": "" }` | `409 CA_INVALID_STATE` (không còn là nháp), `409 CA_VERSION_CONFLICT`, `422 CA_PRICE_LIST_EMPTY`, `422 CA_PRICE_TARGET_INVALID`, `403 CA_SELF_APPROVAL_FORBIDDEN` (khi bật tách người duyệt) |
+
+**Áp dụng (L11/E11)** dành cho mô hình một chủ kiêm ADMIN duy nhất: chạy đúng các kiểm tra của gửi duyệt và duyệt trong một giao dịch, ghi `submittedAt`, `reviewedBy/At`, `reviewNote` và một dòng audit như duyệt thường (thêm `details.direct = true`). Duyệt (L8/E8) và áp dụng đều kiểm tra lại các dòng ngay lúc duyệt.
 
 Duyệt xong trả về bảng giá với `effectiveFrom` cuối cùng (BR-12).
 
@@ -354,7 +361,7 @@ Tạo từ phiên bản có sẵn: `{ "fromRecipeId": "r…", "changeReason": "�
 - Lỗi: `422 CA_RECIPE_TARGET_INVALID`, `422 CA_RECIPE_INVALID` (không có dòng, số lượng ≤ 0, nguyên liệu trùng hoặc đã ngừng dùng, `scaleBy` không hợp lệ), `404 RESOURCE_NOT_FOUND`.
 - Response `201`: `{ id, code, targetType, variantId, optionValueId, outputItemId, versionNo, yieldQuantity, status, changeReason, lockVersion, items: [{ id, inventoryItemId, itemCode, itemName, unitCode, quantity, scaleBy, note }], steps: [{ stepNo, instruction }] }`.
 
-E4–E9 theo cùng quy tắc với bảng giá (`lockVersion`, `CA_INVALID_STATE`, `CA_SELF_APPROVAL_FORBIDDEN`). Duyệt trả `{ recipe, supersededRecipeId }`.
+E4–E9 theo cùng quy tắc với bảng giá (`lockVersion`, `CA_INVALID_STATE`, `CA_SELF_APPROVAL_FORBIDDEN`). Duyệt và áp dụng (E11, body `{ "lockVersion": 0, "note": "" }`) đều trả `{ recipe, supersededRecipeId }`.
 
 ### E10 `POST /catalog/requirements`
 
@@ -419,6 +426,7 @@ export interface CatalogPricingPort {
 | 409 | `CA_PRODUCT_NOT_READY` | Mở bán hoặc đổi cấu hình không đạt readiness (`details.problems`) |
 | 409 | `CA_IN_USE` | Xóa món/size đang được tham chiếu |
 | 409 | `CA_LOCK_ALREADY_ACTIVE` | Trùng khóa đang hiệu lực |
+| 409 | `CA_OPTION_IN_USE` | Tắt nhóm đang là nhóm bắt buộc, hoặc giá trị đang là mặc định của nhóm bắt buộc, của món `ACTIVE` (`details.products` liệt kê mã món) |
 | 409 | `CA_CONFLICT` / `CA_CONCURRENT_UPDATE` | Hai request ghi cùng lúc va chạm (ràng buộc duy nhất / giao dịch serializable); thử lại |
 | 403 | `CA_SELF_APPROVAL_FORBIDDEN` | Người duyệt trùng người tạo (BR-15, bật bằng `CATALOG_REQUIRE_SEPARATE_APPROVER=true`) |
 | 422 | `CA_INVALID_SIZE_SET` | BR-02 |

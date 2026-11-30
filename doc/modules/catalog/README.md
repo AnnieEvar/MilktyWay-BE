@@ -1,6 +1,6 @@
 # Module Catalog (CA) — Đặc tả
 
-Trạng thái: **bản v1.2, đã triển khai đủ 48 endpoint** · 29/11/2026 · Phụ trách: nhóm BE
+Trạng thái: **bản v1.3, đã triển khai đủ 50 endpoint** · 30/11/2026 · Phụ trách: nhóm BE
 Thay thế phần CA trong các tài liệu cũ v0.1 ở [doc/](../../) (`00`–`04`), các tài liệu đó đã lỗi thời.
 
 Đặc tả tuân theo chuẩn chung ở [doc/backend-standards](../../backend-standards/README.md): modular monolith; khóa UUID tách riêng mã nghiệp vụ; JSON camelCase; enum UPPER_SNAKE; phản hồi `{ data, meta }`; lỗi `{ error: { code, message, requestId } }`; thời gian ISO 8601 UTC; tiền là số nguyên VND; 4 vai trò nhân viên `ADMIN`, `BRANCH_MANAGER`, `POS_STAFF`, `INVENTORY_STAFF`.
@@ -71,7 +71,7 @@ Phát hiện chính:
 | O-01 | Món nào có size gì | Seed cả 12 món có M và L, L = M + 6.000 (khớp POS). ADMIN đổi được từng món; Customer FE bỏ `allowLarge` |
 | O-02 | Danh sách topping | 5 topping, gộp từ 2 FE (04 §1.4) |
 | O-03 | POS_STAFF có được khóa món hết hàng không | Không, chỉ ADMIN và BRANCH_MANAGER (khớp QLY FE) |
-| O-04 | Người duyệt phải khác người lập | Có, bật bằng biến môi trường `CATALOG_REQUIRE_SEPARATE_APPROVER=true`; seed 2 ADMIN. Tắt được khi demo một người |
+| O-04 | Người duyệt phải khác người lập | **Không** (30/11/2026): doanh nghiệp chỉ có một chủ kiêm ADMIN. Cờ `CATALOG_REQUIRE_SEPARATE_APPROVER` mặc định `false`; FE dùng thao tác Áp dụng (L11/E11). Cờ và tài khoản ADMIN thứ hai trong seed vẫn giữ để kiểm thử luồng hai người |
 | O-05 | Giới hạn số topping mỗi ly | Không giới hạn (khớp cả 2 FE) |
 | O-06 | Nóng/lạnh, loại sữa | Không seed; mô hình hỗ trợ qua nhóm loại `OTHER` |
 | O-07 | Món không pha chế (FOOD) | Có kiểu dữ liệu, không seed |
