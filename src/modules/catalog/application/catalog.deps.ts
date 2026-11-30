@@ -31,6 +31,16 @@ export async function requireStaff(
   return principal;
 }
 
+/** "Apply" = author and approver in one step: the caller needs both permissions. */
+export async function requireAuthorAndApprover(
+  deps: CatalogDeps,
+  context: AuthContext,
+): Promise<StaffPrincipal> {
+  const principal = await requireStaff(deps, context, "catalog.manage");
+  if (!hasPermission(principal, "catalog.approve")) throw forbidden();
+  return principal;
+}
+
 /** Whole catalog (drafts included, no branch locks) as seen at `at`. */
 export async function adminContext(repository: CatalogRepository, at: Date) {
   return buildCatalogContext(

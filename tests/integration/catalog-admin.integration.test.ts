@@ -42,6 +42,8 @@ const images: ImageStorage = {
 };
 
 let app: ReturnType<typeof createApp>;
+/** Same database and tokens, but without the separate-approver rule: the single-owner setup. */
+let ownerApp: ReturnType<typeof createApp>;
 const as: Record<"admin" | "admin2" | "manager" | "pos" | "warehouse", Record<string, string>> = {
   admin: {},
   admin2: {},
@@ -159,6 +161,21 @@ beforeAll(async () => {
     service: container.service,
     branchService: container.branchService,
     catalogService,
+    logger: pino({ enabled: false }),
+    ready: async () => {},
+  });
+  ownerApp = createApp({
+    config,
+    service: container.service,
+    branchService: container.branchService,
+    catalogService: createCatalogService({
+      repository: createPrismaCatalogRepository(runtime),
+      unitOfWork: createPrismaCatalogUnitOfWork(runtime),
+      identity: container.service,
+      clock: () => now,
+      images,
+      settings: { requireSeparateApprover: false, maxImageBytes: config.R2_MAX_IMAGE_BYTES },
+    }),
     logger: pino({ enabled: false }),
     ready: async () => {},
   });
@@ -1076,5 +1093,219 @@ describe("branch menu locks", () => {
         },
       }),
     ).toBe(2);
+  });
+});
+
+describe("single owner: apply and guards on live products", () => {
+  let ts09 = "";
+  const owner = () => request(ownerApp);
+  const applyList = async (id: string) => {
+    const list = (
+      await owner()
+        .get(api(`/price-lists/${id}`))
+        .set(as.admin)
+        .expect(200)
+    ).body.data;
+    return owner()
+      .post(api(`/price-lists/${id}/apply`))
+      .set(as.admin)
+      .send({ lockVersion: list.lockVersion, note: "Áp dụng" });
+  };
+  const applyRecipe = async (id: string) => {
+    const recipe = (
+      await owner()
+        .get(api(`/recipes/${id}`))
+        .set(as.admin)
+        .expect(200)
+    ).body.data;
+    return owner()
+      .post(api(`/recipes/${id}/apply`))
+      .set(as.admin)
+      .send({ lockVersion: recipe.lockVersion });
+  };
+  const recipeItems = () => [
+    { inventoryItemId: items["BTP-001"], quantity: "150" },
+    { inventoryItemId: items["BTP-005"], quantity: "25", scaleBy: "SUGAR_LEVEL" },
+  ];
+
+  it("apply is refused while separate approvers are required", async () => {
+    const created = await request(app)
+      .post(api("/price-lists"))
+      .set(as.admin)
+      .send({
+        name: "Thử áp dụng",
+        effectiveFrom: "2026-12-20T00:00:00+07:00",
+        items: [{ variantId: variants["TS01-M"], priceVnd: 39000 }],
+      })
+      .expect(201);
+    const { id, lockVersion } = created.body.data;
+    const response = await request(app)
+      .post(api(`/price-lists/${id as string}/apply`))
+      .set(as.admin)
+      .send({ lockVersion })
+      .expect(403);
+    expect(response.body.error.code).toBe("CA_SELF_APPROVAL_FORBIDDEN");
+    await request(app)
+      .post(api(`/price-lists/${id as string}/apply`))
+      .set(as.manager)
+      .send({ lockVersion })
+      .expect(403);
+    await request(app)
+      .delete(api(`/price-lists/${id as string}`))
+      .set(as.admin)
+      .expect(204);
+  });
+
+  it("creates, applies and activates a product without the submit/approve round trip", async () => {
+    const product = (
+      await owner()
+        .post(api("/products"))
+        .set(as.admin)
+        .send({
+          code: "TS09",
+          name: "Trà sữa mè đen",
+          type: "DRINK",
+          categoryId: testCategoryId,
+          variants: [{ sizeCode: "M" }],
+          optionGroups: drinkOptions(),
+          initialPrices: {
+            effectiveFrom: "2026-12-20T00:00:00+07:00",
+            variants: [{ sizeCode: "M", priceVnd: 41000 }],
+          },
+          initialRecipes: [{ sizeCode: "M", items: recipeItems(), steps: ["Pha."] }],
+        })
+        .expect(201)
+    ).body.data;
+    ts09 = product.id;
+
+    const applied = await applyList(product.createdPriceListId);
+    expect(applied.status).toBe(200);
+    const list = applied.body.data;
+    expect(list).toMatchObject({ status: "APPROVED", reviewNote: "Áp dụng" });
+    const audit = await db.auditLog.findFirst({
+      where: { targetId: list.id, action: "CATALOG_PRICE_LIST_APPROVED" },
+    });
+    expect(audit?.details).toMatchObject({ direct: true });
+    // Applying twice is a state error: the list is no longer a draft.
+    expect((await applyList(list.id)).status).toBe(409);
+
+    const recipe = (await applyRecipe(product.createdRecipeIds[0])).body.data;
+    expect(recipe.recipe.status).toBe("APPROVED");
+    expect(recipe.supersededRecipeId).toBeNull();
+
+    const fresh = await detail(ts09);
+    await owner()
+      .post(api(`/products/${ts09}/activate`))
+      .set(as.admin)
+      .send({ lockVersion: fresh.lockVersion })
+      .expect(200);
+  });
+
+  it("a size added to an ACTIVE product starts unused and is enabled only when ready", async () => {
+    const added = (
+      await owner()
+        .post(api(`/products/${ts09}/variants`))
+        .set(as.admin)
+        .send({ sizeCode: "L" })
+        .expect(201)
+    ).body.data;
+    const sizeL = added.variants.find((v: { sku: string }) => v.sku === "TS09-L");
+    expect(sizeL.isActive).toBe(false);
+    expect(added.status).toBe("ACTIVE");
+
+    const blocked = await owner()
+      .patch(api(`/variants/${sizeL.id as string}`))
+      .set(as.admin)
+      .send({ isActive: true })
+      .expect(409);
+    expect(blocked.body.error.code).toBe("CA_PRODUCT_NOT_READY");
+    expect(blocked.body.error.details.problems.map((p: { code: string }) => p.code).sort()).toEqual(
+      ["VARIANT_PRICE_MISSING", "VARIANT_RECIPE_MISSING"],
+    );
+
+    const priced = await owner()
+      .post(api("/price-lists"))
+      .set(as.admin)
+      .send({
+        name: "Giá TS09-L",
+        effectiveFrom: "2026-12-20T00:00:00+07:00",
+        items: [{ variantId: sizeL.id, priceVnd: 47000 }],
+      })
+      .expect(201);
+    expect((await applyList(priced.body.data.id)).status).toBe(200);
+    const recipe = await owner()
+      .post(api("/recipes"))
+      .set(as.admin)
+      .send({
+        targetType: "VARIANT",
+        variantId: sizeL.id,
+        yieldQuantity: "1",
+        changeReason: "Size L",
+        items: recipeItems(),
+        steps: ["Pha."],
+      })
+      .expect(201);
+    expect((await applyRecipe(recipe.body.data.id)).status).toBe(200);
+
+    await owner()
+      .patch(api(`/variants/${sizeL.id as string}`))
+      .set(as.admin)
+      .send({ isActive: true })
+      .expect(200);
+  });
+
+  it("refuses to turn off an option that live products depend on", async () => {
+    const value = await owner()
+      .patch(api(`/option-values/${values["ICE:NORMAL"]}`))
+      .set(as.admin)
+      .send({ isActive: false })
+      .expect(409);
+    expect(value.body.error.code).toBe("CA_OPTION_IN_USE");
+    expect(value.body.error.details.products).toEqual(expect.arrayContaining(["TS01", "TS09"]));
+    const group = await owner()
+      .patch(api(`/option-groups/${groups.SUGAR}`))
+      .set(as.admin)
+      .send({ isActive: false })
+      .expect(409);
+    expect(group.body.error.code).toBe("CA_OPTION_IN_USE");
+  });
+
+  it("audits a change of recipe factor", async () => {
+    const group = (
+      await owner()
+        .post(api("/option-groups"))
+        .set(as.admin)
+        .send({
+          code: "SUGAR_AUDIT",
+          name: "Đường thử",
+          kind: "SUGAR_LEVEL",
+          selectionMode: "SINGLE",
+        })
+        .expect(201)
+    ).body.data;
+    createdGroupIds.push(group.id);
+    const created = (
+      await owner()
+        .post(api(`/option-groups/${group.id as string}/values`))
+        .set(as.admin)
+        .send({ code: "50", name: "50%", recipeFactor: "0.5" })
+        .expect(201)
+    ).body.data;
+    const valueId = created.values[0].id as string;
+    await owner()
+      .patch(api(`/option-values/${valueId}`))
+      .set(as.admin)
+      .send({ recipeFactor: "0.500" })
+      .expect(200);
+    expect(await db.auditLog.count({ where: { targetId: valueId } })).toBe(0);
+    await owner()
+      .patch(api(`/option-values/${valueId}`))
+      .set(as.admin)
+      .send({ recipeFactor: "0.6" })
+      .expect(200);
+    const audit = await db.auditLog.findFirst({
+      where: { targetId: valueId, action: "CATALOG_OPTION_FACTOR_CHANGED" },
+    });
+    expect(audit?.details).toEqual({ from: "0.500", to: "0.6" });
   });
 });

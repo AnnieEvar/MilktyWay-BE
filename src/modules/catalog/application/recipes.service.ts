@@ -21,7 +21,12 @@ import {
   versionConflict,
   type WorkflowAction,
 } from "../domain/rules.js";
-import { adminContext, requireStaff, type CatalogDeps } from "./catalog.deps.js";
+import {
+  adminContext,
+  requireAuthorAndApprover,
+  requireStaff,
+  type CatalogDeps,
+} from "./catalog.deps.js";
 import type { CatalogRepository } from "./ports/catalog.repository.js";
 import { recipeSummary } from "./views.js";
 
@@ -109,6 +114,51 @@ export function createRecipesService(deps: CatalogDeps) {
   ) {
     const guard = { status: allowedFrom(action), lockVersion };
     if (!(await repo.updateRecipe(recipe.id, guard, patch))) throw versionConflict();
+  }
+
+  /**
+   * Shared by approve (from PENDING_APPROVAL) and apply (from DRAFT): content is validated again,
+   * the previous APPROVED version of the same target becomes SUPERSEDED, one audit row is written.
+   * Returns the id of the superseded recipe, if any.
+   */
+  async function approveIn(
+    repo: CatalogRepository,
+    recipe: RecipeRecord,
+    reviewerId: string,
+    action: "approve" | "apply",
+    lockVersion: number | undefined,
+    note: string,
+  ) {
+    assertReviewer(recipe.createdById, reviewerId, settings.requireSeparateApprover);
+    await validate(repo, recipe, recipe.yieldQuantity, recipe.items);
+    const now = clock();
+    const previous = await repo.findApprovedRecipeId(recipe, recipe.id);
+    if (
+      previous &&
+      !(await repo.updateRecipe(previous, { status: "APPROVED" }, { status: "SUPERSEDED" }))
+    )
+      throw versionConflict();
+    await transition(repo, recipe, action, lockVersion, {
+      status: "APPROVED",
+      approvedAt: now,
+      ...(action === "apply" ? { submittedAt: now } : {}),
+      reviewedById: reviewerId,
+      reviewedAt: now,
+      reviewNote: note,
+    });
+    await repo.audit({
+      actorId: reviewerId,
+      targetId: recipe.id,
+      action: "CATALOG_RECIPE_APPROVED",
+      reason: note || (action === "apply" ? "Áp dụng công thức" : "Duyệt công thức"),
+      details: {
+        code: recipe.code,
+        versionNo: recipe.versionNo,
+        supersededRecipeId: previous,
+        direct: action === "apply",
+      },
+    });
+    return previous;
   }
 
   return {
@@ -244,32 +294,29 @@ export function createRecipesService(deps: CatalogDeps) {
     /** E8: the previous APPROVED version becomes SUPERSEDED in the same transaction. */
     async approveRecipe(context: AuthContext, id: string, input: { note: string }) {
       const { user } = await requireStaff(deps, context, "catalog.approve");
-      const supersededRecipeId = await unitOfWork.run(async (repo) => {
-        const recipe = await load(repo, id, "approve");
-        assertReviewer(recipe.createdById, user.id, settings.requireSeparateApprover);
-        const now = clock();
-        const previous = await repo.findApprovedRecipeId(recipe, recipe.id);
-        if (
-          previous &&
-          !(await repo.updateRecipe(previous, { status: "APPROVED" }, { status: "SUPERSEDED" }))
-        )
-          throw versionConflict();
-        await transition(repo, recipe, "approve", undefined, {
-          status: "APPROVED",
-          approvedAt: now,
-          reviewedById: user.id,
-          reviewedAt: now,
-          reviewNote: input.note,
-        });
-        await repo.audit({
-          actorId: user.id,
-          targetId: id,
-          action: "CATALOG_RECIPE_APPROVED",
-          reason: input.note || "Duyệt công thức",
-          details: { code: recipe.code, versionNo: recipe.versionNo, supersededRecipeId: previous },
-        });
-        return previous;
-      });
+      const supersededRecipeId = await unitOfWork.run(async (repo) =>
+        approveIn(repo, await load(repo, id, "approve"), user.id, "approve", undefined, input.note),
+      );
+      return { recipe: await find(repository, id), supersededRecipeId };
+    },
+
+    /** E11: DRAFT → APPROVED in one step (submit + approve) for the single owner. */
+    async applyRecipe(
+      context: AuthContext,
+      id: string,
+      input: { lockVersion: number; note: string },
+    ) {
+      const { user } = await requireAuthorAndApprover(deps, context);
+      const supersededRecipeId = await unitOfWork.run(async (repo) =>
+        approveIn(
+          repo,
+          await load(repo, id, "apply", input.lockVersion),
+          user.id,
+          "apply",
+          input.lockVersion,
+          input.note,
+        ),
+      );
       return { recipe: await find(repository, id), supersededRecipeId };
     },
 

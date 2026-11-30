@@ -18,12 +18,15 @@ import type {
   ProductType,
   SizeCode,
 } from "../domain/catalog.js";
+import { toMilli } from "../domain/catalog.js";
 import { checkReadiness } from "../domain/readiness.js";
 import {
+  activeProductsDependingOn,
   assertState,
   assertVersion,
   caError,
   normalizeVariants,
+  optionInUse,
   validateComboItems,
   validateOptionConfig,
   validatePriceItems,
@@ -219,7 +222,18 @@ export function createProductsService(deps: CatalogDeps) {
     ) {
       await requireStaff(deps, context, "catalog.manage");
       return unitOfWork.run(async (repo) => {
-        if (!(await repo.findOptionGroup(id))) throw notFound();
+        const group = await repo.findOptionGroup(id);
+        if (!group) throw notFound();
+        if (patch.isActive === false && group.isActive) {
+          const blocking = activeProductsDependingOn(await adminContext(repo, clock()), {
+            optionGroupId: id,
+          });
+          if (blocking.length)
+            throw optionInUse(
+              "Nhóm tùy chọn đang là nhóm bắt buộc của món đang bán. Bỏ nhóm khỏi các món đó trước.",
+              blocking,
+            );
+        }
         await repo.updateOptionGroup(id, patch);
         return groupView(repo, id);
       });
@@ -252,19 +266,38 @@ export function createProductsService(deps: CatalogDeps) {
         isActive?: boolean | undefined;
       },
     ) {
-      await requireStaff(deps, context, "catalog.manage");
+      const { user } = await requireStaff(deps, context, "catalog.manage");
       return unitOfWork.run(async (repo) => {
         const value = await repo.findOptionValue(id);
         if (!value) throw notFound();
         const group = await repo.findOptionGroup(value.optionGroupId);
         if (!group) throw notFound();
+        if (patch.isActive === false && value.isActive) {
+          const blocking = activeProductsDependingOn(await adminContext(repo, clock()), {
+            optionValueId: id,
+          });
+          if (blocking.length)
+            throw optionInUse(
+              "Giá trị đang là mặc định của món đang bán. Đổi mặc định của các món đó trước.",
+              blocking,
+            );
+        }
         const { recipeFactor, ...rest } = patch;
+        const factor = recipeFactor === undefined ? undefined : factorFor(group.kind, recipeFactor);
         await repo.updateOptionValue(id, {
           ...rest,
-          ...(recipeFactor === undefined
-            ? {}
-            : { recipeFactor: factorFor(group.kind, recipeFactor) }),
+          ...(factor === undefined ? {} : { recipeFactor: factor }),
         });
+        // The factor changes ingredient quantities of every recipe that scales by this group
+        // without a new recipe version, so the change is recorded in the audit log.
+        if (factor !== undefined && toMilli(factor ?? "1") !== (value.recipeFactorMilli ?? 1000))
+          await repo.audit({
+            actorId: user.id,
+            targetId: id,
+            action: "CATALOG_OPTION_FACTOR_CHANGED",
+            reason: `Đổi hệ số định lượng ${group.code}:${value.code}`,
+            details: { from: value.recipeFactor, to: factor },
+          });
         return groupView(repo, group.id);
       });
     },
@@ -499,7 +532,14 @@ export function createProductsService(deps: CatalogDeps) {
         const [variant] = normalizeVariants(product.type, product.name, [
           { ...input, sortOrder: input.sortOrder ?? product.variants.length + 1 },
         ]) as [ReturnType<typeof normalizeVariants>[number]];
-        await repo.addVariant(productId, `${product.code}-${variant.sizeCode}`, variant);
+        const variantId = await repo.addVariant(
+          productId,
+          `${product.code}-${variant.sizeCode}`,
+          variant,
+        );
+        // A new size of an ACTIVE product has no price or recipe yet. It starts unused so it
+        // cannot become sellable by a later price approval; enabling it re-checks readiness.
+        if (product.status === "ACTIVE") await repo.updateVariant(variantId, { isActive: false });
         await guardedUpdate(repo, productId, undefined, {});
       });
       return detail(repository, productId);
@@ -526,6 +566,18 @@ export function createProductsService(deps: CatalogDeps) {
               "CA_INVALID_STATE",
               "Món đang bán phải còn ít nhất một size đang dùng.",
             );
+        }
+        if (patch.isActive === true && !variant.isActive && variant.productStatus === "ACTIVE") {
+          // Enabling a size of an ACTIVE product: it needs a price and an approved recipe (BR-10).
+          const product = await loadProduct(repo, variant.productId);
+          const enabled = {
+            ...product,
+            variants: product.variants.map((v) =>
+              v.id === variantId ? { ...v, isActive: true } : v,
+            ),
+          };
+          const { readiness } = await readinessOf(repo, enabled);
+          if (!readiness.isReady) throw notReady(readiness.problems);
         }
         await repo.updateVariant(variantId, patch);
         await guardedUpdate(repo, variant.productId, undefined, {});

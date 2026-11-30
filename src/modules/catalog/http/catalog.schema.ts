@@ -298,6 +298,8 @@ export const updatePriceListSchema = z
   })
   .strict();
 export const approveSchema = z.object({ note: note.default("") }).strict();
+/** Apply = submit + approve of a DRAFT in one step. */
+export const applySchema = z.object({ lockVersion, note: note.default("") }).strict();
 export const rejectSchema = z.object({ note: z.string().trim().min(1).max(1000) }).strict();
 export const effectivePricesSchema = z
   .object({ productId: z.uuid(), at: dateTime.optional() })

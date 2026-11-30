@@ -197,6 +197,12 @@ export function createCatalogController(service: CatalogService) {
         data: await service.approvePriceList(context(res), param(req, "priceListId"), input),
       });
     },
+    async applyPriceList(req: Request, res: Response) {
+      const input = schemas.applySchema.parse(req.body);
+      res.json({
+        data: await service.applyPriceList(context(res), param(req, "priceListId"), input),
+      });
+    },
     async rejectPriceList(req: Request, res: Response) {
       const input = schemas.rejectSchema.parse(req.body);
       res.json({
@@ -241,6 +247,10 @@ export function createCatalogController(service: CatalogService) {
     async approveRecipe(req: Request, res: Response) {
       const input = schemas.approveSchema.parse(req.body ?? {});
       res.json({ data: await service.approveRecipe(context(res), param(req, "recipeId"), input) });
+    },
+    async applyRecipe(req: Request, res: Response) {
+      const input = schemas.applySchema.parse(req.body);
+      res.json({ data: await service.applyRecipe(context(res), param(req, "recipeId"), input) });
     },
     async rejectRecipe(req: Request, res: Response) {
       const input = schemas.rejectSchema.parse(req.body);

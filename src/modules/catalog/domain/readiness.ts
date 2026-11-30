@@ -45,12 +45,13 @@ export function checkReadiness(
   for (const config of product.optionGroups) {
     const group = ctx.groups.get(config.optionGroupId);
     if (!group) continue;
-    if (
-      config.isRequired &&
-      group.selectionMode === "SINGLE" &&
-      config.values.filter((v) => v.isDefault).length !== 1
-    )
-      problems.push({ code: "OPTION_DEFAULT_MISSING", optionGroupId: group.id });
+    if (config.isRequired && group.selectionMode === "SINGLE") {
+      // Quotes apply the default automatically, so it must exist and still be in use.
+      const defaults = config.values.filter((v) => v.isDefault);
+      const defaultValue = defaults[0] ? ctx.values.get(defaults[0].optionValueId) : undefined;
+      if (defaults.length !== 1 || !defaultValue?.isActive)
+        problems.push({ code: "OPTION_DEFAULT_MISSING", optionGroupId: group.id });
+    }
     if (!isPricedKind(group)) continue;
     for (const link of config.values) {
       if (ctx.prices.optionPrice(link.optionValueId, product.id) === null)

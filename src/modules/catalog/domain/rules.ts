@@ -41,7 +41,8 @@ export function assertReviewer(createdById: string, reviewerId: string, requireS
     throw caError(403, "CA_SELF_APPROVAL_FORBIDDEN", "Người duyệt phải khác người tạo.");
 }
 
-export type WorkflowAction = "update" | "delete" | "submit" | "withdraw" | "approve" | "reject";
+export type WorkflowAction =
+  "update" | "delete" | "submit" | "withdraw" | "approve" | "reject" | "apply";
 const transitions: Record<WorkflowAction, readonly RecipeStatus[]> = {
   update: ["DRAFT"],
   delete: ["DRAFT"],
@@ -49,6 +50,8 @@ const transitions: Record<WorkflowAction, readonly RecipeStatus[]> = {
   withdraw: ["PENDING_APPROVAL"],
   approve: ["PENDING_APPROVAL"],
   reject: ["PENDING_APPROVAL"],
+  /** Submit + approve in one step, for a single owner who is both author and approver. */
+  apply: ["DRAFT"],
 };
 export const allowedFrom = (action: WorkflowAction) => transitions[action];
 
@@ -144,6 +147,34 @@ export function validateOptionConfig(
       throw invalidOptions("Số giá trị mặc định vượt quá maxSelect.", id);
   }
 }
+
+/**
+ * Codes of ACTIVE products that would break if the option group or value were turned off:
+ * the group is required for them, or the value is the default of one of their required groups
+ * (quotes apply that default automatically, so every quote would fail).
+ */
+export function activeProductsDependingOn(
+  ctx: CatalogContext,
+  target: { optionGroupId: string } | { optionValueId: string },
+): string[] {
+  const codes: string[] = [];
+  for (const product of ctx.products.values()) {
+    if (product.status !== "ACTIVE") continue;
+    const depends = product.optionGroups.some((config) =>
+      "optionGroupId" in target
+        ? config.optionGroupId === target.optionGroupId && config.isRequired
+        : config.isRequired &&
+          config.values.some(
+            (link) => link.isDefault && link.optionValueId === target.optionValueId,
+          ),
+    );
+    if (depends) codes.push(product.code);
+  }
+  return codes.sort();
+}
+
+export const optionInUse = (message: string, productCodes: string[]) =>
+  caError(409, "CA_OPTION_IN_USE", message, { products: productCodes });
 
 const invalidCombo = (message: string) => caError(422, "CA_COMBO_INVALID", message);
 

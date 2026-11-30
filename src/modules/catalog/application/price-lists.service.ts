@@ -15,7 +15,12 @@ import {
   versionConflict,
   type WorkflowAction,
 } from "../domain/rules.js";
-import { adminContext, requireStaff, type CatalogDeps } from "./catalog.deps.js";
+import {
+  adminContext,
+  requireAuthorAndApprover,
+  requireStaff,
+  type CatalogDeps,
+} from "./catalog.deps.js";
 import type { CatalogRepository } from "./ports/catalog.repository.js";
 import { priceListView } from "./views.js";
 
@@ -76,6 +81,46 @@ export function createPriceListsService(deps: CatalogDeps) {
   ) {
     const guard = { status: allowedFrom(action) as PriceListRecord["status"][], lockVersion };
     if (!(await repo.updatePriceList(list.id, guard, patch))) throw versionConflict();
+  }
+
+  /**
+   * Shared by approve (from PENDING_APPROVAL) and apply (from DRAFT). Lines are validated again:
+   * a target may have changed since the list was submitted.
+   */
+  async function approveIn(
+    repo: CatalogRepository,
+    list: PriceListRecord,
+    reviewerId: string,
+    action: "approve" | "apply",
+    lockVersion: number | undefined,
+    note: string,
+  ) {
+    assertReviewer(list.createdById, reviewerId, settings.requireSeparateApprover);
+    if (list.items.length === 0)
+      throw caError(422, "CA_PRICE_LIST_EMPTY", "Bảng giá phải có ít nhất một dòng.");
+    const now = clock();
+    validatePriceItems(await adminContext(repo, now), list.items);
+    const effectiveFrom = approvedEffectiveFrom(list.effectiveFrom, now);
+    await transition(repo, list, action, lockVersion, {
+      status: "APPROVED",
+      effectiveFrom,
+      ...(action === "apply" ? { submittedAt: now } : {}),
+      reviewedById: reviewerId,
+      reviewedAt: now,
+      reviewNote: note,
+    });
+    await repo.audit({
+      actorId: reviewerId,
+      targetId: list.id,
+      action: "CATALOG_PRICE_LIST_APPROVED",
+      reason: note || (action === "apply" ? "Áp dụng bảng giá" : "Duyệt bảng giá"),
+      details: {
+        code: list.code,
+        effectiveFrom: effectiveFrom.toISOString(),
+        itemCount: list.items.length,
+        direct: action === "apply",
+      },
+    });
   }
 
   return {
@@ -195,27 +240,21 @@ export function createPriceListsService(deps: CatalogDeps) {
       const { user } = await requireStaff(deps, context, "catalog.approve");
       await unitOfWork.run(async (repo) => {
         const list = await load(repo, id, "approve");
-        assertReviewer(list.createdById, user.id, settings.requireSeparateApprover);
-        const now = clock();
-        const effectiveFrom = approvedEffectiveFrom(list.effectiveFrom, now);
-        await transition(repo, list, "approve", undefined, {
-          status: "APPROVED",
-          effectiveFrom,
-          reviewedById: user.id,
-          reviewedAt: now,
-          reviewNote: input.note,
-        });
-        await repo.audit({
-          actorId: user.id,
-          targetId: id,
-          action: "CATALOG_PRICE_LIST_APPROVED",
-          reason: input.note || "Duyệt bảng giá",
-          details: {
-            code: list.code,
-            effectiveFrom: effectiveFrom.toISOString(),
-            itemCount: list.items.length,
-          },
-        });
+        await approveIn(repo, list, user.id, "approve", undefined, input.note);
+      });
+      return view(repository, id);
+    },
+
+    /** L11: DRAFT → APPROVED in one step (submit + approve) for the single owner. */
+    async applyPriceList(
+      context: AuthContext,
+      id: string,
+      input: { lockVersion: number; note: string },
+    ) {
+      const { user } = await requireAuthorAndApprover(deps, context);
+      await unitOfWork.run(async (repo) => {
+        const list = await load(repo, id, "apply", input.lockVersion);
+        await approveIn(repo, list, user.id, "apply", input.lockVersion, input.note);
       });
       return view(repository, id);
     },

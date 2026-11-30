@@ -485,6 +485,14 @@ describe("catalog readiness", () => {
       { code: "COMBO_EMPTY" },
     ]);
   });
+
+  it("requires the default of a required single-choice group to be in use", () => {
+    const ctx = context();
+    ctx.values.set("s50", { ...(ctx.values.get("s50") as OptionValue), isActive: false });
+    expect(
+      checkReadiness(ctx, ts01, new Set(["TS01-M", "TS01-L", "tBp", "tPud"])).problems,
+    ).toEqual([{ code: "OPTION_DEFAULT_MISSING", optionGroupId: "g-sugar" }]);
+  });
 });
 
 describe("catalog requirements", () => {

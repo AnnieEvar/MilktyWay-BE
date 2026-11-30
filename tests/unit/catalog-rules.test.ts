@@ -6,6 +6,8 @@ import {
 } from "../../src/modules/catalog/domain/catalog.js";
 import { buildCatalogContext } from "../../src/modules/catalog/domain/pricing.js";
 import {
+  activeProductsDependingOn,
+  allowedFrom,
   approvedEffectiveFrom,
   assertReviewer,
   mergePriceItems,
@@ -191,6 +193,21 @@ describe("option configuration (BR-04/05)", () => {
   });
 });
 
+describe("option deactivation guard", () => {
+  it("finds ACTIVE products whose required group or default value depends on the option", () => {
+    // ts01 and cb01 both require SUGAR with default s50.
+    expect(activeProductsDependingOn(ctx, { optionGroupId: "g-sugar" })).toEqual(["CB01", "TS01"]);
+    expect(activeProductsDependingOn(ctx, { optionValueId: "s50" })).toEqual(["CB01", "TS01"]);
+    expect(activeProductsDependingOn(ctx, { optionValueId: "s70" })).toEqual([]);
+    expect(activeProductsDependingOn(ctx, { optionGroupId: "g-top" })).toEqual([]);
+    const drafts = buildCatalogContext(
+      { ...data, products: data.products.map((p) => ({ ...p, status: "DRAFT" as const })) },
+      NOW,
+    );
+    expect(activeProductsDependingOn(drafts, { optionValueId: "s50" })).toEqual([]);
+  });
+});
+
 describe("combos", () => {
   it("only allows sizes of drinks/food, without duplicates or nesting", () => {
     expect(
@@ -255,6 +272,11 @@ describe("price lists (BR-07, BR-12, BR-15)", () => {
     const future = new Date("2027-01-01");
     expect(approvedEffectiveFrom(future, NOW)).toEqual(future);
   });
+  it("applies (submit + approve) only from DRAFT", () => {
+    expect(allowedFrom("apply")).toEqual(["DRAFT"]);
+    expect(allowedFrom("approve")).toEqual(["PENDING_APPROVAL"]);
+  });
+
   it("blocks self-approval only when separation is required", () => {
     expect(code(() => assertReviewer("u1", "u1", true))).toBe("CA_SELF_APPROVAL_FORBIDDEN");
     expect(code(() => assertReviewer("u1", "u1", false))).toBeNull();

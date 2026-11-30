@@ -81,7 +81,7 @@ export function createCatalogRouter(
   router.post("/catalog/option-groups/:optionGroupId/values", ...write, c.createOptionValue);
   router.patch("/catalog/option-values/:optionValueId", ...write, c.updateOptionValue);
 
-  // Price lists (L1–L10)
+  // Price lists (L1–L11)
   router.get("/catalog/price-lists", protect, c.listPriceLists);
   router.post("/catalog/price-lists", ...write, c.createPriceList);
   router.get("/catalog/price-lists/:priceListId", protect, c.getPriceList);
@@ -91,9 +91,10 @@ export function createCatalogRouter(
   router.post("/catalog/price-lists/:priceListId/withdraw", ...write, c.withdrawPriceList);
   router.post("/catalog/price-lists/:priceListId/approve", ...write, c.approvePriceList);
   router.post("/catalog/price-lists/:priceListId/reject", ...write, c.rejectPriceList);
+  router.post("/catalog/price-lists/:priceListId/apply", ...write, c.applyPriceList);
   router.get("/catalog/prices", protect, c.effectivePrices);
 
-  // Recipes (E1–E10)
+  // Recipes (E1–E11)
   router.get("/catalog/recipes", protect, c.listRecipes);
   router.post("/catalog/recipes", ...write, c.createRecipe);
   router.get("/catalog/recipes/:recipeId", protect, c.getRecipe);
@@ -103,6 +104,7 @@ export function createCatalogRouter(
   router.post("/catalog/recipes/:recipeId/withdraw", ...write, c.withdrawRecipe);
   router.post("/catalog/recipes/:recipeId/approve", ...write, c.approveRecipe);
   router.post("/catalog/recipes/:recipeId/reject", ...write, c.rejectRecipe);
+  router.post("/catalog/recipes/:recipeId/apply", ...write, c.applyRecipe);
   // Read-only computation for kitchen/inventory screens: token only, like other staff reads.
   router.post("/catalog/requirements", protect, c.requirements);
 

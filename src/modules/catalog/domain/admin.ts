@@ -275,7 +275,8 @@ export type CatalogAuditAction =
   | "CATALOG_PRODUCT_ACTIVATED"
   | "CATALOG_PRODUCT_DEACTIVATED"
   | "CATALOG_MENU_LOCKED"
-  | "CATALOG_MENU_UNLOCKED";
+  | "CATALOG_MENU_UNLOCKED"
+  | "CATALOG_OPTION_FACTOR_CHANGED";
 export interface AuditEntry {
   actorId: string;
   targetId: string;
