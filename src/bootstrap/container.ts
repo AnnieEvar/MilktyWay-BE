@@ -1,18 +1,87 @@
 import type { Config } from "../config/env.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { createAuthService } from "../modules/auth-users/index.js";
-import { createPrismaAuthRepository, createPrismaAuthUnitOfWork } from "../modules/auth-users/infrastructure/prisma-auth.repository.js";
-import { createPasswordHasher, createTokenGateway } from "../modules/auth-users/infrastructure/security.js";
+import {
+  createPrismaAuthRepository,
+  createPrismaAuthUnitOfWork,
+} from "../modules/auth-users/infrastructure/prisma-auth.repository.js";
+import {
+  createPasswordHasher,
+  createTokenGateway,
+} from "../modules/auth-users/infrastructure/security.js";
 import { createOtpGateway } from "../modules/auth-users/infrastructure/otp.gateway.js";
 import type { OtpGateway } from "../modules/auth-users/application/ports/security.js";
+import { createBranchService } from "../modules/branch/index.js";
+import {
+  createPrismaBranchRepository,
+  createPrismaBranchUnitOfWork,
+} from "../modules/branch/infrastructure/prisma-branch.repository.js";
+import type { ImageStorage } from "../shared/application/image-storage.js";
+import { createR2ImageStorage } from "../shared/infrastructure/storage/r2-image-storage.js";
+import { createCatalogService } from "../modules/catalog/index.js";
+import {
+  createPrismaCatalogRepository,
+  createPrismaCatalogUnitOfWork,
+} from "../modules/catalog/infrastructure/prisma-catalog.repository.js";
 
-export async function createContainer(config: Config, prisma: PrismaClient, overrides: { clock?: () => Date; otp?: OtpGateway } = {}) {
+export async function createContainer(
+  config: Config,
+  prisma: PrismaClient,
+  overrides: { clock?: () => Date; otp?: OtpGateway; imageStorage?: ImageStorage | null } = {},
+) {
   const passwords = await createPasswordHasher();
-  const tokens = createTokenGateway({ accessSecret: config.ACCESS_TOKEN_SECRET, otpSecret: config.OTP_HMAC_SECRET, issuer: config.JWT_ISSUER });
+  const tokens = createTokenGateway({
+    accessSecret: config.ACCESS_TOKEN_SECRET,
+    otpSecret: config.OTP_HMAC_SECRET,
+    issuer: config.JWT_ISSUER,
+  });
   const repository = createPrismaAuthRepository(prisma);
   const unitOfWork = createPrismaAuthUnitOfWork(prisma);
-  const service = createAuthService({ repository, unitOfWork, passwords, tokens,
-    otp: overrides.otp ?? createOtpGateway(config), clock: overrides.clock ?? (() => new Date()),
-    settings: { accessTtlSeconds: config.ACCESS_TOKEN_TTL_SECONDS, sessionTtlSeconds: config.SESSION_TTL_SECONDS, rememberSessionTtlSeconds: config.REMEMBER_SESSION_TTL_SECONDS, idleTtlSeconds: config.SESSION_IDLE_TTL_SECONDS } });
-  return { service, repository, unitOfWork, passwords, tokens };
+  const service = createAuthService({
+    repository,
+    unitOfWork,
+    passwords,
+    tokens,
+    otp: overrides.otp ?? createOtpGateway(config),
+    clock: overrides.clock ?? (() => new Date()),
+    settings: {
+      accessTtlSeconds: config.ACCESS_TOKEN_TTL_SECONDS,
+      sessionTtlSeconds: config.SESSION_TTL_SECONDS,
+      rememberSessionTtlSeconds: config.REMEMBER_SESSION_TTL_SECONDS,
+      idleTtlSeconds: config.SESSION_IDLE_TTL_SECONDS,
+    },
+  });
+  const branchService = createBranchService({
+    repository: createPrismaBranchRepository(prisma),
+    unitOfWork: createPrismaBranchUnitOfWork(prisma),
+    identity: service,
+    clock: overrides.clock ?? (() => new Date()),
+  });
+  const imageStorage =
+    overrides.imageStorage !== undefined
+      ? overrides.imageStorage
+      : config.R2_ENABLED
+        ? createR2ImageStorage(config)
+        : null;
+  const catalogService = createCatalogService({
+    repository: createPrismaCatalogRepository(prisma),
+    unitOfWork: createPrismaCatalogUnitOfWork(prisma),
+    identity: service,
+    clock: overrides.clock ?? (() => new Date()),
+    images: imageStorage,
+    settings: {
+      requireSeparateApprover: config.CATALOG_REQUIRE_SEPARATE_APPROVER,
+      maxImageBytes: config.R2_MAX_IMAGE_BYTES,
+    },
+  });
+  return {
+    service,
+    branchService,
+    catalogService,
+    repository,
+    unitOfWork,
+    passwords,
+    tokens,
+    imageStorage,
+  };
 }
