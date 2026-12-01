@@ -1,0 +1,177 @@
+import { z } from "zod";
+import { dataResponse, jsonSchema, operation, schemaRef } from "../../../shared/http/openapi.js";
+import { staffRoles } from "../domain/identity.js";
+import * as schemas from "./auth.schema.js";
+
+const uuid = z.uuid();
+const date = z.iso.datetime();
+const assignment = z.object({
+  id: uuid,
+  branchId: uuid.nullable(),
+  warehouseId: uuid.nullable(),
+  terminalId: uuid.nullable(),
+  startedAt: date,
+});
+const scope = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("CHAIN") }),
+  z.object({ kind: z.literal("BRANCH"), branchIds: z.array(uuid) }),
+  z.object({ kind: z.literal("WAREHOUSE"), warehouseIds: z.array(uuid) }),
+  z.object({ kind: z.literal("SELF"), customerId: uuid }),
+]);
+const staff = z.object({
+  id: uuid,
+  employeeCode: z.string(),
+  email: z.email(),
+  fullName: z.string(),
+  role: z.enum(staffRoles),
+  status: z.enum(["ACTIVE", "LOCKED"]),
+  scopes: z.array(scope),
+  assignments: z.array(assignment),
+});
+const customer = z.object({
+  id: uuid,
+  phone: z.string(),
+  fullName: z.string().nullable(),
+  email: z.email().nullable(),
+  verifiedAt: date,
+  joinedAt: date.nullable(),
+  membershipStatus: z.enum(["ACTIVE", "NONE"]),
+});
+const credentials = dataResponse(schemaRef("SessionCredentials"));
+const customerData = dataResponse(schemaRef("Customer"));
+const authOperation = operation.bind(undefined, "AU - Authentication & users");
+
+export const authOpenApi = {
+  schemas: {
+    Staff: jsonSchema(staff),
+    Customer: jsonSchema(customer),
+    StaffAssignment: jsonSchema(assignment.extend({ userId: uuid, endedAt: date.nullable() })),
+    Principal: jsonSchema(
+      z.union([
+        staff.extend({ kind: z.literal("STAFF"), permissions: z.array(z.string()) }),
+        customer.extend({
+          kind: z.literal("CUSTOMER"),
+          role: z.literal("CUSTOMER"),
+          scopes: z.array(scope),
+        }),
+      ]),
+    ),
+    SessionCredentials: jsonSchema(
+      z.object({
+        accessToken: z.string(),
+        tokenType: z.literal("Bearer"),
+        expiresIn: z.number().int(),
+        csrfToken: z.string(),
+        sessionKind: schemas.sessionKindSchema,
+      }),
+    ),
+  },
+  paths: {
+    "/api/v1/auth/login": {
+      post: authOperation("loginStaff", "Log in as staff", {
+        public: true,
+        browser: true,
+        body: schemas.loginSchema,
+        response: credentials,
+        description:
+          "Sets an HttpOnly staff refresh cookie. Copy data.accessToken into Bearer authentication and data.csrfToken into the refresh request header.",
+      }),
+    },
+    "/api/v1/auth/refresh": {
+      post: authOperation("refreshSession", "Rotate a refresh session", {
+        browser: true,
+        body: schemas.refreshSchema,
+        response: credentials,
+        security: [{ staffRefresh: [] }, { customerRefresh: [] }],
+        parameters: [
+          { name: "X-CSRF-Token", in: "header", required: true, schema: { type: "string" } },
+        ],
+        description:
+          "Requires the matching STAFF/CUSTOMER refresh cookie and CSRF token. Browser cookies are sent automatically from the same origin.",
+      }),
+    },
+    "/api/v1/auth/csrf": {
+      get: authOperation("getCsrfToken", "Get the current session CSRF token", {
+        browser: true,
+        query: schemas.csrfQuerySchema,
+        security: [{ staffRefresh: [] }, { customerRefresh: [] }],
+        response: dataResponse(jsonSchema(z.object({ csrfToken: z.string() }))),
+      }),
+    },
+    "/api/v1/auth/logout": {
+      post: authOperation("logout", "Revoke the current session", { browser: true, status: 204 }),
+    },
+    "/api/v1/auth/me": {
+      get: authOperation("getPrincipal", "Get the current authenticated principal", {
+        response: dataResponse(schemaRef("Principal")),
+      }),
+    },
+    "/api/v1/users": {
+      get: authOperation("listStaff", "List staff visible to the current user", {
+        query: schemas.listUsersSchema,
+        response: dataResponse(schemaRef("Staff"), true),
+      }),
+    },
+    "/api/v1/users/{id}/access": {
+      patch: authOperation("updateStaffAccess", "Update staff role or status", {
+        id: true,
+        browser: true,
+        body: schemas.accessSchema,
+        response: dataResponse(schemaRef("Staff")),
+        description:
+          "Supply role and/or status plus a reason. Role and scope policies prevent self-elevation and changes outside the actor's scope.",
+      }),
+    },
+    "/api/v1/staff-assignments": {
+      post: authOperation("assignStaff", "Assign staff to a branch or warehouse", {
+        browser: true,
+        body: schemas.assignmentSchema,
+        status: 201,
+        response: dataResponse(schemaRef("StaffAssignment")),
+        description:
+          "Supply branchId or warehouseId. terminalId can restrict a branch assignment to a POS terminal.",
+      }),
+    },
+    "/api/v1/customers/otp/request": {
+      post: authOperation("requestCustomerOtp", "Request a customer login OTP", {
+        public: true,
+        browser: true,
+        body: schemas.otpRequestSchema,
+        status: 202,
+        response: dataResponse(
+          jsonSchema(z.object({ challengeId: uuid, expiresIn: z.number().int() })),
+        ),
+        description:
+          "OTP delivery uses the configured gateway. Development OTPs are written to the local mailbox; the API does not return the code.",
+      }),
+    },
+    "/api/v1/customers/otp/verify": {
+      post: authOperation("verifyCustomerOtp", "Verify an OTP and log in as a customer", {
+        public: true,
+        browser: true,
+        body: schemas.otpVerifySchema,
+        response: credentials,
+        description: "Sets an HttpOnly customer refresh cookie and returns access/CSRF tokens.",
+      }),
+    },
+    "/api/v1/customers/membership": {
+      post: authOperation("enrollMembership", "Enroll the authenticated customer as a member", {
+        browser: true,
+        body: schemas.membershipSchema,
+        status: 201,
+        response: customerData,
+      }),
+    },
+    "/api/v1/customers/me": {
+      get: authOperation("getCustomerProfile", "Get the authenticated customer profile", {
+        response: customerData,
+      }),
+      patch: authOperation("updateCustomerProfile", "Update the authenticated customer profile", {
+        browser: true,
+        body: schemas.profileSchema,
+        response: customerData,
+        description: "Supply at least one profile field. Set email to null to clear it.",
+      }),
+    },
+  },
+};

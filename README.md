@@ -11,3 +11,9 @@ Earlier business analysis documents are in `doc/`. Personal notes and progress t
 The BR module supports branches, delivery zones, POS terminals, and basic cash-shift opening/closing. See [the BR API guide](doc/branch-api.md) for requests and permissions.
 
 After configuring the development database, apply the committed migrations with `npm run db:deploy` and generate the client with `npm run db:generate`. Run `npm run dev` to start the API, or `npm run test:integration` to exercise AU and BR against a disposable local PostgreSQL instance.
+
+## API documentation
+
+Run `npm run dev`, then open [Scalar API Reference](http://localhost:3000/docs). The OpenAPI 3.1 document is available at `/openapi.json`. Replace port 3000 with `PORT` when configured differently. Documentation covers the implemented AU/BR endpoints and health checks; request schemas come from the HTTP Zod validators. The Scalar browser bundle is served locally from the installed package, without a CDN dependency.
+
+To test writes or login in Scalar, include the docs origin (for example `http://localhost:3000`) in `CORS_ORIGINS` and restart the server. Requests require `X-Requested-With: MilktyWay`; the documented header defaults to that value. Log in via `/api/v1/auth/login` (staff) or the OTP endpoints (customer), then paste `data.accessToken` into Scalar's Bearer authentication. Refresh cookies are HttpOnly and sent automatically on the same origin; use the returned `data.csrfToken` as `X-CSRF-Token` when refreshing. These routes retain the API's existing role and scope checks.
