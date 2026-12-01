@@ -1,4 +1,5 @@
 export { createAuthRouter } from "./http/auth.routes.js";
+export { authOpenApi } from "./http/auth.openapi.js";
 export { createAuthService, type AuthService } from "./application/auth.service.js";
 export type { AuthContext, DataScope, StaffRole, Principal } from "./domain/identity.js";
 export {

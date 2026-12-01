@@ -10,6 +10,7 @@ import { createAuthRouter, type AuthService } from "./modules/auth-users/index.j
 import { AppError } from "./shared/application/errors.js";
 import { createBranchRouter, type BranchService } from "./modules/branch/index.js";
 import { createCatalogRouter, type CatalogService } from "./modules/catalog/index.js";
+import { createDocsRouter } from "./docs/docs.routes.js";
 
 export function createApp(deps: {
   config: Config;
@@ -50,6 +51,7 @@ export function createApp(deps: {
   );
   app.use(express.json({ limit: "16kb", strict: true }));
   app.use(cookieParser());
+  app.use(createDocsRouter());
   app.get("/health/live", (_req, res) => {
     res.json({ status: "ok" });
   });

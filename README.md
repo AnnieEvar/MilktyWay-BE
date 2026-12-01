@@ -15,3 +15,9 @@ After configuring the development database, apply the committed migrations with 
 ## Image storage
 
 Cloudflare R2 image-storage preparation is documented in [the R2 guide](doc/r2-image-storage.md). Storage is disabled by default; enabling it requires the R2 variables in `.env.example`. The composition root exposes an optional `imageStorage` adapter for future module upload endpoints.
+
+## API documentation
+
+Run `npm run dev`, then open [Scalar API Reference](http://localhost:3000/docs). The OpenAPI 3.1 document is available at `/openapi.json`. Replace port 3000 with `PORT` when configured differently. Documentation covers the implemented AU/BR endpoints and health checks; request schemas come from the HTTP Zod validators. The Scalar browser bundle is served locally from the installed package, without a CDN dependency.
+
+To test writes or login in Scalar, include the docs origin (for example `http://localhost:3000`) in `CORS_ORIGINS` and restart the server. Requests require `X-Requested-With: MilktyWay`; the documented header defaults to that value. Log in via `/api/v1/auth/login` (staff) or the OTP endpoints (customer), then paste `data.accessToken` into Scalar's Bearer authentication. Refresh cookies are HttpOnly and sent automatically on the same origin; use the returned `data.csrfToken` as `X-CSRF-Token` when refreshing. These routes retain the API's existing role and scope checks.
