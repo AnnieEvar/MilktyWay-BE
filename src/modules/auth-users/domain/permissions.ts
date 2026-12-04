@@ -22,6 +22,8 @@ const permissions = {
   "orders.pos": ["POS_STAFF"],
   "orders.read": ["ADMIN", "BRANCH_MANAGER", "POS_STAFF"],
   "orders.kitchen": ["BRANCH_MANAGER", "POS_STAFF"],
+  "orders.online": ["POS_STAFF"],
+  "orders.cancel": ["BRANCH_MANAGER", "POS_STAFF"],
   "payments.verify": ["BRANCH_MANAGER"],
   "payments.refund": ["ADMIN", "BRANCH_MANAGER"],
   "promotions.manage": ["ADMIN"],

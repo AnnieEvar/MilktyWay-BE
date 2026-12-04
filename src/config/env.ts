@@ -26,6 +26,11 @@ const schema = z.object({
   OTP_WEBHOOK_TOKEN: z.string().default(""),
   // BR-15: price lists and recipes must be approved by someone other than their author.
   CATALOG_REQUIRE_SEPARATE_APPROVER: boolean.default(false),
+  // Orders (doc/modules/order): BR-16 confirmation timeout and sweep, BR-08 delivery fee.
+  ORDER_CONFIRM_TIMEOUT_MINUTES: z.coerce.number().int().min(1).max(120).default(5),
+  ORDER_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
+  ORDER_SHIPPING_FEE_VND: z.coerce.number().int().min(0).max(1_000_000).default(15_000),
+  ORDER_FREE_SHIPPING_FROM_VND: z.coerce.number().int().min(0).max(100_000_000).default(150_000),
   R2_ENABLED: boolean.default(false),
   R2_ENDPOINT: z.string().trim().default(""),
   R2_BUCKET: z.string().trim().default(""),

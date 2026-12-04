@@ -65,6 +65,8 @@ model Branch {
   deliveryZones    DeliveryZone[]
   priceLists       PriceList[]
   menuLocks        BranchMenuLock[]
+  orders           Order[]
+  orderSequences   OrderSequence[]
 
   @@map("branches")
 }
@@ -89,6 +91,7 @@ model PosTerminal {
   branch      Branch            @relation(fields: [branchId], references: [id])
   assignments StaffAssignment[]
   cashShifts  CashShift[]
+  orders      Order[]
 
   @@unique([branchId, code])
   @@map("pos_terminals")
@@ -120,6 +123,8 @@ model CashShift {
   terminal       PosTerminal @relation(fields: [terminalId], references: [id])
   openedBy       User        @relation("CashShiftOpener", fields: [openedById], references: [id])
   closedBy       User?       @relation("CashShiftCloser", fields: [closedById], references: [id])
+  orders         Order[]
+  payments       Payment[]
 
   @@index([terminalId, openedAt])
   @@map("cash_shifts")
@@ -144,16 +149,19 @@ model StaffAssignment {
 }
 
 model Customer {
-  id         String        @id @default(uuid()) @map("customer_id") @db.Uuid
-  phone      String        @unique
-  verifiedAt DateTime      @map("verified_at") @db.Timestamptz(3)
-  fullName   String?       @map("full_name")
-  email      String?
-  joinedAt   DateTime?     @map("joined_at") @db.Timestamptz(3)
-  consentAt  DateTime?     @map("consent_at") @db.Timestamptz(3)
-  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
-  sessions   AuthSession[]
+  id                  String               @id @default(uuid()) @map("customer_id") @db.Uuid
+  phone               String               @unique
+  verifiedAt          DateTime             @map("verified_at") @db.Timestamptz(3)
+  fullName            String?              @map("full_name")
+  email               String?
+  joinedAt            DateTime?            @map("joined_at") @db.Timestamptz(3)
+  consentAt           DateTime?            @map("consent_at") @db.Timestamptz(3)
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sessions            AuthSession[]
+  orders              Order[]
+  cancelRequests      OrderCancelRequest[]
+  loyaltyTransactions LoyaltyTransaction[]
 
   @@map("customers")
 }
@@ -387,6 +395,7 @@ model Product {
   comboItems     ComboItem[]          @relation("ComboProduct")
   priceOverrides PriceListItem[]      @relation("PriceItemProduct")
   menuLocks      BranchMenuLock[]
+  orderItems     OrderItem[]
 
   @@index([categoryId, status])
   @@map("products")
@@ -407,6 +416,7 @@ model ProductVariant {
   recipes      Recipe[]
   usedInCombos ComboItem[]      @relation("ComboComponent")
   menuLocks    BranchMenuLock[]
+  orderItems   OrderItem[]
 
   @@unique([productId, sizeCode])
   @@map("product_variants")
@@ -429,20 +439,21 @@ model OptionGroup {
 }
 
 model OptionValue {
-  id            String               @id @default(uuid()) @map("option_value_id") @db.Uuid
-  optionGroupId String               @map("option_group_id") @db.Uuid
-  code          String
-  name          String
-  recipeFactor  Decimal?             @map("recipe_factor") @db.Decimal(4, 3)
-  sortOrder     Int                  @default(0) @map("sort_order")
-  isActive      Boolean              @default(true) @map("is_active")
-  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
-  group         OptionGroup          @relation(fields: [optionGroupId], references: [id])
-  productLinks  ProductOptionValue[]
-  priceItems    PriceListItem[]
-  recipes       Recipe[]
-  menuLocks     BranchMenuLock[]
+  id               String               @id @default(uuid()) @map("option_value_id") @db.Uuid
+  optionGroupId    String               @map("option_group_id") @db.Uuid
+  code             String
+  name             String
+  recipeFactor     Decimal?             @map("recipe_factor") @db.Decimal(4, 3)
+  sortOrder        Int                  @default(0) @map("sort_order")
+  isActive         Boolean              @default(true) @map("is_active")
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  group            OptionGroup          @relation(fields: [optionGroupId], references: [id])
+  productLinks     ProductOptionValue[]
+  priceItems       PriceListItem[]
+  recipes          Recipe[]
+  menuLocks        BranchMenuLock[]
+  orderItemOptions OrderItemOption[]
 
   @@unique([optionGroupId, code])
   @@map("option_values")
@@ -631,4 +642,282 @@ model InventoryItem {
   producedBy  Recipe[]          @relation("RecipeOutput")
 
   @@map("inventory_items")
+}
+
+// ---------------------------------------------------------------------------
+// Order (OR) — doc/modules/order/02-data-model.md
+// ---------------------------------------------------------------------------
+
+enum OrderStatus {
+  AWAITING_PAYMENT
+  PENDING_CONFIRMATION
+  CONFIRMED
+  PREPARING
+  READY
+  DELIVERING
+  COMPLETED
+  CANCELLED
+
+  @@map("order_status")
+}
+
+enum OrderCancelReason {
+  CUSTOMER_REQUEST
+  STORE_REJECTED
+  STORE_CANCELLED
+  OUT_OF_STOCK
+  DELIVERY_FAILED
+  PAYMENT_EXPIRED
+  CONFIRMATION_TIMEOUT
+
+  @@map("order_cancel_reason")
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  BANK_TRANSFER
+  MOMO
+  COD
+
+  @@map("payment_method")
+}
+
+enum OrderPaymentStatus {
+  UNPAID
+  PAID
+  VOIDED
+  PARTIALLY_REFUNDED
+  REFUNDED
+
+  @@map("order_payment_status")
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  VOIDED
+
+  @@map("payment_status")
+}
+
+enum OrderActorType {
+  STAFF
+  CUSTOMER
+  SYSTEM
+
+  @@map("order_actor_type")
+}
+
+enum CancelRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("cancel_request_status")
+}
+
+enum MemberTier {
+  BRONZE
+  SILVER
+  GOLD
+  VIP
+
+  @@map("member_tier")
+}
+
+enum LoyaltyTransactionType {
+  EARN
+  REVOKE
+  REDEEM
+  ADJUST
+
+  @@map("loyalty_transaction_type")
+}
+
+model Order {
+  id                  String               @id @default(uuid()) @map("order_id") @db.Uuid
+  code                String               @unique
+  queueNumber         Int                  @map("queue_number")
+  businessDate        DateTime             @map("business_date") @db.Date
+  branchId            String               @map("branch_id") @db.Uuid
+  channel             SalesChannel
+  status              OrderStatus
+  cancelReason        OrderCancelReason?   @map("cancel_reason")
+  cancelNote          String?              @map("cancel_note")
+  paymentMethod       PaymentMethod        @map("payment_method")
+  paymentStatus       OrderPaymentStatus   @map("payment_status")
+  customerId          String?              @map("customer_id") @db.Uuid
+  customerName        String?              @map("customer_name")
+  customerPhone       String?              @map("customer_phone")
+  memberTier          MemberTier?          @map("member_tier")
+  recipientName       String?              @map("recipient_name")
+  recipientPhone      String?              @map("recipient_phone")
+  deliveryAddress     String?              @map("delivery_address")
+  note                String               @default("")
+  subtotalVnd         Int                  @map("subtotal_vnd")
+  memberDiscountVnd   Int                  @default(0) @map("member_discount_vnd")
+  shippingFeeVnd      Int                  @default(0) @map("shipping_fee_vnd")
+  totalVnd            Int                  @map("total_vnd")
+  terminalId          String?              @map("terminal_id") @db.Uuid
+  shiftId             String?              @map("shift_id") @db.Uuid
+  createdById         String?              @map("created_by") @db.Uuid
+  idempotencyKey      String               @unique @map("idempotency_key")
+  requestHash         String               @map("request_hash")
+  confirmDueAt        DateTime?            @map("confirm_due_at") @db.Timestamptz(3)
+  paymentDueAt        DateTime?            @map("payment_due_at") @db.Timestamptz(3)
+  confirmedAt         DateTime?            @map("confirmed_at") @db.Timestamptz(3)
+  readyAt             DateTime?            @map("ready_at") @db.Timestamptz(3)
+  completedAt         DateTime?            @map("completed_at") @db.Timestamptz(3)
+  cancelledAt         DateTime?            @map("cancelled_at") @db.Timestamptz(3)
+  lockVersion         Int                  @default(0) @map("lock_version")
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  branch              Branch               @relation(fields: [branchId], references: [id])
+  customer            Customer?            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  terminal            PosTerminal?         @relation(fields: [terminalId], references: [id], onDelete: Restrict)
+  shift               CashShift?           @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  items               OrderItem[]
+  events              OrderStatusEvent[]
+  cancelRequests      OrderCancelRequest[]
+  payments            Payment[]
+  loyaltyTransactions LoyaltyTransaction[]
+
+  @@index([branchId, status, createdAt])
+  @@index([customerId, createdAt])
+  @@index([recipientPhone, createdAt])
+  @@index([customerPhone, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id           String            @id @default(uuid()) @map("order_item_id") @db.Uuid
+  orderId      String            @map("order_id") @db.Uuid
+  lineNo       Int               @map("line_no")
+  variantId    String            @map("variant_id") @db.Uuid
+  productId    String            @map("product_id") @db.Uuid
+  productCode  String            @map("product_code")
+  productName  String            @map("product_name")
+  productType  ProductType       @map("product_type")
+  sku          String
+  sizeCode     SizeCode          @map("size_code")
+  quantity     Int
+  basePriceVnd Int               @map("base_price_vnd")
+  unitPriceVnd Int               @map("unit_price_vnd")
+  lineTotalVnd Int               @map("line_total_vnd")
+  discountVnd  Int               @default(0) @map("discount_vnd")
+  note         String            @default("")
+  comboItems   Json              @default("[]") @map("combo_items")
+  order        Order             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variant      ProductVariant    @relation(fields: [variantId], references: [id])
+  product      Product           @relation(fields: [productId], references: [id])
+  options      OrderItemOption[]
+
+  @@unique([orderId, lineNo])
+  @@map("order_items")
+}
+
+model OrderItemOption {
+  id               String      @id @default(uuid()) @map("order_item_option_id") @db.Uuid
+  orderItemId      String      @map("order_item_id") @db.Uuid
+  optionValueId    String      @map("option_value_id") @db.Uuid
+  optionGroupCode  String      @map("option_group_code")
+  code             String
+  name             String
+  quantity         Int
+  unitPriceVnd     Int         @map("unit_price_vnd")
+  isDefaultApplied Boolean     @default(false) @map("is_default_applied")
+  sortOrder        Int         @default(0) @map("sort_order")
+  item             OrderItem   @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  value            OptionValue @relation(fields: [optionValueId], references: [id])
+
+  @@map("order_item_options")
+}
+
+model OrderStatusEvent {
+  id         String         @id @default(uuid()) @map("order_status_event_id") @db.Uuid
+  orderId    String         @map("order_id") @db.Uuid
+  fromStatus OrderStatus?   @map("from_status")
+  toStatus   OrderStatus    @map("to_status")
+  actorType  OrderActorType @map("actor_type")
+  actorId    String?        @map("actor_id") @db.Uuid
+  reason     String?
+  note       String         @default("")
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  order      Order          @relation(fields: [orderId], references: [id])
+
+  @@index([orderId, createdAt])
+  @@map("order_status_events")
+}
+
+model OrderCancelRequest {
+  id           String              @id @default(uuid()) @map("cancel_request_id") @db.Uuid
+  orderId      String              @map("order_id") @db.Uuid
+  customerId   String              @map("customer_id") @db.Uuid
+  reason       String
+  status       CancelRequestStatus @default(PENDING)
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  reviewedById String?             @map("reviewed_by") @db.Uuid
+  reviewedAt   DateTime?           @map("reviewed_at") @db.Timestamptz(3)
+  reviewNote   String?             @map("review_note")
+  order        Order               @relation(fields: [orderId], references: [id])
+  customer     Customer            @relation(fields: [customerId], references: [id])
+
+  @@index([orderId, createdAt])
+  @@index([status, createdAt])
+  @@map("order_cancel_requests")
+}
+
+model OrderSequence {
+  branchId     String   @map("branch_id") @db.Uuid
+  businessDate DateTime @map("business_date") @db.Date
+  lastValue    Int      @map("last_value")
+  branch       Branch   @relation(fields: [branchId], references: [id])
+
+  @@id([branchId, businessDate])
+  @@map("order_sequences")
+}
+
+// Owned by the payment module (PA); created early with minimal columns.
+model Payment {
+  id            String        @id @default(uuid()) @map("payment_id") @db.Uuid
+  orderId       String        @map("order_id") @db.Uuid
+  method        PaymentMethod
+  status        PaymentStatus
+  amountVnd     Int           @map("amount_vnd")
+  tenderedVnd   Int?          @map("tendered_vnd")
+  changeVnd     Int?          @map("change_vnd")
+  shiftId       String?       @map("shift_id") @db.Uuid
+  providerRef   String?       @unique @map("provider_ref")
+  expiresAt     DateTime?     @map("expires_at") @db.Timestamptz(3)
+  failureReason String?       @map("failure_reason")
+  createdById   String?       @map("created_by") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt   DateTime?     @map("completed_at") @db.Timestamptz(3)
+  voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(3)
+  voidedById    String?       @map("voided_by") @db.Uuid
+  order         Order         @relation(fields: [orderId], references: [id])
+  shift         CashShift?    @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([shiftId, status])
+  @@map("payments")
+}
+
+// Owned by the promotion/loyalty module (PM); created early with minimal columns.
+model LoyaltyTransaction {
+  id         String                 @id @default(uuid()) @map("loyalty_transaction_id") @db.Uuid
+  customerId String                 @map("customer_id") @db.Uuid
+  orderId    String?                @map("order_id") @db.Uuid
+  type       LoyaltyTransactionType
+  points     Int
+  note       String                 @default("")
+  createdAt  DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  customer   Customer               @relation(fields: [customerId], references: [id])
+  order      Order?                 @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt])
+  @@map("loyalty_transactions")
 }

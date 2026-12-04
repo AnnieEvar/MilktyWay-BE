@@ -27,17 +27,19 @@ SĐT `0900000001`, `0900000002` khớp hội viên demo của Customer FE.
 
 ### 1.3 Đơn mẫu
 
-Tất cả là đơn `ONLINE`, `COD` của **CN01**, tạo bằng hàm domain chứ không ghi SQL tay, để đúng giá và snapshot. Mỗi đơn có `Idempotency-Key` cố định `seed-order-0001`… nên chạy lại seed không tạo trùng.
+Tất cả là đơn `ONLINE`, `COD` của **CN01**, có địa chỉ giao chung `12 Nguyễn Huệ, Phường Bến Nghé, Quận 1`. Giá và snapshot tính bằng chính `priceLines` của CA và `computeTotals` của OR. Mỗi đơn có `Idempotency-Key` cố định `seed-order-0001`… nên chạy lại seed không tạo trùng.
 
 | Key | Khách / người nhận | Dòng | Trạng thái | Ghi chú |
 |---|---|---|---|---|
 | `seed-order-0001` | 0900000002 / chính khách | TS01-L × 2 + BLACK_PEARL; TT01-M × 1 | `CONFIRMED` | |
-| `seed-order-0002` | khách vãng lai / 0901111111 | TS03-M × 2 | `PREPARING` | |
+| `seed-order-0002` | khách vãng lai / 0901111111 | TS05-M × 2 | `PREPARING` | |
 | `seed-order-0003` | 0900000001 / chính khách | CB01-ONE × 1 | `READY` | |
 | `seed-order-0004` | khách vãng lai / 0902222222 | TS04-M × 2 | `DELIVERING` | |
 | `seed-order-0005` | 0900000002 / chính khách | TS01-M × 2; TT01-M × 1 | `COMPLETED`, `PAID` | Có khoản thu COD và điểm `EARN` |
 | `seed-order-0006` | khách vãng lai / 0904444444 | TS06-M × 1 | `CANCELLED` `STORE_REJECTED` | |
-| `seed-order-0007` | 0900000001 / chính khách | TT02-M × 1 | `CONFIRMED` | Có yêu cầu hủy `PENDING` |
+| `seed-order-0007` | 0900000001 / chính khách | TT03-M × 1 | `CONFIRMED` | Có yêu cầu hủy `PENDING` |
+
+CN01 đang khóa TS03 và TT02 (seed catalog), nên đơn mẫu tránh hai món này.
 
 **Không seed đơn `PENDING_CONFIRMATION`**, vì tác vụ quét sẽ hủy nó sau 5 phút. Muốn thử luồng tiếp nhận thì đặt đơn mới từ Customer FE.
 

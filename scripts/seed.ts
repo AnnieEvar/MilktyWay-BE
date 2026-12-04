@@ -5,6 +5,7 @@
 import "dotenv/config";
 import { createPrismaClient } from "../src/shared/infrastructure/database/prisma-client.js";
 import { seedCatalog } from "./seed/catalog.seed.js";
+import { seedOrders } from "./seed/order.seed.js";
 
 if (process.env.NODE_ENV === "production")
   throw new Error("Refusing to seed a production environment.");
@@ -15,6 +16,8 @@ const prisma = createPrismaClient(url);
 try {
   await seedCatalog(prisma);
   console.log("Catalog seed completed.");
+  await seedOrders(prisma);
+  console.log("Order seed completed.");
 } finally {
   await prisma.$disconnect();
 }

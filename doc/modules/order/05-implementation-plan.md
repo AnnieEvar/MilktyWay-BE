@@ -24,6 +24,14 @@ Tổng khoảng **6,5 ngày công**. Có 2 người thì sau bước 2 chia song
 - **Người A** (bán hàng): bước 3 → 5 → 7.
 - **Người B** (khách hàng): bước 4 → 6 → 8.
 
+**Trạng thái (04/12/2026): xong bước 1 và 2.**
+- Migration `202612040001_add_orders`, quyền `orders.online` và `orders.cancel`, 4 biến `ORDER_*`.
+- Domain thuần `src/modules/order/domain/{order,totals,lifecycle,identity}.ts` với 20 unit test (`tests/unit/order-domain.test.ts`).
+- Seed `scripts/seed/order.seed.ts`, chạy hai lần trong test để kiểm tính idempotent.
+- 5 test tích hợp cho seed và ràng buộc SQL (`tests/integration/order-schema.integration.test.ts`).
+
+Ghi chú: `createPrismaCatalogRepository` đã nhận được client của transaction, nên việc "cho CA báo giá trong transaction của OR" chỉ là gọi `loadCatalogData` + `buildCatalogContext` + `priceLines` với client đó, không phải sửa CA.
+
 ## 2. Cách làm
 
 - **Bám đúng mẫu CA:**

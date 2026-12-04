@@ -500,7 +500,8 @@ ALTER TABLE orders ADD CONSTRAINT orders_channel_check CHECK (
      AND terminal_id IS NULL AND shift_id IS NULL AND created_by IS NULL)
   OR (channel IN ('COUNTER', 'TAKEAWAY')
      AND terminal_id IS NOT NULL AND shift_id IS NOT NULL AND created_by IS NOT NULL
-     AND recipient_name IS NULL AND delivery_address IS NULL AND shipping_fee_vnd = 0));
+     AND recipient_name IS NULL AND recipient_phone IS NULL AND delivery_address IS NULL
+     AND shipping_fee_vnd = 0));
 ALTER TABLE orders ADD CONSTRAINT orders_phone_check CHECK (
   (recipient_phone IS NULL OR recipient_phone ~ '^0[0-9]{9}$')
   AND (customer_phone IS NULL OR customer_phone ~ '^0[0-9]{9}$'));
@@ -544,11 +545,17 @@ CREATE UNIQUE INDEX loyalty_transactions_order_type_key
   ON loyalty_transactions (order_id, type) WHERE order_id IS NOT NULL;
 ALTER TABLE loyalty_transactions ADD CONSTRAINT loyalty_transactions_points_check CHECK (points <> 0);
 
--- Lịch sử trạng thái chỉ được thêm
-REVOKE UPDATE, DELETE ON order_status_events FROM auth_runtime;
+-- Lịch sử trạng thái chỉ được thêm, với mọi role kết nối
+CREATE FUNCTION order_status_events_append_only() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  RAISE EXCEPTION 'order_status_events is append-only';
+END $fn$;
+CREATE TRIGGER order_status_events_append_only
+  BEFORE UPDATE OR DELETE ON order_status_events
+  FOR EACH ROW EXECUTE FUNCTION order_status_events_append_only();
 ```
 
-Dòng `REVOKE` cuối cùng dùng role runtime `auth_runtime` mà hạ tầng hiện có đang dùng (giống cách đã làm với `audit_logs`). Nếu migration chạy ở môi trường không có role đó, bọc câu lệnh trong khối `DO $$ … IF EXISTS … $$`.
+Dùng trigger thay cho `REVOKE`, vì tên role runtime khác nhau giữa Supabase và DB test. Cuối migration còn có khối `REVOKE ALL … FROM anon, authenticated, service_role` giống các migration AU/BR/CA: dữ liệu nghiệp vụ chỉ đi qua Express.
 
 ## 6. Ghi chú truy vấn
 

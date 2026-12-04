@@ -80,7 +80,7 @@ Tài liệu viết bằng tiếng Việt. Tên định danh, enum, đường d�
 | Việc | Thuộc | Lý do |
 |---|---|---|
 | Thêm quyền `orders.online` (POS_STAFF) và `orders.cancel` (BRANCH_MANAGER, POS_STAFF) vào `permissions.ts` | auth-users | 01 §6 |
-| Cho `CatalogPricingPort.priceLines` nhận repository của transaction đang chạy (hoặc export hàm thuần `priceLines(ctx, lines)` cùng hàm nạp `CatalogContext` theo repository truyền vào) | catalog | Báo giá và ghi đơn nằm trong cùng một transaction (BR-10, BR-03) |
+| Gọi báo giá CA trong transaction của OR: `createPrismaCatalogRepository(tx).loadCatalogData` → `buildCatalogContext` → `priceLines` (đã có sẵn, chỉ cần dùng đúng client của transaction) | catalog | Báo giá và ghi đơn nằm trong cùng một transaction (BR-10, BR-03) |
 | Thêm quan hệ ngược vào `Branch`, `Customer`, `PosTerminal`, `CashShift`, `Product`, `ProductVariant`, `OptionValue` | branch, auth-users, catalog | Khóa ngoại từ bảng OR (02 §4) |
 | Tạo sớm bảng `payments` (PA) và `loyalty_transactions` (PM) | payment, promotion | 02 §3.7, §3.8 |
 | Seed quầy POS cho CN01–CN03 và khách hàng demo | branch, auth-users | 04 §1 |
