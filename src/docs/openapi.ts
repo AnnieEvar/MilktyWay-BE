@@ -2,6 +2,7 @@ import { z } from "zod";
 import { authOpenApi } from "../modules/auth-users/index.js";
 import { branchOpenApi } from "../modules/branch/index.js";
 import { catalogOpenApi } from "../modules/catalog/index.js";
+import { orderOpenApi } from "../modules/order/index.js";
 import { jsonSchema, schemaRef } from "../shared/http/openapi.js";
 
 export const openApiDocument = {
@@ -10,7 +11,7 @@ export const openApiDocument = {
     title: "MilktyWay API",
     version: "0.1.0",
     description: [
-      "Implemented AU (authentication/users), BR (branch operations) and CA (catalog) APIs.",
+      "Implemented AU (authentication/users), BR (branch operations), CA (catalog) and OR (orders) APIs.",
       "Responses use a data envelope; paginated lists also include meta. IDs are UUIDs and cash amounts are integer VND.",
       "To test protected endpoints, log in and paste data.accessToken into Bearer authentication.",
       "Writes and GET /auth/csrf require X-Requested-With: MilktyWay and an allowlisted Origin. Add this docs page's origin to CORS_ORIGINS to test writes in the browser. The browser supplies Origin automatically for writes.",
@@ -22,12 +23,14 @@ export const openApiDocument = {
     { name: "AU - Authentication & users" },
     { name: "BR - Branch operations" },
     { name: "CA - Catalog" },
+    { name: "OR - Orders" },
     { name: "Health" },
   ],
   paths: {
     ...authOpenApi.paths,
     ...branchOpenApi.paths,
     ...catalogOpenApi.paths,
+    ...orderOpenApi.paths,
     "/health/live": {
       get: {
         tags: ["Health"],
@@ -87,6 +90,7 @@ export const openApiDocument = {
       ...authOpenApi.schemas,
       ...branchOpenApi.schemas,
       ...catalogOpenApi.schemas,
+      ...orderOpenApi.schemas,
       Pagination: jsonSchema(
         z.object({ page: z.number().int(), pageSize: z.number().int(), total: z.number().int() }),
       ),

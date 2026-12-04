@@ -20,6 +20,7 @@ Tài liệu viết bằng tiếng Việt. Tên định danh, enum, đường d�
 | 3 | [03-api-contract.md](03-api-contract.md) | Endpoint, request/response, mã lỗi, port nội bộ |
 | 4 | [04-seed-and-acceptance.md](04-seed-and-acceptance.md) | Dữ liệu seed, test nghiệm thu, việc FE phải sửa |
 | 5 | [05-implementation-plan.md](05-implementation-plan.md) | Thứ tự làm, cách chia việc, định nghĩa hoàn thành |
+| 6 | [06-kiem-thu.md](06-kiem-thu.md) + [order.http](order.http) | Chạy test tự động, thử thủ công trên DB dev, kiểm tra cùng FE |
 
 ## 2. Nguồn đầu vào
 

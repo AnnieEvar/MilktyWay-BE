@@ -24,7 +24,7 @@ Tổng khoảng **6,5 ngày công**. Có 2 người thì sau bước 2 chia song
 - **Người A** (bán hàng): bước 3 → 5 → 7.
 - **Người B** (khách hàng): bước 4 → 6 → 8.
 
-**Trạng thái (04/12/2026): xong bước 1–7.**
+**Trạng thái (04/12/2026): xong cả 8 bước.**
 - Bước 1–2:
   - Migration `202612040001_add_orders`, quyền `orders.online` và `orders.cancel`, 4 biến `ORDER_*`.
   - Domain thuần `src/modules/order/domain/{order,totals,lifecycle,identity}.ts` với 20 unit test (`tests/unit/order-domain.test.ts`).
@@ -37,7 +37,8 @@ Tổng khoảng **6,5 ngày công**. Có 2 người thì sau bước 2 chia song
   - Một hàm `cancel` dùng chung cho từ chối, hủy, duyệt yêu cầu và tự hủy: áp BR-13 (hủy khoản thu khi ca còn mở, `OR_REFUND_REQUIRED` khi ca đã đóng), đóng yêu cầu hủy đang chờ, audit `ORDER_CANCELLED` / `ORDER_PAYMENT_VOIDED` khi người hủy là nhân viên.
   - Tác vụ quét `orderService.expireConfirmations()` chạy bằng `setInterval` trong `server.ts` (mỗi `ORDER_SWEEP_INTERVAL_SECONDS`, tối đa 100 đơn/lượt, mỗi đơn một transaction). Hủy do hệ thống chỉ ghi sự kiện `SYSTEM`, không ghi `audit_logs` vì bảng này bắt buộc `actor_id`.
   - Test phủ AT-OR-19, 24–29. Tổng cộng 35/35 AT đã có test.
-- Còn lại: bước 8 (Scalar/OpenAPI, `06-kiem-thu.md`, `order.http`).
+- Bước 8: `src/modules/order/http/order.openapi.ts` (17 endpoint, tag "OR - Orders", có header `Idempotency-Key`), đăng ký trong `src/docs/openapi.ts`, unit test trong `tests/unit/openapi.test.ts`; [06-kiem-thu.md](06-kiem-thu.md) và [order.http](order.http).
+- Chưa làm (ngoài OR-1): trả trước MoMo/chuyển khoản, khiếu nại, SSE, `OrderReadPort` / `OrderCompletedHandler` cho PA, RP, IN.
 
 Ghi chú: `createPrismaCatalogRepository` đã nhận được client của transaction, nên việc "cho CA báo giá trong transaction của OR" chỉ là gọi `loadCatalogData` + `buildCatalogContext` + `priceLines` với client đó, không phải sửa CA.
 

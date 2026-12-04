@@ -1,0 +1,498 @@
+import { z } from "zod";
+import {
+  dataResponse,
+  jsonSchema,
+  operation,
+  schemaRef,
+  type ApiSchema,
+} from "../../../shared/http/openapi.js";
+import {
+  cancelReasons,
+  orderStatuses,
+  staffCancelReasons,
+  type OrderStatus,
+} from "../domain/order.js";
+import * as schemas from "./order.schema.js";
+
+// --- Response shapes (mirror application/views.ts and order-pricing.ts) -------------
+
+const uuid = z.uuid();
+const date = z.iso.datetime();
+const vnd = z.number().int();
+const status = z.enum(orderStatuses);
+const channel = z.enum(["COUNTER", "TAKEAWAY", "ONLINE"]);
+const paymentMethod = z.enum(["CASH", "CARD", "BANK_TRANSFER", "COD", "MOMO"]);
+const orderPaymentStatus = z.enum(["UNPAID", "PAID", "VOIDED", "PARTIALLY_REFUNDED", "REFUNDED"]);
+const tier = z.enum(["BRONZE", "SILVER", "GOLD", "VIP"]);
+const actorType = z.enum(["STAFF", "CUSTOMER", "SYSTEM"]);
+const requestStatus = z.enum(["PENDING", "APPROVED", "REJECTED"]);
+const branchRef = z.object({ id: uuid, code: z.string(), name: z.string() });
+
+const item = z.object({
+  id: uuid,
+  lineNo: z.number().int(),
+  variantId: uuid,
+  productId: uuid,
+  productCode: z.string(),
+  productName: z.string(),
+  productType: z.enum(["DRINK", "COMBO", "FOOD"]),
+  sku: z.string(),
+  sizeCode: z.enum(["M", "L", "ONE"]),
+  quantity: z.number().int(),
+  options: z.array(
+    z.object({
+      optionValueId: uuid,
+      optionGroupCode: z.string(),
+      code: z.string(),
+      name: z.string(),
+      quantity: z.number().int(),
+      unitPriceVnd: vnd,
+      isDefaultApplied: z.boolean(),
+    }),
+  ),
+  comboItems: z.array(
+    z.object({ variantId: uuid, sku: z.string(), productName: z.string(), quantity: z.number() }),
+  ),
+  note: z.string(),
+  basePriceVnd: vnd,
+  unitPriceVnd: vnd,
+  lineTotalVnd: vnd,
+  discountVnd: vnd.describe("Share of the member discount allocated to this line (BR-07)."),
+});
+
+const common = {
+  id: uuid,
+  code: z.string().describe("{branchCode}-{yyMMdd}-{seq:04}, e.g. CN01-261204-0012."),
+  queueNumber: z.number().int(),
+  branch: branchRef,
+  channel,
+  status,
+  preparation: z.enum(["WAITING", "PREPARING", "READY"]).nullable(),
+  delivery: z.enum(["PICKUP", "WAITING", "DELIVERING", "DELIVERED"]).nullable(),
+  cancelReason: z.enum(cancelReasons).nullable(),
+  cancelNote: z.string().nullable(),
+  paymentMethod,
+  paymentStatus: orderPaymentStatus,
+  recipient: z
+    .object({ name: z.string(), phone: z.string(), address: z.string() })
+    .nullable()
+    .describe("Online orders only."),
+  note: z.string(),
+  items: z.array(item),
+  subtotalVnd: vnd,
+  memberDiscountVnd: vnd,
+  shippingFeeVnd: vnd,
+  totalVnd: vnd,
+  createdAt: date,
+  confirmedAt: date.nullable(),
+  readyAt: date.nullable(),
+  completedAt: date.nullable(),
+  cancelledAt: date.nullable(),
+  confirmDueAt: date.nullable(),
+  paymentDueAt: date.nullable(),
+};
+const timelineEvent = {
+  fromStatus: status.nullable(),
+  toStatus: status,
+  actorType,
+  reason: z.string().nullable(),
+  note: z.string(),
+  at: date,
+};
+
+const staffOrder = z.object({
+  ...common,
+  customer: z
+    .object({
+      id: uuid.nullable(),
+      name: z.string().nullable(),
+      phone: z.string().nullable(),
+      tier: tier.nullable(),
+    })
+    .nullable(),
+  payments: z.array(
+    z.object({
+      id: uuid,
+      method: paymentMethod,
+      status: z.enum(["PENDING", "SUCCEEDED", "FAILED", "CANCELLED", "VOIDED"]),
+      amountVnd: vnd,
+      tenderedVnd: vnd.nullable(),
+      changeVnd: vnd.nullable(),
+      shiftId: uuid.nullable(),
+      createdAt: date,
+      completedAt: date.nullable(),
+      voidedAt: date.nullable(),
+    }),
+  ),
+  pendingCancelRequest: z.object({ id: uuid, reason: z.string(), createdAt: date }).nullable(),
+  timeline: z.array(z.object({ ...timelineEvent, actorId: uuid.nullable() })),
+  terminalId: uuid.nullable(),
+  shiftId: uuid.nullable(),
+  createdById: uuid.nullable(),
+});
+
+const customerOrder = z.object({
+  ...common,
+  customer: z.object({ tier }).nullable(),
+  payments: z.array(
+    z.object({
+      method: paymentMethod,
+      status: z.enum(["PENDING", "SUCCEEDED", "FAILED", "CANCELLED", "VOIDED"]),
+      amountVnd: vnd,
+      createdAt: date,
+      completedAt: date.nullable(),
+    }),
+  ),
+  cancelRequest: z
+    .object({
+      id: uuid,
+      status: requestStatus,
+      reason: z.string(),
+      reviewNote: z.string().nullable(),
+      createdAt: date,
+      reviewedAt: date.nullable(),
+    })
+    .nullable()
+    .describe("Latest cancel request of the order."),
+  canRequestCancel: z.boolean(),
+  timeline: z.array(z.object(timelineEvent)),
+});
+
+const staffSummary = z.object({
+  id: uuid,
+  code: z.string(),
+  queueNumber: z.number().int(),
+  branch: branchRef,
+  channel,
+  status,
+  preparation: common.preparation,
+  delivery: common.delivery,
+  paymentMethod,
+  paymentStatus: orderPaymentStatus,
+  customerName: z.string().nullable(),
+  customerPhone: z.string().nullable(),
+  recipientName: z.string().nullable(),
+  totalVnd: vnd,
+  itemCount: z.number().int(),
+  hasPendingCancelRequest: z.boolean(),
+  createdAt: date,
+});
+
+const customerSummary = z.object({
+  id: uuid,
+  code: z.string(),
+  branch: branchRef,
+  status,
+  paymentMethod,
+  paymentStatus: orderPaymentStatus,
+  totalVnd: vnd,
+  itemCount: z.number().int(),
+  firstItemName: z.string().nullable(),
+  createdAt: date,
+  hasPendingCancelRequest: z.boolean(),
+});
+
+const kitchenCard = z.object({
+  id: uuid,
+  code: z.string(),
+  queueNumber: z.number().int(),
+  channel,
+  status: z.enum(["CONFIRMED", "PREPARING", "READY"]),
+  confirmedAt: date.nullable(),
+  waitingMinutes: z.number().int(),
+  note: z.string(),
+  items: z.array(
+    z.object({
+      id: uuid,
+      productName: z.string(),
+      sizeCode: z.enum(["M", "L", "ONE"]),
+      quantity: z.number().int(),
+      optionSummary: z.string().describe('e.g. "50% · Vừa đá · Trân châu đen".'),
+      note: z.string(),
+      variantId: uuid,
+      options: z.array(z.object({ optionValueId: uuid, quantity: z.number().int() })),
+    }),
+  ),
+});
+
+const counts = z.object({
+  PENDING_CONFIRMATION: z.number().int(),
+  CONFIRMED: z.number().int(),
+  PREPARING: z.number().int(),
+  READY: z.number().int(),
+  DELIVERING: z.number().int(),
+  pendingCancelRequests: z.number().int(),
+});
+
+const cancelRequest = z.object({
+  id: uuid,
+  order: z.object({ id: uuid, code: z.string(), status, totalVnd: vnd }),
+  reason: z.string(),
+  status: requestStatus,
+  createdAt: date,
+  reviewedById: uuid.nullable(),
+  reviewedAt: date.nullable(),
+  reviewNote: z.string().nullable(),
+});
+
+/** Quote lines are the catalog's priced lines (CA PriceQuote.lines). */
+const orderQuote: ApiSchema = (() => {
+  const schema = jsonSchema(
+    z.object({
+      branchId: uuid,
+      channel,
+      pricedAt: date,
+      isValid: z.boolean(),
+      lines: z.array(z.unknown()),
+      member: z
+        .object({ customerId: uuid, name: z.string().nullable(), tier, points: z.number().int() })
+        .nullable(),
+      subtotalVnd: vnd,
+      memberDiscountVnd: vnd,
+      shippingFeeVnd: vnd,
+      totalVnd: vnd,
+    }),
+  ) as { properties: Record<string, unknown> };
+  schema.properties.lines = { $ref: "#/components/schemas/PriceQuote/properties/lines" };
+  return schema;
+})();
+
+// --- Operation helpers ----------------------------------------------------------
+
+const pathId = (name: string): ApiSchema => ({
+  name,
+  in: "path",
+  required: true,
+  schema: { type: "string", format: "uuid" },
+});
+const IDEMPOTENCY_KEY: ApiSchema = {
+  name: "Idempotency-Key",
+  in: "header",
+  required: true,
+  description: "One UUID per click on “place order”, reused on every retry of that click.",
+  schema: { type: "string", format: "uuid" },
+};
+const data = (name: string) => dataResponse(schemaRef(name));
+const page = (name: string) => dataResponse(schemaRef(name), true);
+
+const orderOperation = operation.bind(undefined, "OR - Orders");
+type Options = NonNullable<Parameters<typeof operation>[3]>;
+/** Write: Bearer, X-Requested-With and an allowlisted Origin. */
+const write = (id: string, summary: string, options: Options = {}) =>
+  orderOperation(id, summary, { browser: true, ...options });
+/** Public route that also accepts an optional customer or staff token. */
+const optionalAuth = [{}, { bearerAuth: [] }];
+
+const ORDER = [pathId("orderId")];
+const REQUEST = [pathId("requestId")];
+const expected = (from: OrderStatus) => `expectedStatus must equal the current status (${from}).`;
+
+export const orderOpenApi = {
+  schemas: {
+    OrderQuote: orderQuote,
+    Order: jsonSchema(staffOrder),
+    CustomerOrder: jsonSchema(customerOrder),
+    OrderSummary: jsonSchema(staffSummary),
+    CustomerOrderSummary: jsonSchema(customerSummary),
+    KitchenCard: jsonSchema(kitchenCard),
+    OrderCounts: jsonSchema(counts),
+    OrderCancelRequest: jsonSchema(cancelRequest),
+  },
+  paths: {
+    // --- Public / customer (Q1, C1–C4) ---------------------------------------------
+    "/api/v1/orders/quote": {
+      post: orderOperation("quoteOrder", "Quote an order (Q1)", {
+        public: true,
+        security: optionalAuth,
+        body: schemas.quoteSchema,
+        response: data("OrderQuote"),
+        description: [
+          "Prices the lines with the catalog, then applies the member discount (BRONZE −2.000, SILVER −5.000, GOLD −5%, VIP −10%) and, for ONLINE, the delivery fee (15.000, free from 150.000). VAT included.",
+          "A logged-in customer gets their own tier on ONLINE quotes. customerPhone (member lookup at the counter) is for POS staff only: 403 otherwise.",
+          "Problems are reported per line (isValid=false). Rate limited (120/min/IP).",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/orders": {
+      post: orderOperation("createOnlineOrder", "Place an online COD order (C1)", {
+        public: true,
+        browser: true,
+        security: optionalAuth,
+        parameters: [IDEMPOTENCY_KEY],
+        body: schemas.onlineOrderSchema,
+        status: 201,
+        response: data("CustomerOrder"),
+        description: [
+          "Guest or logged-in customer (staff tokens: 403). Creates a PENDING_CONFIRMATION order due for confirmation within 5 minutes.",
+          "Replaying the same key and body returns the existing order with 200; the same key with another body is 409 OR_IDEMPOTENCY_CONFLICT.",
+          "Errors: 400 OR_IDEMPOTENCY_KEY_REQUIRED, 409 OR_BRANCH_NOT_ACCEPTING_ONLINE, 409 OR_BRANCH_BUSY, 409 OR_TOTAL_CHANGED (details.quote), 422 OR_LINES_INVALID (details.lines), 422 OR_PAYMENT_METHOD_INVALID (only COD in OR-1). Rate limited (30/min/IP).",
+        ].join("\n\n"),
+      }),
+      get: orderOperation("listOrders", "List orders (S2)", {
+        query: schemas.orderListQuerySchema,
+        response: page("OrderSummary"),
+        description:
+          "orders.read. ADMIN sees every branch; others only their assigned branches (403 for another branchId). status accepts a comma-separated list; from/to are Vietnam business dates; q searches code, name and phone.",
+      }),
+    },
+    "/api/v1/customers/me/orders": {
+      get: orderOperation("listMyOrders", "List my orders (C2)", {
+        query: schemas.customerOrdersQuerySchema,
+        response: {
+          type: "object",
+          required: ["data", "meta"],
+          properties: {
+            data: { type: "array", items: schemaRef("CustomerOrderSummary") },
+            meta: {
+              allOf: [
+                schemaRef("Pagination"),
+                {
+                  type: "object",
+                  properties: {
+                    counts: {
+                      type: "object",
+                      properties: {
+                        ACTIVE: { type: "integer" },
+                        COMPLETED: { type: "integer" },
+                        CANCELLED: { type: "integer" },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        description:
+          "Customer session (OTP). Includes orders of the customer and guest orders delivered to the same phone.",
+      }),
+    },
+    "/api/v1/customers/me/orders/{orderId}": {
+      get: orderOperation("getMyOrder", "Get one of my orders (C3)", {
+        parameters: ORDER,
+        response: data("CustomerOrder"),
+        description: "404 for an order of someone else. No staff, terminal or shift identifiers.",
+      }),
+    },
+    "/api/v1/customers/me/orders/{orderId}/cancel-requests": {
+      post: write("requestOrderCancel", "Ask to cancel one of my orders (C4)", {
+        parameters: ORDER,
+        body: schemas.cancelRequestSchema,
+        status: 201,
+        response: data("CustomerOrder"),
+        description:
+          "Only while PENDING_CONFIRMATION or CONFIRMED (409 OR_CANCEL_NOT_ALLOWED), one pending request at a time (409 OR_CANCEL_REQUEST_PENDING). Allowed again after a rejection.",
+      }),
+    },
+
+    // --- Staff (S1–S12) --------------------------------------------------------------
+    "/api/v1/pos/orders": {
+      post: write("createPosOrder", "Sell at the counter (S1)", {
+        parameters: [IDEMPOTENCY_KEY],
+        body: schemas.posOrderSchema,
+        status: 201,
+        response: data("Order"),
+        description: [
+          "orders.pos at the terminal the staff member is assigned to (409 OR_TERMINAL_MISMATCH), which must have an open shift (409 OR_SHIFT_NOT_OPEN). The order starts CONFIRMED and PAID; the payment is recorded in that shift.",
+          "CASH needs tenderedVnd ≥ total (422 OR_PAYMENT_INSUFFICIENT); changeVnd is returned. Same idempotency rules as C1.",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/orders/counts": {
+      get: orderOperation("countOrders", "Count orders by status (S9)", {
+        query: schemas.branchQuerySchema,
+        response: data("OrderCounts"),
+        description: "orders.read. Badge for pending online orders; poll every 15 seconds.",
+      }),
+    },
+    "/api/v1/orders/{idOrCode}": {
+      get: orderOperation("getOrder", "Get an order by id or code (S3)", {
+        parameters: [{ name: "idOrCode", in: "path", required: true, schema: { type: "string" } }],
+        response: data("Order"),
+        description: "orders.read. 404 outside the caller's branches.",
+      }),
+    },
+    "/api/v1/orders/{orderId}/accept": {
+      post: write("acceptOrder", "Accept an online order (S4)", {
+        parameters: ORDER,
+        body: schemas.acceptSchema,
+        response: data("Order"),
+        description: `orders.online (POS staff). ${expected("PENDING_CONFIRMATION")} 409 OR_STATUS_CHANGED, 409 OR_CONFIRMATION_EXPIRED after confirmDueAt.`,
+      }),
+    },
+    "/api/v1/orders/{orderId}/reject": {
+      post: write("rejectOrder", "Reject an online order (S5)", {
+        parameters: ORDER,
+        body: schemas.rejectSchema,
+        response: data("Order"),
+        description: `orders.online. ${expected("PENDING_CONFIRMATION")} The order becomes CANCELLED with STORE_REJECTED; audited.`,
+      }),
+    },
+    "/api/v1/orders/{orderId}/progress": {
+      post: write("progressOrder", "Move an order through the kitchen and delivery (S6)", {
+        parameters: ORDER,
+        body: schemas.progressSchema,
+        response: data("Order"),
+        description: [
+          "orders.kitchen. START: CONFIRMED→PREPARING; READY: PREPARING→READY; COMPLETE: READY→COMPLETED (counter/takeaway) or DELIVERING→COMPLETED (online); DISPATCH: READY→DELIVERING (online).",
+          "Completing a COD order records the cash payment (in the actor's open shift, if any). A completed, paid order of a member earns floor(total/10.000) points once.",
+          "409 OR_STATUS_CHANGED, 409 OR_INVALID_TRANSITION.",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/orders/{orderId}/cancel": {
+      post: write("cancelOrder", "Cancel an order (S7)", {
+        parameters: ORDER,
+        body: schemas.cancelSchema,
+        response: data("Order"),
+        description: [
+          `orders.cancel. reason: ${staffCancelReasons.join(", ")}.`,
+          "POS staff: CONFIRMED only, or DELIVERING with DELIVERY_FAILED. Branch manager: any status before completion. Otherwise 403 OR_CANCEL_FORBIDDEN.",
+          "A paid order is voided while its payment's shift is open (paymentStatus VOIDED, audit ORDER_PAYMENT_VOIDED); once the shift is closed: 409 OR_REFUND_REQUIRED. A pending customer request is closed.",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/kitchen/queue": {
+      get: orderOperation("getKitchenQueue", "Kitchen queue of a branch (S8)", {
+        query: schemas.branchQuerySchema,
+        response: {
+          type: "object",
+          required: ["data", "meta"],
+          properties: {
+            data: { type: "array", items: schemaRef("KitchenCard") },
+            meta: {
+              type: "object",
+              properties: { generatedAt: { type: "string", format: "date-time" } },
+            },
+          },
+        },
+        description:
+          "orders.kitchen. CONFIRMED, PREPARING and READY orders, oldest confirmation first; one card per order. branchId is required when the caller has several branches. Poll every 15 seconds.",
+      }),
+    },
+    "/api/v1/order-cancel-requests": {
+      get: orderOperation("listOrderCancelRequests", "List customer cancel requests (S10)", {
+        query: schemas.cancelRequestListQuerySchema,
+        response: page("OrderCancelRequest"),
+        description: "orders.cancel, scoped to the caller's branches. Oldest first.",
+      }),
+    },
+    "/api/v1/order-cancel-requests/{requestId}/approve": {
+      post: write("approveOrderCancelRequest", "Approve a cancel request (S11)", {
+        parameters: REQUEST,
+        body: schemas.approveCancelRequestSchema,
+        response: data("Order"),
+        description:
+          "orders.cancel. The order becomes CANCELLED with CUSTOMER_REQUEST (payments as in S7). 409 OR_CANCEL_NOT_ALLOWED once preparation started; 409 OR_INVALID_STATE if the request is no longer PENDING.",
+      }),
+    },
+    "/api/v1/order-cancel-requests/{requestId}/reject": {
+      post: write("rejectOrderCancelRequest", "Reject a cancel request (S12)", {
+        parameters: REQUEST,
+        body: schemas.rejectCancelRequestSchema,
+        response: data("Order"),
+        description: "orders.cancel. The order is unchanged; the customer may ask again.",
+      }),
+    },
+  },
+};
