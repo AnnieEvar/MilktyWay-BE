@@ -1,0 +1,101 @@
+import type { Request, Response } from "express";
+import { unauthorized } from "../../../shared/application/errors.js";
+import type { AuthContext } from "../../../shared/application/auth-context.js";
+import type { OrderService } from "../application/order.service.js";
+import { isUuid } from "../domain/identity.js";
+import { orError } from "../domain/order.js";
+import * as schemas from "./order.schema.js";
+
+const context = (res: Response): AuthContext => {
+  if (!res.locals.auth) throw unauthorized();
+  return res.locals.auth;
+};
+const optionalContext = (res: Response): AuthContext | undefined => res.locals.auth;
+const param = (req: Request, name: string) => schemas.idSchema.parse(req.params[name]);
+
+/** D-O13: one UUID per click on "place order", kept across retries. */
+function idempotencyKey(req: Request) {
+  const key = req.get("idempotency-key")?.trim();
+  if (!key || !isUuid(key))
+    throw orError(
+      400,
+      "OR_IDEMPOTENCY_KEY_REQUIRED",
+      "Thiếu hoặc sai định dạng header Idempotency-Key (UUID).",
+    );
+  return key.toLowerCase();
+}
+
+export function createOrderController(service: OrderService) {
+  return {
+    // --- Public / customer -------------------------------------------------
+    async quote(req: Request, res: Response) {
+      const input = schemas.quoteSchema.parse(req.body);
+      res.json({ data: await service.quote(optionalContext(res), input) });
+    },
+    async createOnline(req: Request, res: Response) {
+      const key = idempotencyKey(req);
+      const input = schemas.onlineOrderSchema.parse(req.body);
+      const { order, created } = await service.createOnlineOrder(optionalContext(res), key, input);
+      res.status(created ? 201 : 200).json({ data: order });
+    },
+    async myOrders(req: Request, res: Response) {
+      const query = schemas.customerOrdersQuerySchema.parse(req.query);
+      const result = await service.customerOrders(context(res), query);
+      res.json({
+        data: result.items,
+        meta: {
+          page: query.page,
+          pageSize: query.pageSize,
+          total: result.total,
+          counts: result.counts,
+        },
+      });
+    },
+    async myOrder(req: Request, res: Response) {
+      res.json({ data: await service.customerOrder(context(res), param(req, "orderId")) });
+    },
+
+    // --- Staff ---------------------------------------------------------------
+    async createPos(req: Request, res: Response) {
+      const key = idempotencyKey(req);
+      const input = schemas.posOrderSchema.parse(req.body);
+      const { order, created } = await service.createPosOrder(context(res), key, input);
+      res.status(created ? 201 : 200).json({ data: order });
+    },
+    async list(req: Request, res: Response) {
+      const query = schemas.orderListQuerySchema.parse(req.query);
+      const result = await service.listOrders(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async get(req: Request, res: Response) {
+      const idOrCode = String(req.params.idOrCode ?? "").trim();
+      if (!idOrCode || idOrCode.length > 40)
+        throw orError(404, "RESOURCE_NOT_FOUND", "Resource not found.");
+      res.json({ data: await service.getOrder(context(res), idOrCode) });
+    },
+    async counts(req: Request, res: Response) {
+      const { branchId } = schemas.branchQuerySchema.parse(req.query);
+      res.json({ data: await service.counts(context(res), branchId) });
+    },
+    async kitchen(req: Request, res: Response) {
+      const { branchId } = schemas.branchQuerySchema.parse(req.query);
+      const result = await service.kitchenQueue(context(res), branchId);
+      res.json({ data: result.items, meta: { generatedAt: result.generatedAt } });
+    },
+    async accept(req: Request, res: Response) {
+      const input = schemas.acceptSchema.parse(req.body);
+      res.json({ data: await service.acceptOrder(context(res), param(req, "orderId"), input) });
+    },
+    async reject(req: Request, res: Response) {
+      const input = schemas.rejectSchema.parse(req.body);
+      res.json({ data: await service.rejectOrder(context(res), param(req, "orderId"), input) });
+    },
+    async progress(req: Request, res: Response) {
+      const input = schemas.progressSchema.parse(req.body);
+      res.json({ data: await service.progressOrder(context(res), param(req, "orderId"), input) });
+    },
+  };
+}

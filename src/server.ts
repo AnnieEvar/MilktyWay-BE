@@ -10,7 +10,7 @@ try {
   const config = loadConfig(process.env);
   const prisma = createPrismaClient(config.DATABASE_URL, config.DB_POOL_MAX);
   await prisma.$connect();
-  const { service, branchService, catalogService, imageStorage } = await createContainer(
+  const { service, branchService, catalogService, orderService, imageStorage } = await createContainer(
     config,
     prisma,
   );
@@ -19,6 +19,7 @@ try {
     service,
     branchService,
     catalogService,
+    orderService,
     logger,
     ready: async () => {
       await prisma.$queryRaw`SELECT 1`;

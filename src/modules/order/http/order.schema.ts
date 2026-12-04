@@ -1,0 +1,154 @@
+import { z } from "zod";
+import { normalizePhone } from "../domain/identity.js";
+import { MAX_LINES, orderStatuses } from "../domain/order.js";
+
+export const idSchema = z.uuid();
+
+/** Vietnamese mobile number, normalised to `0xxxxxxxxx` (BR-03). */
+const phone = z
+  .string()
+  .trim()
+  .max(20)
+  .transform((value, ctx) => {
+    const normalized = normalizePhone(value);
+    if (!normalized) {
+      ctx.addIssue({ code: "custom", message: "Số điện thoại không hợp lệ." });
+      return z.NEVER;
+    }
+    return normalized;
+  });
+const money = z.number().int().min(0).max(100_000_000);
+const status = z.enum(orderStatuses);
+const channel = z.enum(["COUNTER", "TAKEAWAY", "ONLINE"]);
+const page = {
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+};
+
+/** One order line: a catalog quote line plus a preparation note (03 §3.1). */
+const line = (maxQuantity: number) =>
+  z
+    .object({
+      variantId: z.uuid(),
+      quantity: z.number().int().min(1).max(maxQuantity),
+      options: z
+        .array(
+          z
+            .object({
+              optionValueId: z.uuid(),
+              quantity: z.number().int().min(1).max(10).optional(),
+            })
+            .strict(),
+        )
+        .max(20)
+        .default([]),
+      note: z.string().trim().max(200).default(""),
+      clientUnitPriceVnd: money.optional(),
+    })
+    .strict();
+const lines = (maxQuantity: number) => z.array(line(maxQuantity)).min(1).max(MAX_LINES);
+
+// --- Q1 ---------------------------------------------------------------------
+export const quoteSchema = z
+  .object({
+    branchId: z.uuid(),
+    channel,
+    lines: lines(99),
+    customerPhone: phone.optional(),
+  })
+  .strict()
+  .superRefine((input, ctx) => {
+    // BR-04: online orders allow at most 20 per line.
+    if (input.channel !== "ONLINE") return;
+    input.lines.forEach((item, index) => {
+      if (item.quantity > 20)
+        ctx.addIssue({ code: "custom", path: ["lines", index, "quantity"], message: "Tối đa 20." });
+    });
+  });
+
+// --- S1 ---------------------------------------------------------------------
+export const posOrderSchema = z
+  .object({
+    terminalId: z.uuid(),
+    channel: z.enum(["COUNTER", "TAKEAWAY"]),
+    lines: lines(99),
+    customerPhone: phone.optional(),
+    customerName: z.string().trim().max(80).default(""),
+    note: z.string().trim().max(300).default(""),
+    payment: z
+      .object({
+        method: z.enum(["CASH", "CARD", "BANK_TRANSFER"]),
+        tenderedVnd: money.optional(),
+      })
+      .strict()
+      .refine((payment) => payment.method !== "CASH" || payment.tenderedVnd !== undefined, {
+        path: ["tenderedVnd"],
+        message: "Nhập tiền khách đưa.",
+      })
+      .transform((payment) => (payment.method === "CASH" ? payment : { method: payment.method })),
+    expectedTotalVnd: money,
+  })
+  .strict();
+
+// --- C1 ---------------------------------------------------------------------
+export const onlineOrderSchema = z
+  .object({
+    branchId: z.uuid(),
+    lines: lines(20),
+    recipient: z
+      .object({
+        name: z.string().trim().min(1).max(80),
+        phone,
+        address: z.string().trim().min(10).max(300),
+      })
+      .strict(),
+    note: z.string().trim().max(300).default(""),
+    paymentMethod: z.enum(["COD", "MOMO", "BANK_TRANSFER"]),
+    expectedTotalVnd: money,
+  })
+  .strict();
+
+// --- C2 ---------------------------------------------------------------------
+export const customerOrdersQuerySchema = z
+  .object({ tab: z.enum(["ACTIVE", "COMPLETED", "CANCELLED"]).default("ACTIVE"), ...page })
+  .strict();
+
+// --- S2, S8, S9 --------------------------------------------------------------
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+export const orderListQuerySchema = z
+  .object({
+    branchId: z.uuid().optional(),
+    status: z
+      .string()
+      .transform((value) =>
+        value
+          .split(",")
+          .map((part) => part.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(status).min(1).max(orderStatuses.length))
+      .optional(),
+    channel: channel.optional(),
+    paymentStatus: z
+      .enum(["UNPAID", "PAID", "VOIDED", "PARTIALLY_REFUNDED", "REFUNDED"])
+      .optional(),
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+    q: z.string().trim().min(1).max(100).optional(),
+    sort: z.enum(["-createdAt", "createdAt", "-totalVnd"]).default("-createdAt"),
+    ...page,
+  })
+  .strict();
+export const branchQuerySchema = z.object({ branchId: z.uuid().optional() }).strict();
+
+// --- S4, S5, S6 --------------------------------------------------------------
+export const acceptSchema = z.object({ expectedStatus: status }).strict();
+export const rejectSchema = z
+  .object({ expectedStatus: status, note: z.string().trim().min(3).max(500) })
+  .strict();
+export const progressSchema = z
+  .object({
+    action: z.enum(["START", "READY", "COMPLETE", "DISPATCH"]),
+    expectedStatus: status,
+  })
+  .strict();

@@ -24,11 +24,16 @@ Tổng khoảng **6,5 ngày công**. Có 2 người thì sau bước 2 chia song
 - **Người A** (bán hàng): bước 3 → 5 → 7.
 - **Người B** (khách hàng): bước 4 → 6 → 8.
 
-**Trạng thái (04/12/2026): xong bước 1 và 2.**
-- Migration `202612040001_add_orders`, quyền `orders.online` và `orders.cancel`, 4 biến `ORDER_*`.
-- Domain thuần `src/modules/order/domain/{order,totals,lifecycle,identity}.ts` với 20 unit test (`tests/unit/order-domain.test.ts`).
-- Seed `scripts/seed/order.seed.ts`, chạy hai lần trong test để kiểm tính idempotent.
-- 5 test tích hợp cho seed và ràng buộc SQL (`tests/integration/order-schema.integration.test.ts`).
+**Trạng thái (04/12/2026): xong bước 1–5.**
+- Bước 1–2:
+  - Migration `202612040001_add_orders`, quyền `orders.online` và `orders.cancel`, 4 biến `ORDER_*`.
+  - Domain thuần `src/modules/order/domain/{order,totals,lifecycle,identity}.ts` với 20 unit test (`tests/unit/order-domain.test.ts`).
+  - Seed `scripts/seed/order.seed.ts`, chạy hai lần trong test để kiểm tính idempotent.
+  - 5 test tích hợp cho seed và ràng buộc SQL (`tests/integration/order-schema.integration.test.ts`).
+- Bước 3–5 (Q1, S1–S6, S8, S9, C1–C3, thu COD, tích điểm):
+  - `src/modules/order/{application,infrastructure,http}` + gắn vào `app.ts`, `container.ts`; CORS cho phép header `Idempotency-Key`.
+  - `tests/integration/order.integration.test.ts` dùng chi nhánh riêng ORA–ORD để không đụng khóa món của seed. Phủ AT-OR-01–05, 07–18, 20–23, 30–35; AT-OR-06 nằm ở unit test.
+- Còn lại: bước 6 (hủy, yêu cầu hủy), 7 (tác vụ quét), 8 (Scalar).
 
 Ghi chú: `createPrismaCatalogRepository` đã nhận được client của transaction, nên việc "cho CA báo giá trong transaction của OR" chỉ là gọi `loadCatalogData` + `buildCatalogContext` + `priceLines` với client đó, không phải sửa CA.
 

@@ -23,6 +23,11 @@ import {
   createPrismaCatalogRepository,
   createPrismaCatalogUnitOfWork,
 } from "../modules/catalog/infrastructure/prisma-catalog.repository.js";
+import { createOrderService } from "../modules/order/index.js";
+import {
+  createPrismaOrderRepository,
+  createPrismaOrderUnitOfWork,
+} from "../modules/order/infrastructure/prisma-order.repository.js";
 
 export async function createContainer(
   config: Config,
@@ -74,10 +79,24 @@ export async function createContainer(
       maxImageBytes: config.R2_MAX_IMAGE_BYTES,
     },
   });
+  const orderService = createOrderService({
+    repository: createPrismaOrderRepository(prisma),
+    unitOfWork: createPrismaOrderUnitOfWork(prisma),
+    identity: service,
+    clock: overrides.clock ?? (() => new Date()),
+    settings: {
+      confirmTimeoutMinutes: config.ORDER_CONFIRM_TIMEOUT_MINUTES,
+      shipping: {
+        feeVnd: config.ORDER_SHIPPING_FEE_VND,
+        freeFromVnd: config.ORDER_FREE_SHIPPING_FROM_VND,
+      },
+    },
+  });
   return {
     service,
     branchService,
     catalogService,
+    orderService,
     repository,
     unitOfWork,
     passwords,
