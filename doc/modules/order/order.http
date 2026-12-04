@@ -1,0 +1,228 @@
+# Thử nhanh API Order bằng extension "REST Client" (humao.rest-client) trong VS Code.
+# Chạy server: npm run dev. Bấm "Send Request" phía trên từng request, theo thứ tự từ trên xuống.
+# Chuẩn bị DB và tài khoản: xem 06-kiem-thu.md §2.
+# Mỗi lần đặt đơn mới, đổi Idempotency-Key (REST Client tự sinh bằng {{$guid}}).
+# Bước 1, 2 dùng bộ lọc JSONPath [?(...)]; nếu bản REST Client của bạn không hỗ trợ,
+# chép tay id chi nhánh CN01 và id một size đang bán vào @branchId, @variantId.
+
+@base = http://localhost:3000/api/v1
+@origin = http://localhost:1800
+@posEmail = pos.cn01@milktyway.local
+@managerEmail = ql.cn01@milktyway.local
+@password = Doi-mat-khau-nay-2026!
+
+### 1. Chi nhánh CN01 (công khai)
+# @name branches
+GET {{base}}/branches
+
+@branchId = {{branches.response.body.$.data[?(@.code=='CN01')].id}}
+
+### 2. Menu CN01: lấy một size của món đang bán
+# @name menu
+GET {{base}}/catalog/menu?branchId={{branchId}}
+
+@variantId = {{menu.response.body.$.data.products[?(@.isAvailable==true)].variants[0].id}}
+
+### 3. Báo giá online cho khách vãng lai (Q1): có phí giao 15.000 nếu dưới 150.000
+# @name quote
+POST {{base}}/orders/quote
+Content-Type: application/json
+
+{ "branchId": "{{branchId}}", "channel": "ONLINE", "lines": [ { "variantId": "{{variantId}}", "quantity": 2 } ] }
+
+### 4. Đặt đơn COD (C1) → 201, PENDING_CONFIRMATION, confirmDueAt = +5 phút
+# @name online
+POST {{base}}/orders
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+Idempotency-Key: {{$guid}}
+
+{
+  "branchId": "{{branchId}}",
+  "lines": [ { "variantId": "{{variantId}}", "quantity": 2, "note": "Ít ngọt" } ],
+  "recipient": { "name": "Khách thử", "phone": "0900000002", "address": "12 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh" },
+  "paymentMethod": "COD",
+  "expectedTotalVnd": {{quote.response.body.$.data.totalVnd}}
+}
+
+@onlineId = {{online.response.body.$.data.id}}
+
+### 5. Đăng nhập POS CN01
+# @name pos
+POST {{base}}/auth/login
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "email": "{{posEmail}}", "password": "{{password}}" }
+
+@posToken = {{pos.response.body.$.data.accessToken}}
+
+### 6. Đăng nhập quản lý CN01
+# @name manager
+POST {{base}}/auth/login
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "email": "{{managerEmail}}", "password": "{{password}}" }
+
+@managerToken = {{manager.response.body.$.data.accessToken}}
+
+### 7. Badge đơn chờ (S9)
+GET {{base}}/orders/counts
+Authorization: Bearer {{posToken}}
+
+### 8. Nhận đơn online (S4) trong vòng 5 phút sau bước 4
+POST {{base}}/orders/{{onlineId}}/accept
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "expectedStatus": "PENDING_CONFIRMATION" }
+
+### 9. Hàng đợi bếp (S8): đơn vừa nhận nằm cuối hàng
+GET {{base}}/kitchen/queue
+Authorization: Bearer {{posToken}}
+
+### 10. Bắt đầu pha (S6). Lặp lại với READY/PREPARING, DISPATCH/READY, COMPLETE/DELIVERING
+POST {{base}}/orders/{{onlineId}}/progress
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "action": "START", "expectedStatus": "CONFIRMED" }
+
+### 11. Chi tiết theo mã đơn (S3): timeline, payments
+GET {{base}}/orders/{{online.response.body.$.data.code}}
+Authorization: Bearer {{posToken}}
+
+### 12. Quầy của CN01 (để bán tại quầy)
+# @name terminals
+GET {{base}}/pos-terminals?branchId={{branchId}}
+Authorization: Bearer {{managerToken}}
+
+@terminalId = {{terminals.response.body.$.data[0].id}}
+
+### 13. Quản lý mở ca cho quầy (BR). 409 nếu quầy đã có ca mở: bỏ qua bước này
+POST {{base}}/cash-shifts/open
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "terminalId": "{{terminalId}}", "openingCashVnd": 500000 }
+
+### 14. Báo giá tại quầy kèm SĐT hội viên SILVER (Q1, chỉ nhân viên POS)
+# @name counterQuote
+POST {{base}}/orders/quote
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+
+{ "branchId": "{{branchId}}", "channel": "COUNTER", "lines": [ { "variantId": "{{variantId}}", "quantity": 2 } ], "customerPhone": "0900000002" }
+
+### 15. Bán tại quầy, tiền mặt (S1) → 201, CONFIRMED, PAID, changeVnd
+# @name counter
+POST {{base}}/pos/orders
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+Idempotency-Key: {{$guid}}
+
+{
+  "terminalId": "{{terminalId}}",
+  "channel": "COUNTER",
+  "lines": [ { "variantId": "{{variantId}}", "quantity": 2 } ],
+  "customerPhone": "0900000002",
+  "payment": { "method": "CASH", "tenderedVnd": 200000 },
+  "expectedTotalVnd": {{counterQuote.response.body.$.data.totalVnd}}
+}
+
+### 16. Hủy đơn quầy khi ca còn mở (S7) → CANCELLED, khoản thu VOIDED
+POST {{base}}/orders/{{counter.response.body.$.data.id}}/cancel
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "expectedStatus": "CONFIRMED", "reason": "STORE_CANCELLED", "note": "Khách đổi ý" }
+
+### 17. Khách xin OTP (0900000002). Mã nằm trong .data/otp/<challengeId>.json khi OTP_PROVIDER=development
+# @name otp
+POST {{base}}/customers/otp/request
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "phone": "0900000002" }
+
+### 18. Nhập mã OTP vào "code" rồi gửi
+# @name customer
+POST {{base}}/customers/otp/verify
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "challengeId": "{{otp.response.body.$.data.challengeId}}", "code": "000000" }
+
+@customerToken = {{customer.response.body.$.data.accessToken}}
+
+### 19. Đơn của tôi (C2): có cả đơn vãng lai giao tới cùng SĐT
+GET {{base}}/customers/me/orders?tab=ACTIVE
+Authorization: Bearer {{customerToken}}
+
+### 20. Đặt thêm một đơn khi đã đăng nhập (có ưu đãi hạng SILVER)
+# @name memberQuote
+POST {{base}}/orders/quote
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+
+{ "branchId": "{{branchId}}", "channel": "ONLINE", "lines": [ { "variantId": "{{variantId}}", "quantity": 1 } ] }
+
+###
+# @name memberOrder
+POST {{base}}/orders
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+Idempotency-Key: {{$guid}}
+
+{
+  "branchId": "{{branchId}}",
+  "lines": [ { "variantId": "{{variantId}}", "quantity": 1 } ],
+  "recipient": { "name": "Nguyễn Minh Anh", "phone": "0900000002", "address": "12 Nguyễn Huệ, Quận 1, TP. Hồ Chí Minh" },
+  "paymentMethod": "COD",
+  "expectedTotalVnd": {{memberQuote.response.body.$.data.totalVnd}}
+}
+
+### 21. Khách xin hủy (C4)
+POST {{base}}/customers/me/orders/{{memberOrder.response.body.$.data.id}}/cancel-requests
+Authorization: Bearer {{customerToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "reason": "Đặt nhầm chi nhánh rồi ạ" }
+
+### 22. Nhân viên xem yêu cầu hủy (S10)
+# @name requests
+GET {{base}}/order-cancel-requests
+Authorization: Bearer {{posToken}}
+
+### 23. Duyệt yêu cầu đầu tiên (S11) → đơn CANCELLED, CUSTOMER_REQUEST. Dùng /reject với note để từ chối (S12)
+POST {{base}}/order-cancel-requests/{{requests.response.body.$.data[0].id}}/approve
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "note": "" }
+
+### 24. Danh sách đơn đã hủy (S2). Thêm &from=YYYY-MM-DD&to=YYYY-MM-DD để lọc theo ngày
+GET {{base}}/orders?status=CANCELLED&pageSize=10
+Authorization: Bearer {{managerToken}}

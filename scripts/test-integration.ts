@@ -69,6 +69,10 @@ try {
       const { seedCatalog } = await import("./seed/catalog.seed.js");
       await seedCatalog(prisma);
       await seedCatalog(prisma); // must be idempotent
+      // Order demo data (terminals, customers, points, orders); also run twice for idempotency.
+      const { seedOrders } = await import("./seed/order.seed.js");
+      await seedOrders(prisma);
+      await seedOrders(prisma);
       process.env.TEST_BRANCH_ONE = branchOne.id;
       process.env.TEST_BRANCH_TWO = branchTwo.id;
       process.env.TEST_BRANCH_WAREHOUSE = branchWarehouse.id;

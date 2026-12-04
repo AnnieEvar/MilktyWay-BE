@@ -10,6 +10,7 @@ import { createAuthRouter, type AuthService } from "./modules/auth-users/index.j
 import { AppError } from "./shared/application/errors.js";
 import { createBranchRouter, type BranchService } from "./modules/branch/index.js";
 import { createCatalogRouter, type CatalogService } from "./modules/catalog/index.js";
+import { createOrderRouter, type OrderService } from "./modules/order/index.js";
 import { createDocsRouter } from "./docs/docs.routes.js";
 import { createInventoryRouter, type InventoryService } from "./modules/inventory/index.js";
 
@@ -18,11 +19,12 @@ export function createApp(deps: {
   service: AuthService;
   branchService: BranchService;
   catalogService: CatalogService;
+  orderService: OrderService;
   inventoryService: InventoryService;
   logger: Logger;
   ready: () => Promise<void>;
 }) {
-  const { config, service, branchService, catalogService, logger, ready } = deps;
+  const { config, service, branchService, catalogService, orderService, logger, ready } = deps;
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.TRUST_PROXY_HOPS);
@@ -47,7 +49,13 @@ export function createApp(deps: {
     cors({
       origin: config.origins,
       credentials: true,
-      allowedHeaders: ["Authorization", "Content-Type", "X-CSRF-Token", "X-Requested-With"],
+      allowedHeaders: [
+        "Authorization",
+        "Content-Type",
+        "X-CSRF-Token",
+        "X-Requested-With",
+        "Idempotency-Key",
+      ],
       exposedHeaders: ["X-Request-Id"],
     }),
   );
@@ -68,6 +76,7 @@ export function createApp(deps: {
   app.use("/api/v1", createAuthRouter(service, config));
   app.use("/api/v1", createBranchRouter(branchService, service, config));
   app.use("/api/v1", createCatalogRouter(catalogService, service, config));
+  app.use("/api/v1", createOrderRouter(orderService, service, config));
   app.use("/api/v1", createInventoryRouter(deps.inventoryService, service, config));
   app.use((_req, _res, next) => next(new AppError(404, "ROUTE_NOT_FOUND", "Route not found.")));
   const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {

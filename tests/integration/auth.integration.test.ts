@@ -38,7 +38,8 @@ async function user(email: string) {
   const record = await admin.user.findUniqueOrThrow({ where: { email } });
   return record;
 }
-async function otpSession(phone = "0900000001") {
+// 0900000001–0900000003 and 0901111111 are seeded customers (order seed), so tests use other numbers.
+async function otpSession(phone = "0900000011") {
   const challenge = await request(app).post("/api/v1/customers/otp/request").set(headers).send({ phone }).expect(202);
   const id: unknown = challenge.body.data.challengeId;
   if (typeof id !== "string") throw new Error("Expected challenge ID.");
@@ -50,7 +51,7 @@ async function otpSession(phone = "0900000001") {
 
 beforeAll(async () => {
   container = await createContainer(config, runtime, { clock: () => now, otp: { deliver: async (input) => { mailbox.set(input.challengeId, input); } } });
-  app = createApp({ config, service: container.service, branchService: container.branchService, catalogService: container.catalogService, inventoryService: container.inventoryService, logger: pino({ enabled: false }), ready: async () => { await runtime.$queryRaw`SELECT 1`; } });
+  app = createApp({ config, service: container.service, branchService: container.branchService, catalogService: container.catalogService, orderService: container.orderService, inventoryService: container.inventoryService, logger: pino({ enabled: false }), ready: async () => { await runtime.$queryRaw`SELECT 1`; } });
 });
 beforeEach(async () => {
   now = new Date(); mailbox.clear();
