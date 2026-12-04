@@ -1,5 +1,6 @@
 import { forbidden, notFound } from "../../../shared/application/errors.js";
 import type { Staff, StaffRole } from "./identity.js";
+import { hasPermission } from "./permissions.js";
 
 const subordinateRoles: readonly StaffRole[] = ["POS_STAFF", "INVENTORY_STAFF"];
 
@@ -11,7 +12,13 @@ export function managedBranchIds(actor: Staff): string[] | null {
   return [...new Set(ids)];
 }
 
-export function assertCanManageStaff(actor: Staff, target: Staff, proposedRole = target.role): void {
+export function assertCanManageStaff(
+  actor: Staff,
+  target: Staff,
+  proposedRole = target.role,
+): void {
+  // ADMIN accounts are provisioned internally, never minted via a role change.
+  if (proposedRole === "ADMIN" && target.role !== "ADMIN") throw forbidden();
   const branches = managedBranchIds(actor);
   if (actor.id === target.id) throw forbidden();
   if (branches === null) return;
@@ -36,11 +43,39 @@ export function assertAssignmentScope(
   if (branches && (!destination.branchId || !branches.includes(destination.branchId))) {
     throw forbidden();
   }
-  if (target.role === "ADMIN") throw forbidden();
-  if (target.role === "INVENTORY_STAFF") {
+  assertRoleDestination(target.role, destination);
+}
+
+type Destination = {
+  branchId: string | null;
+  warehouseId: string | null;
+  terminalId: string | null;
+};
+
+export function assertCanCreateStaff(
+  actor: Staff,
+  role: StaffRole,
+  destination: Destination,
+): void {
+  if (!hasPermission({ kind: "STAFF", user: actor }, "users.create") || role === "ADMIN")
+    throw forbidden();
+  const branches = managedBranchIds(actor);
+  if (
+    branches !== null &&
+    (!subordinateRoles.includes(role) ||
+      !destination.branchId ||
+      !branches.includes(destination.branchId))
+  )
+    throw forbidden();
+  assertRoleDestination(role, destination);
+}
+
+function assertRoleDestination(role: StaffRole, destination: Destination): void {
+  if (role === "ADMIN") throw forbidden();
+  if (role === "INVENTORY_STAFF") {
     if (!destination.warehouseId || destination.terminalId) throw forbidden();
   } else if (!destination.branchId || destination.warehouseId) {
     throw forbidden();
   }
-  if (target.role !== "POS_STAFF" && destination.terminalId) throw forbidden();
+  if (role !== "POS_STAFF" && destination.terminalId) throw forbidden();
 }

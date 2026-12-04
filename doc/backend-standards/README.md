@@ -58,6 +58,6 @@ The four responsibilities and MilktyWay-specific policies are **a project-specif
 - Supabase Database only, or an explicit decision to add Auth/Storage.
 - Deployment domains for both frontends and the API, which determine cookie, CORS, and CSRF configuration.
 - The real OTP delivery provider and an explicitly enabled development/test adapter.
-- Staff provisioning: start with internal provisioning. Any new account-creation or password-change/reset endpoints must be added to the API contract. The current AU contract does not cover all registration and password-recovery screens in the frontend prototype.
+- Staff provisioning (updated 04 December 2026): bootstrap ADMIN internally; ADMIN creates branch managers and managers create subordinate staff in assigned branches through `POST /users`. See [the AU creation contract](../modules/auth-users/README.md). Password-change/reset and forced first-login password changes remain separate work.
 
 These decisions do not prevent agreement on architecture and conventions. Finalize them before configuring the runtime or enabling real authentication.

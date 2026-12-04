@@ -1,5 +1,26 @@
 export const staffRoles = ["ADMIN", "BRANCH_MANAGER", "POS_STAFF", "INVENTORY_STAFF"] as const;
 export type StaffRole = (typeof staffRoles)[number];
+export const creatableStaffRoles = ["BRANCH_MANAGER", "POS_STAFF", "INVENTORY_STAFF"] as const;
+export type CreatableStaffRole = (typeof creatableStaffRoles)[number];
+
+export interface StaffCreationDestinations {
+  branches: { id: string; code: string; name: string }[];
+  warehouses: { id: string; code: string; name: string; branchId: string | null }[];
+  terminals: { id: string; code: string; branchId: string }[];
+}
+
+export interface CreateStaffInput {
+  employeeCode: string;
+  fullName: string;
+  email: string;
+  phone: string | null;
+  password: string;
+  role: CreatableStaffRole;
+  branchId: string | null;
+  warehouseId: string | null;
+  terminalId: string | null;
+  reason: string;
+}
 export type SessionKind = "STAFF" | "CUSTOMER";
 
 export interface Assignment {
@@ -16,6 +37,7 @@ export interface Staff {
   employeeCode: string;
   email: string;
   fullName: string;
+  phone: string | null;
   passwordHash: string;
   role: StaffRole;
   status: "ACTIVE" | "LOCKED";
@@ -43,9 +65,7 @@ export interface Session {
   revokedAt: Date | null;
 }
 
-export type Principal =
-  | { kind: "STAFF"; user: Staff }
-  | { kind: "CUSTOMER"; customer: Customer };
+export type Principal = { kind: "STAFF"; user: Staff } | { kind: "CUSTOMER"; customer: Customer };
 
 export type { AuthContext } from "../../../shared/application/auth-context.js";
 
@@ -58,7 +78,9 @@ export type DataScope =
 export function staffScopes(user: Staff): DataScope[] {
   if (user.role === "ADMIN") return [{ kind: "CHAIN" }];
   const branchIds = [...new Set(user.assignments.flatMap((a) => (a.branchId ? [a.branchId] : [])))];
-  const warehouseIds = [...new Set(user.assignments.flatMap((a) => (a.warehouseId ? [a.warehouseId] : [])))];
+  const warehouseIds = [
+    ...new Set(user.assignments.flatMap((a) => (a.warehouseId ? [a.warehouseId] : []))),
+  ];
   return [
     ...(branchIds.length ? [{ kind: "BRANCH" as const, branchIds }] : []),
     ...(warehouseIds.length ? [{ kind: "WAREHOUSE" as const, warehouseIds }] : []),
