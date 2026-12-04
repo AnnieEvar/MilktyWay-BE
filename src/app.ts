@@ -11,12 +11,14 @@ import { AppError } from "./shared/application/errors.js";
 import { createBranchRouter, type BranchService } from "./modules/branch/index.js";
 import { createCatalogRouter, type CatalogService } from "./modules/catalog/index.js";
 import { createDocsRouter } from "./docs/docs.routes.js";
+import { createInventoryRouter, type InventoryService } from "./modules/inventory/index.js";
 
 export function createApp(deps: {
   config: Config;
   service: AuthService;
   branchService: BranchService;
   catalogService: CatalogService;
+  inventoryService: InventoryService;
   logger: Logger;
   ready: () => Promise<void>;
 }) {
@@ -66,6 +68,7 @@ export function createApp(deps: {
   app.use("/api/v1", createAuthRouter(service, config));
   app.use("/api/v1", createBranchRouter(branchService, service, config));
   app.use("/api/v1", createCatalogRouter(catalogService, service, config));
+  app.use("/api/v1", createInventoryRouter(deps.inventoryService, service, config));
   app.use((_req, _res, next) => next(new AppError(404, "ROUTE_NOT_FOUND", "Route not found.")));
   const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {
     if (res.headersSent) {

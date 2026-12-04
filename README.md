@@ -6,6 +6,10 @@ Read [doc/backend-standards/README.md](doc/backend-standards/README.md) and docu
 
 Earlier business analysis documents are in `doc/`. Personal notes and progress tracking belong in `doc/.me/`, which is ignored by Git.
 
+## Inventory module
+
+Inventory reference APIs (ingredients, default thresholds, and base-unit lookup) are documented in [doc/modules/inventory](doc/modules/inventory/README.md). The implementation follows the management FE forms; lot balances and stock workflows come in subsequent slices.
+
 ## Branch module
 
 The BR module supports branches, delivery zones, POS terminals, and basic cash-shift opening/closing. See [the BR API guide](doc/branch-api.md) for requests and permissions.

@@ -161,6 +161,7 @@ beforeAll(async () => {
     service: container.service,
     branchService: container.branchService,
     catalogService,
+    inventoryService: container.inventoryService,
     logger: pino({ enabled: false }),
     ready: async () => {},
   });
@@ -168,6 +169,7 @@ beforeAll(async () => {
     config,
     service: container.service,
     branchService: container.branchService,
+    inventoryService: container.inventoryService,
     catalogService: createCatalogService({
       repository: createPrismaCatalogRepository(runtime),
       unitOfWork: createPrismaCatalogUnitOfWork(runtime),
