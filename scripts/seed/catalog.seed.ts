@@ -4,6 +4,7 @@
  * are only created when absent. Never run against production.
  */
 import type { PrismaClient } from "../../src/generated/prisma/client.js";
+import { inventoryNameKey } from "../../src/modules/inventory/index.js";
 
 /** Synthetic actor ids used when no real staff account exists (columns have no FK). */
 export const SEED_CREATOR_ID = "00000000-0000-4000-8000-000000000001";
@@ -334,8 +335,26 @@ export async function seedCatalog(
     const baseUnitId = units.get(unit) as string;
     const row = await prisma.inventoryItem.upsert({
       where: { code },
-      update: { name, kind, baseUnitId },
-      create: { code, name, kind, baseUnitId },
+      update: { name, nameKey: inventoryNameKey(name), kind, baseUnitId },
+      create: {
+        code,
+        name,
+        nameKey: inventoryNameKey(name),
+        kind,
+        baseUnitId,
+        group:
+          kind === "PREPARED" || kind === "PACKAGING"
+            ? kind
+            : code === "NL-001"
+              ? "TEA"
+              : ["NL-002", "NL-003", "NL-004", "NL-005"].includes(code)
+                ? "DAIRY"
+                : ["NL-006", "NL-007", "NL-008", "NL-009", "NL-010", "NL-011"].includes(code)
+                  ? "SYRUP"
+                  : ["NL-012", "NL-014", "NL-015"].includes(code)
+                    ? "TOPPING"
+                    : null,
+      },
     });
     items.set(code, row.id);
   }

@@ -19,6 +19,8 @@ import {
 import type { ImageStorage } from "../shared/application/image-storage.js";
 import { createR2ImageStorage } from "../shared/infrastructure/storage/r2-image-storage.js";
 import { createCatalogService } from "../modules/catalog/index.js";
+import { createInventoryService } from "../modules/inventory/index.js";
+import { createPrismaInventoryUnitOfWork } from "../modules/inventory/infrastructure/prisma-inventory.repository.js";
 import {
   createPrismaCatalogRepository,
   createPrismaCatalogUnitOfWork,
@@ -92,11 +94,16 @@ export async function createContainer(
       },
     },
   });
+  const inventoryService = createInventoryService({
+    identity: service,
+    unitOfWork: createPrismaInventoryUnitOfWork(prisma),
+  });
   return {
     service,
     branchService,
     catalogService,
     orderService,
+    inventoryService,
     repository,
     unitOfWork,
     passwords,

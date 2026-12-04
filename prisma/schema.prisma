@@ -617,7 +617,18 @@ model BranchMenuLock {
   @@map("branch_menu_locks")
 }
 
-// Owned by the inventory module; created early with minimal columns.
+enum InventoryItemGroup {
+  TEA
+  DAIRY
+  SYRUP
+  TOPPING
+  PACKAGING
+  PREPARED
+
+  @@map("inventory_item_group")
+}
+
+// Inventory reference data is shared with catalog recipes.
 model Unit {
   id        String          @id @default(uuid()) @map("unit_id") @db.Uuid
   code      String          @unique
@@ -629,17 +640,23 @@ model Unit {
 }
 
 model InventoryItem {
-  id          String            @id @default(uuid()) @map("inventory_item_id") @db.Uuid
-  code        String            @unique
-  name        String
-  kind        InventoryItemKind
-  baseUnitId  String            @map("base_unit_id") @db.Uuid
-  isActive    Boolean           @default(true) @map("is_active")
-  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
-  baseUnit    Unit              @relation(fields: [baseUnitId], references: [id])
-  recipeItems RecipeItem[]
-  producedBy  Recipe[]          @relation("RecipeOutput")
+  id            String              @id @default(uuid()) @map("inventory_item_id") @db.Uuid
+  code          String              @unique
+  name          String
+  kind          InventoryItemKind
+  nameKey       String              @unique @map("name_key")
+  baseUnitId    String              @map("base_unit_id") @db.Uuid
+  isActive      Boolean             @default(true) @map("is_active")
+  group         InventoryItemGroup?
+  minimum       Decimal             @default(0) @db.Decimal(12, 3)
+  storage       String              @default("")
+  shelfLifeDays Int?                @map("shelf_life_days")
+  lockVersion   Int                 @default(0) @map("lock_version")
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  baseUnit      Unit                @relation(fields: [baseUnitId], references: [id])
+  recipeItems   RecipeItem[]
+  producedBy    Recipe[]            @relation("RecipeOutput")
 
   @@map("inventory_items")
 }
