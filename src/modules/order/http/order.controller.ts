@@ -97,5 +97,35 @@ export function createOrderController(service: OrderService) {
       const input = schemas.progressSchema.parse(req.body);
       res.json({ data: await service.progressOrder(context(res), param(req, "orderId"), input) });
     },
+    async cancel(req: Request, res: Response) {
+      const input = schemas.cancelSchema.parse(req.body);
+      res.json({ data: await service.cancelOrder(context(res), param(req, "orderId"), input) });
+    },
+    async requestCancel(req: Request, res: Response) {
+      const input = schemas.cancelRequestSchema.parse(req.body);
+      res
+        .status(201)
+        .json({ data: await service.requestCancel(context(res), param(req, "orderId"), input) });
+    },
+    async cancelRequests(req: Request, res: Response) {
+      const query = schemas.cancelRequestListQuerySchema.parse(req.query);
+      const result = await service.listCancelRequests(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async approveCancelRequest(req: Request, res: Response) {
+      const input = schemas.approveCancelRequestSchema.parse(req.body ?? {});
+      res.json({
+        data: await service.approveCancelRequest(context(res), param(req, "requestId"), input),
+      });
+    },
+    async rejectCancelRequest(req: Request, res: Response) {
+      const input = schemas.rejectCancelRequestSchema.parse(req.body);
+      res.json({
+        data: await service.rejectCancelRequest(context(res), param(req, "requestId"), input),
+      });
+    },
   };
 }

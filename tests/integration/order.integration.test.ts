@@ -29,6 +29,7 @@ const config = loadConfig({
 let now = new Date();
 const mailbox = new Map<string, { code: string; phone: string }>();
 let app: ReturnType<typeof createApp>;
+let orderService: Awaited<ReturnType<typeof createContainer>>["orderService"];
 const branch: Record<"A" | "B" | "C" | "D", { id: string; code: string }> = {} as never;
 const terminal: Record<"A1" | "A2" | "B1", string> = {} as never;
 const as: Record<
@@ -112,7 +113,7 @@ beforeAll(async () => {
     service: container.service,
     branchService: container.branchService,
     catalogService: container.catalogService,
-    orderService: container.orderService,
+    orderService: (orderService = container.orderService),
     logger: pino({ enabled: false }),
     ready: async () => {},
   });
@@ -758,5 +759,281 @@ describe("S2/S9 lists and counts", () => {
     const counts = await request(app).get(api("/orders/counts")).set(as.posA).expect(200);
     expect(counts.body.data).toMatchObject({ READY: 0, DELIVERING: 0, pendingCancelRequests: 0 });
     expect(counts.body.data.PENDING_CONFIRMATION).toBeGreaterThanOrEqual(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Slice 5: cancellation, customer cancel requests, overdue sweep
+// ---------------------------------------------------------------------------
+
+/** A card counter order at A-Q1 (paid in the open shift). */
+async function sellAtCounter() {
+  const lines = [line("TS01-M")];
+  const priced = await quote({ branchId: branch.A.id, channel: "COUNTER", lines }, as.posA);
+  const response = await request(app)
+    .post(api("/pos/orders"))
+    .set(as.posA)
+    .set(key())
+    .send({
+      terminalId: terminal.A1,
+      channel: "COUNTER",
+      lines,
+      payment: { method: "CARD" },
+      expectedTotalVnd: priced.totalVnd,
+    })
+    .expect(201);
+  return response.body.data as { id: string; shiftId: string; totalVnd: number };
+}
+/** An online COD order at branch A, accepted by POS A. */
+async function acceptedOnline(auth: Record<string, string> = browser) {
+  const placed = await placeOnline("A", [line("TS01-M")], auth, "0900000002");
+  expect(placed.status).toBe(201);
+  const id = placed.body.data.id as string;
+  await request(app)
+    .post(api(`/orders/${id}/accept`))
+    .set(as.posA)
+    .send({ expectedStatus: "PENDING_CONFIRMATION" })
+    .expect(200);
+  return id;
+}
+const cancelOrder = (
+  orderId: string,
+  expectedStatus: string,
+  reason: string,
+  auth: Record<string, string> = as.posA,
+) =>
+  request(app)
+    .post(api(`/orders/${orderId}/cancel`))
+    .set(auth)
+    .send({ expectedStatus, reason, note: "Khách đổi ý" });
+const requestCancel = (orderId: string, auth: Record<string, string> = as.silver) =>
+  request(app)
+    .post(api(`/customers/me/orders/${orderId}/cancel-requests`))
+    .set(auth)
+    .send({ reason: "Đặt nhầm chi nhánh rồi ạ" });
+
+describe("S7 cancel", () => {
+  it("AT-OR-24 voids the payment of a counter order while its shift is open", async () => {
+    const sold = await sellAtCounter();
+    const cancelled = await cancelOrder(sold.id, "CONFIRMED", "STORE_CANCELLED").expect(200);
+    expect(cancelled.body.data).toMatchObject({
+      status: "CANCELLED",
+      cancelReason: "STORE_CANCELLED",
+      cancelNote: "Khách đổi ý",
+      paymentStatus: "VOIDED",
+    });
+    expect(cancelled.body.data.payments).toEqual([
+      expect.objectContaining({ status: "VOIDED", voidedAt: expect.any(String) }),
+    ]);
+    for (const action of ["ORDER_CANCELLED", "ORDER_PAYMENT_VOIDED"])
+      expect(await db.auditLog.count({ where: { targetId: sold.id, action } })).toBe(1);
+    await cancelOrder(sold.id, "CONFIRMED", "STORE_CANCELLED").expect(409);
+  });
+
+  it("AT-OR-25 leaves orders in preparation to the branch manager", async () => {
+    const sold = await sellAtCounter();
+    await progress(sold.id, "START", "CONFIRMED").expect(200);
+    const pos = await cancelOrder(sold.id, "PREPARING", "OUT_OF_STOCK").expect(403);
+    expect(pos.body.error.code).toBe("OR_CANCEL_FORBIDDEN");
+    await cancelOrder(sold.id, "PREPARING", "OUT_OF_STOCK", as.posB).expect(404);
+    const manager = await cancelOrder(sold.id, "PREPARING", "OUT_OF_STOCK", as.mgrA).expect(200);
+    expect(manager.body.data).toMatchObject({ status: "CANCELLED", paymentStatus: "VOIDED" });
+  });
+
+  it("AT-OR-26 requires a refund once the payment's shift is closed", async () => {
+    const sold = await sellAtCounter();
+    await request(app)
+      .post(api(`/cash-shifts/${sold.shiftId}/close`))
+      .set(as.mgrA)
+      .send({ closingCashVnd: 500000 })
+      .expect(200);
+    try {
+      const refused = await cancelOrder(sold.id, "CONFIRMED", "STORE_CANCELLED", as.mgrA).expect(
+        409,
+      );
+      expect(refused.body.error.code).toBe("OR_REFUND_REQUIRED");
+      const order = await db.order.findUniqueOrThrow({
+        where: { id: sold.id },
+        include: { payments: true },
+      });
+      expect(order).toMatchObject({ status: "CONFIRMED", paymentStatus: "PAID" });
+      expect(order.payments.map((p) => p.status)).toEqual(["SUCCEEDED"]);
+    } finally {
+      await request(app)
+        .post(api("/cash-shifts/open"))
+        .set(as.mgrA)
+        .send({ terminalId: terminal.A1, openingCashVnd: 500000 })
+        .expect(201);
+    }
+  });
+
+  it("AT-OR-27 reports a failed delivery only while delivering", async () => {
+    const id = await acceptedOnline();
+    const early = await cancelOrder(id, "CONFIRMED", "DELIVERY_FAILED").expect(403);
+    expect(early.body.error.code).toBe("OR_CANCEL_FORBIDDEN");
+    await progress(id, "START", "CONFIRMED").expect(200);
+    await progress(id, "READY", "PREPARING").expect(200);
+    await progress(id, "DISPATCH", "READY").expect(200);
+    const failed = await cancelOrder(id, "DELIVERING", "DELIVERY_FAILED").expect(200);
+    expect(failed.body.data).toMatchObject({
+      status: "CANCELLED",
+      cancelReason: "DELIVERY_FAILED",
+      paymentStatus: "UNPAID",
+      payments: [],
+    });
+  });
+
+  it("validates the reason and refuses ADMIN (no orders.cancel)", async () => {
+    const sold = await sellAtCounter();
+    await cancelOrder(sold.id, "CONFIRMED", "CUSTOMER_REQUEST").expect(422);
+    await cancelOrder(sold.id, "CONFIRMED", "STORE_CANCELLED", as.admin).expect(403);
+    const stale = await cancelOrder(sold.id, "PREPARING", "STORE_CANCELLED").expect(409);
+    expect(stale.body.error.code).toBe("OR_STATUS_CHANGED");
+  });
+});
+
+describe("C4, S10–S12 customer cancel requests", () => {
+  it("AT-OR-28 requests, rejects, requests again and approves", async () => {
+    const id = await acceptedOnline(as.silver);
+    const first = await requestCancel(id).expect(201);
+    expect(first.body.data.cancelRequest).toMatchObject({ status: "PENDING" });
+    expect(first.body.data.canRequestCancel).toBe(false);
+    const twice = await requestCancel(id).expect(409);
+    expect(twice.body.error.code).toBe("OR_CANCEL_REQUEST_PENDING");
+    await requestCancel(id, as.vip).expect(404);
+
+    const list = await request(app).get(api("/order-cancel-requests")).set(as.mgrA).expect(200);
+    const listed = list.body.data.find((r: { order: { id: string } }) => r.order.id === id);
+    expect(listed).toMatchObject({ status: "PENDING", order: { status: "CONFIRMED" } });
+    const counts = await request(app).get(api("/orders/counts")).set(as.posA).expect(200);
+    expect(counts.body.data.pendingCancelRequests).toBeGreaterThanOrEqual(1);
+    await request(app).get(api("/order-cancel-requests")).set(as.posB).expect(200);
+    await request(app)
+      .post(api(`/order-cancel-requests/${listed.id as string}/reject`))
+      .set(as.posB)
+      .send({ note: "Không thuộc chi nhánh" })
+      .expect(404);
+
+    await request(app)
+      .post(api(`/order-cancel-requests/${listed.id as string}/reject`))
+      .set(as.posA)
+      .send({})
+      .expect(422);
+    const rejected = await request(app)
+      .post(api(`/order-cancel-requests/${listed.id as string}/reject`))
+      .set(as.posA)
+      .send({ note: "Đơn đang được chuẩn bị" })
+      .expect(200);
+    expect(rejected.body.data.status).toBe("CONFIRMED");
+    const mine = await request(app)
+      .get(api(`/customers/me/orders/${id}`))
+      .set(as.silver)
+      .expect(200);
+    expect(mine.body.data.cancelRequest).toMatchObject({
+      status: "REJECTED",
+      reviewNote: "Đơn đang được chuẩn bị",
+    });
+
+    await requestCancel(id).expect(201);
+    const again = await request(app)
+      .get(api("/order-cancel-requests?status=PENDING"))
+      .set(as.posA)
+      .expect(200);
+    const second = again.body.data.find((r: { order: { id: string } }) => r.order.id === id);
+    const approved = await request(app)
+      .post(api(`/order-cancel-requests/${second.id as string}/approve`))
+      .set(as.posA)
+      .send({})
+      .expect(200);
+    expect(approved.body.data).toMatchObject({
+      status: "CANCELLED",
+      cancelReason: "CUSTOMER_REQUEST",
+      paymentStatus: "UNPAID",
+    });
+    const done = await request(app)
+      .post(api(`/order-cancel-requests/${second.id as string}/approve`))
+      .set(as.posA)
+      .send({})
+      .expect(409);
+    expect(done.body.error.code).toBe("OR_INVALID_STATE");
+    await requestCancel(id).expect(409);
+  });
+
+  it("AT-OR-29 only lets staff reject a request once preparation started", async () => {
+    const id = await acceptedOnline(as.silver);
+    await requestCancel(id).expect(201);
+    await progress(id, "START", "CONFIRMED").expect(200);
+    const list = await request(app).get(api("/order-cancel-requests")).set(as.posA).expect(200);
+    const pending = list.body.data.find((r: { order: { id: string } }) => r.order.id === id);
+    const refused = await request(app)
+      .post(api(`/order-cancel-requests/${pending.id as string}/approve`))
+      .set(as.posA)
+      .send({ note: "" })
+      .expect(409);
+    expect(refused.body.error.code).toBe("OR_CANCEL_NOT_ALLOWED");
+    await request(app)
+      .post(api(`/order-cancel-requests/${pending.id as string}/reject`))
+      .set(as.posA)
+      .send({ note: "Đã bắt đầu pha" })
+      .expect(200);
+    expect(
+      (await db.order.findUniqueOrThrow({ where: { id }, select: { status: true } })).status,
+    ).toBe("PREPARING");
+  });
+
+  it("closes a pending request when the store cancels the order", async () => {
+    const id = await acceptedOnline(as.silver);
+    await requestCancel(id).expect(201);
+    await cancelOrder(id, "CONFIRMED", "OUT_OF_STOCK").expect(200);
+    const request_ = await db.orderCancelRequest.findFirstOrThrow({ where: { orderId: id } });
+    expect(request_.status).toBe("REJECTED");
+    expect(request_.reviewNote).not.toBe("");
+  });
+});
+
+describe("BR-16 overdue sweep", () => {
+  it("AT-OR-19 cancels orders not accepted in time as SYSTEM", async () => {
+    const placed = await placeOnline("A", [line("TS01-M")], as.silver, "0900000002");
+    const id = placed.body.data.id as string;
+    await requestCancel(id).expect(201);
+    expect(await orderService.expireConfirmations()).toBe(0);
+
+    const saved = now;
+    now = new Date(now.getTime() + 6 * 60_000);
+    try {
+      const late = await request(app)
+        .post(api(`/orders/${id}/accept`))
+        .set(as.posA)
+        .send({ expectedStatus: "PENDING_CONFIRMATION" })
+        .expect(409);
+      expect(late.body.error.code).toBe("OR_CONFIRMATION_EXPIRED");
+      expect(await orderService.expireConfirmations()).toBeGreaterThanOrEqual(1);
+      expect(await orderService.expireConfirmations()).toBe(0);
+    } finally {
+      now = saved;
+    }
+    const order = await request(app)
+      .get(api(`/orders/${id}`))
+      .set(as.posA)
+      .expect(200);
+    expect(order.body.data).toMatchObject({
+      status: "CANCELLED",
+      cancelReason: "CONFIRMATION_TIMEOUT",
+    });
+    expect(order.body.data.timeline.at(-1)).toMatchObject({
+      fromStatus: "PENDING_CONFIRMATION",
+      toStatus: "CANCELLED",
+      actorType: "SYSTEM",
+      actorId: null,
+    });
+    expect(order.body.data.pendingCancelRequest).toBeNull();
+    expect(
+      await db.order.count({
+        where: {
+          status: "PENDING_CONFIRMATION",
+          confirmDueAt: { lt: new Date(now.getTime() + 6 * 60_000) },
+        },
+      }),
+    ).toBe(0);
   });
 });

@@ -4,8 +4,12 @@ import type { AuthContext } from "../../../shared/application/auth-context.js";
 import { assertBranchPermission, type Permission } from "../../auth-users/index.js";
 import { businessDate, isUuid, orderCode, requestHash } from "../domain/identity.js";
 import {
+  assertCancelRequestApprovable,
+  assertCustomerCanRequestCancel,
   assertExpectedStatus,
+  assertStaffCanCancel,
   invalidTransition,
+  type CancellingRole,
   kitchenStatuses,
   progressTarget,
   statusChanged,
@@ -15,7 +19,10 @@ import {
 } from "../domain/lifecycle.js";
 import {
   orError,
+  type CancelReason,
+  type CancelRequestStatus,
   type OrderActorType,
+  type StaffCancelReason,
   type OrderPaymentStatus,
   type OrderStatus,
   type PaymentMethod,
@@ -41,6 +48,7 @@ import {
 } from "./order-pricing.js";
 import type {
   BranchRef,
+  CancelRequestRef,
   NewOrderItem,
   OrderRecord,
   OrderRepository,
@@ -231,6 +239,95 @@ export function createOrderService(deps: OrderDeps) {
       assertOrderInScope(principal, order.branchId);
       assertBranchPermission(principal, permission, order.branchId);
       return work(repo, order, principal, clock());
+    });
+    return staffOrderView(await load(repository, orderId));
+  }
+
+  /**
+   * Cancels an order (any reason) with BR-13 for its payments: an unpaid order needs nothing, a
+   * paid one is voided while every payment's shift is still open, and needs a refund otherwise.
+   * Pending customer requests are closed and staff cancellations are audited (BR-15, BR-18).
+   */
+  async function cancel(
+    repo: OrderRepository,
+    order: OrderRecord,
+    input: {
+      reason: CancelReason;
+      note: string;
+      actorType: OrderActorType;
+      actorId: string | null;
+      now: Date;
+    },
+  ) {
+    const paid = order.paymentStatus === "PAID";
+    if (paid)
+      for (const payment of order.payments.filter((p) => p.status === "SUCCEEDED"))
+        if (!payment.shiftId || !(await repo.shiftIsOpen(payment.shiftId)))
+          throw orError(
+            409,
+            "OR_REFUND_REQUIRED",
+            "Đơn đã thu tiền và ca thu đã đóng; cần hoàn tiền qua quy trình thanh toán.",
+          );
+    await move(
+      repo,
+      order,
+      {
+        status: "CANCELLED",
+        cancelReason: input.reason,
+        cancelNote: input.note,
+        cancelledAt: input.now,
+        ...(paid ? { paymentStatus: "VOIDED" as const } : {}),
+      },
+      {
+        actorType: input.actorType,
+        actorId: input.actorId,
+        reason: input.reason,
+        note: input.note,
+      },
+      input.now,
+    );
+    const staffId = input.actorType === "STAFF" ? input.actorId : null;
+    if (paid) await repo.voidPayments(order.id, { at: input.now, voidedById: staffId });
+    await repo.closePendingCancelRequests(order.id, "Đơn đã được hủy bởi cửa hàng.", input.now);
+    if (!staffId) return;
+    await repo.audit({
+      actorId: staffId,
+      targetId: order.id,
+      action: "ORDER_CANCELLED",
+      reason: input.note || input.reason,
+      details: { code: order.code, cancelReason: input.reason, from: order.status },
+    });
+    if (paid)
+      await repo.audit({
+        actorId: staffId,
+        targetId: order.id,
+        action: "ORDER_PAYMENT_VOIDED",
+        reason: input.note || input.reason,
+        details: { code: order.code, amountVnd: order.totalVnd },
+      });
+  }
+
+  /** Staff side of a cancel request: loads it in scope with `orders.cancel` (404 outside). */
+  async function reviewRequest<T>(
+    context: AuthContext,
+    requestId: string,
+    work: (
+      repo: OrderRepository,
+      request: CancelRequestRef,
+      principal: StaffPrincipal,
+      now: Date,
+    ) => Promise<T>,
+  ) {
+    const principal = await requireStaff(deps, context, "orders.cancel");
+    const orderId = await unitOfWork.run(async (repo) => {
+      const request = await repo.findCancelRequest(requestId);
+      if (!request) throw notFound();
+      assertOrderInScope(principal, request.branchId);
+      assertBranchPermission(principal, "orders.cancel", request.branchId);
+      if (request.status !== "PENDING")
+        throw orError(409, "OR_INVALID_STATE", "Yêu cầu hủy đã được xử lý.");
+      await work(repo, request, principal, clock());
+      return request.orderId;
     });
     return staffOrderView(await load(repository, orderId));
   }
@@ -573,30 +670,12 @@ export function createOrderService(deps: OrderDeps) {
       return staffAction(context, orderId, "orders.online", async (repo, order, principal, now) => {
         assertExpectedStatus(order.status, input.expectedStatus);
         if (order.status !== "PENDING_CONFIRMATION") throw invalidTransition();
-        await move(
-          repo,
-          order,
-          {
-            status: "CANCELLED",
-            cancelReason: "STORE_REJECTED",
-            cancelNote: input.note,
-            cancelledAt: now,
-          },
-          {
-            actorType: "STAFF",
-            actorId: principal.user.id,
-            reason: "STORE_REJECTED",
-            note: input.note,
-          },
-          now,
-        );
-        await repo.closePendingCancelRequests(order.id, "Đơn đã bị cửa hàng từ chối.", now);
-        await repo.audit({
+        await cancel(repo, order, {
+          reason: "STORE_REJECTED",
+          note: input.note,
+          actorType: "STAFF",
           actorId: principal.user.id,
-          targetId: order.id,
-          action: "ORDER_CANCELLED",
-          reason: input.note,
-          details: { code: order.code, cancelReason: "STORE_REJECTED", from: order.status },
+          now,
         });
       });
     },
@@ -651,6 +730,157 @@ export function createOrderService(deps: OrderDeps) {
           }
         },
       );
+    },
+
+    // --- S7 ---------------------------------------------------------------
+    cancelOrder(
+      context: AuthContext,
+      orderId: string,
+      input: { expectedStatus: OrderStatus; reason: StaffCancelReason; note: string },
+    ) {
+      return staffAction(context, orderId, "orders.cancel", async (repo, order, principal, now) => {
+        assertExpectedStatus(order.status, input.expectedStatus);
+        assertStaffCanCancel(principal.user.role as CancellingRole, order.status, input.reason);
+        await cancel(repo, order, {
+          reason: input.reason,
+          note: input.note,
+          actorType: "STAFF",
+          actorId: principal.user.id,
+          now,
+        });
+      });
+    },
+
+    // --- C4 ---------------------------------------------------------------
+    async requestCancel(context: AuthContext, orderId: string, input: { reason: string }) {
+      const { customer } = await requireCustomer(deps, context);
+      await unitOfWork.run(async (repo) => {
+        const order = await load(repo, orderId);
+        if (order.customerId !== customer.id && order.recipientPhone !== customer.phone)
+          throw notFound();
+        assertCustomerCanRequestCancel(
+          order.status,
+          order.cancelRequests.some((request) => request.status === "PENDING"),
+        );
+        await repo.createCancelRequest({
+          orderId: order.id,
+          customerId: customer.id,
+          reason: input.reason,
+          at: clock(),
+        });
+      });
+      return customerOrderView(await load(repository, orderId));
+    },
+
+    // --- S10–S12 ----------------------------------------------------------
+    async listCancelRequests(
+      context: AuthContext,
+      query: {
+        branchId?: string | undefined;
+        status: CancelRequestStatus;
+        page: number;
+        pageSize: number;
+      },
+    ) {
+      const principal = await requireStaff(deps, context, "orders.cancel");
+      const page = await repository.listCancelRequests({
+        branchIds: scopeBranchIds(principal, query.branchId),
+        status: query.status,
+        page: query.page,
+        pageSize: query.pageSize,
+      });
+      return {
+        items: page.items.map((request) => ({
+          id: request.id,
+          order: {
+            id: request.order.id,
+            code: request.order.code,
+            status: request.order.status,
+            totalVnd: request.order.totalVnd,
+          },
+          reason: request.reason,
+          status: request.status,
+          createdAt: request.createdAt,
+          reviewedById: request.reviewedById,
+          reviewedAt: request.reviewedAt,
+          reviewNote: request.reviewNote,
+        })),
+        total: page.total,
+      };
+    },
+
+    approveCancelRequest(context: AuthContext, requestId: string, input: { note: string }) {
+      return reviewRequest(context, requestId, async (repo, request, principal, now) => {
+        const order = await load(repo, request.orderId);
+        assertCancelRequestApprovable(order.status);
+        if (
+          !(await repo.reviewCancelRequest(request.id, {
+            status: "APPROVED",
+            reviewedById: principal.user.id,
+            at: now,
+            note: input.note,
+          }))
+        )
+          throw orError(409, "OR_INVALID_STATE", "Yêu cầu hủy đã được xử lý.");
+        await cancel(repo, order, {
+          reason: "CUSTOMER_REQUEST",
+          note: input.note,
+          actorType: "STAFF",
+          actorId: principal.user.id,
+          now,
+        });
+      });
+    },
+
+    rejectCancelRequest(context: AuthContext, requestId: string, input: { note: string }) {
+      return reviewRequest(context, requestId, async (repo, request, principal, now) => {
+        if (
+          !(await repo.reviewCancelRequest(request.id, {
+            status: "REJECTED",
+            reviewedById: principal.user.id,
+            at: now,
+            note: input.note,
+          }))
+        )
+          throw orError(409, "OR_INVALID_STATE", "Yêu cầu hủy đã được xử lý.");
+      });
+    },
+
+    // --- Sweeper (BR-16) --------------------------------------------------
+    /**
+     * Cancels online orders not accepted before their deadline, each in its own transaction with a
+     * conditional update, so several server processes may sweep at once. Returns how many it
+     * cancelled.
+     */
+    async expireConfirmations(limit = 100) {
+      const now = clock();
+      let cancelled = 0;
+      for (const orderId of await repository.expiredConfirmations(now, limit)) {
+        try {
+          const done = await unitOfWork.run(async (repo) => {
+            const order = await repo.findOrder(orderId);
+            if (
+              order?.status !== "PENDING_CONFIRMATION" ||
+              !order.confirmDueAt ||
+              order.confirmDueAt.getTime() >= now.getTime()
+            )
+              return false;
+            await cancel(repo, order, {
+              reason: "CONFIRMATION_TIMEOUT",
+              note: "",
+              actorType: "SYSTEM",
+              actorId: null,
+              now,
+            });
+            return true;
+          });
+          if (done) cancelled += 1;
+        } catch (error) {
+          // Accepted or cancelled meanwhile by someone else: nothing to do.
+          if (!(error instanceof AppError && error.code === "OR_STATUS_CHANGED")) throw error;
+        }
+      }
+      return cancelled;
     },
   };
 }

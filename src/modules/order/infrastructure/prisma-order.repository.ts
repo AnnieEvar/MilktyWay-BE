@@ -307,6 +307,70 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
         data: { status: "REJECTED", reviewedAt: at, reviewNote: note },
       });
     },
+    async shiftIsOpen(shiftId) {
+      const shift = await db.cashShift.findUnique({
+        where: { id: shiftId },
+        select: { closedAt: true },
+      });
+      return shift !== null && shift.closedAt === null;
+    },
+    async voidPayments(orderId, { at, voidedById }) {
+      await db.payment.updateMany({
+        where: { orderId, status: "SUCCEEDED" },
+        data: { status: "VOIDED", voidedAt: at, voidedById },
+      });
+    },
+    async createCancelRequest({ orderId, customerId, reason, at }) {
+      const created = await db.orderCancelRequest.create({
+        data: { orderId, customerId, reason, createdAt: at },
+        select: { id: true },
+      });
+      return created.id;
+    },
+    async findCancelRequest(requestId) {
+      const row = await db.orderCancelRequest.findUnique({
+        where: { id: requestId },
+        select: { id: true, orderId: true, status: true, order: { select: { branchId: true } } },
+      });
+      return row
+        ? { id: row.id, orderId: row.orderId, status: row.status, branchId: row.order.branchId }
+        : null;
+    },
+    async reviewCancelRequest(requestId, { status, reviewedById, at, note }) {
+      const result = await db.orderCancelRequest.updateMany({
+        where: { id: requestId, status: "PENDING" },
+        data: { status, reviewedById, reviewedAt: at, reviewNote: note },
+      });
+      return result.count === 1;
+    },
+    async listCancelRequests({ branchIds, status, page, pageSize }) {
+      const where: Prisma.OrderCancelRequestWhereInput = {
+        status,
+        ...(branchIds ? { order: { branchId: { in: branchIds } } } : {}),
+      };
+      const rows = await db.orderCancelRequest.findMany({
+        where,
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: {
+          order: {
+            select: { id: true, code: true, status: true, totalVnd: true, branchId: true },
+          },
+        },
+      });
+      const total = await db.orderCancelRequest.count({ where });
+      return { items: rows, total };
+    },
+    async expiredConfirmations(now, limit) {
+      const rows = await db.order.findMany({
+        where: { status: "PENDING_CONFIRMATION", confirmDueAt: { lt: now } },
+        orderBy: { confirmDueAt: "asc" },
+        take: limit,
+        select: { id: true },
+      });
+      return rows.map((row) => row.id);
+    },
     async audit(entry) {
       await db.auditLog.create({
         data: { ...entry, details: entry.details as Prisma.InputJsonValue },

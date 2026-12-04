@@ -40,18 +40,27 @@ export function createOrderRouter(
       next();
     };
 
-  router.use(["/orders", "/pos/orders", "/kitchen", "/customers/me/orders"], (_req, res, next) => {
-    res.set("Cache-Control", "no-store");
-    next();
-  });
+  router.use(
+    ["/orders", "/pos/orders", "/kitchen", "/customers/me/orders", "/order-cancel-requests"],
+    (_req, res, next) => {
+      res.set("Cache-Control", "no-store");
+      next();
+    },
+  );
 
-  // Public / customer (Q1, C1–C3)
+  // Public / customer (Q1, C1–C4)
   router.post("/orders/quote", publicLimit(120), optionalAuth, c.quote);
   router.post("/orders", browserBoundary, publicLimit(30), optionalAuth, c.createOnline);
   router.get("/customers/me/orders", protect, c.myOrders);
   router.get("/customers/me/orders/:orderId", protect, c.myOrder);
+  router.post(
+    "/customers/me/orders/:orderId/cancel-requests",
+    browserBoundary,
+    protect,
+    c.requestCancel,
+  );
 
-  // Staff (S1–S9)
+  // Staff (S1–S12)
   router.post("/pos/orders", browserBoundary, protect, c.createPos);
   router.get("/orders", protect, c.list);
   router.get("/orders/counts", protect, c.counts);
@@ -59,6 +68,20 @@ export function createOrderRouter(
   router.post("/orders/:orderId/accept", browserBoundary, protect, c.accept);
   router.post("/orders/:orderId/reject", browserBoundary, protect, c.reject);
   router.post("/orders/:orderId/progress", browserBoundary, protect, c.progress);
+  router.post("/orders/:orderId/cancel", browserBoundary, protect, c.cancel);
   router.get("/kitchen/queue", protect, c.kitchen);
+  router.get("/order-cancel-requests", protect, c.cancelRequests);
+  router.post(
+    "/order-cancel-requests/:requestId/approve",
+    browserBoundary,
+    protect,
+    c.approveCancelRequest,
+  );
+  router.post(
+    "/order-cancel-requests/:requestId/reject",
+    browserBoundary,
+    protect,
+    c.rejectCancelRequest,
+  );
   return router;
 }

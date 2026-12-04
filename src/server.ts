@@ -10,10 +10,8 @@ try {
   const config = loadConfig(process.env);
   const prisma = createPrismaClient(config.DATABASE_URL, config.DB_POOL_MAX);
   await prisma.$connect();
-  const { service, branchService, catalogService, orderService, imageStorage } = await createContainer(
-    config,
-    prisma,
-  );
+  const { service, branchService, catalogService, orderService, imageStorage } =
+    await createContainer(config, prisma);
   const app = createApp({
     config,
     service,
@@ -28,10 +26,32 @@ try {
   const server = app.listen(config.PORT, () =>
     logger.info({ event: "server_started", port: config.PORT }),
   );
+  // BR-16: cancel online orders not accepted in time. One sweep at a time per process.
+  let sweeping = false;
+  const sweeper = setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    orderService
+      .expireConfirmations()
+      .then((cancelled) => {
+        if (cancelled > 0) logger.info({ event: "orders_expired", cancelled });
+      })
+      .catch((error: unknown) =>
+        logger.error({
+          event: "order_sweep_failed",
+          errorType: error instanceof Error ? error.name : "unknown",
+        }),
+      )
+      .finally(() => {
+        sweeping = false;
+      });
+  }, config.ORDER_SWEEP_INTERVAL_SECONDS * 1000);
+  sweeper.unref();
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearInterval(sweeper);
     const deadline = setTimeout(() => process.exit(1), 10_000).unref();
     server.close(() => {
       imageStorage?.close();

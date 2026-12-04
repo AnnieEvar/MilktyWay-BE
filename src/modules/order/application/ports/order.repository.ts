@@ -229,6 +229,16 @@ export interface OrderSummaryRecord {
   createdAt: Date;
 }
 
+export interface CancelRequestRef {
+  id: string;
+  orderId: string;
+  branchId: string;
+  status: CancelRequestStatus;
+}
+export interface CancelRequestSummaryRecord extends CancelRequestRecord {
+  order: { id: string; code: string; status: OrderStatus; totalVnd: number; branchId: string };
+}
+
 export interface OrderRepository {
   findBranch(branchId: string): Promise<BranchRef | null>;
   findTerminal(terminalId: string): Promise<TerminalRef | null>;
@@ -271,6 +281,35 @@ export interface OrderRepository {
   earnPoints(input: { customerId: string; orderId: string; points: number }): Promise<void>;
   /** Pending cancel requests of an order become REJECTED with a system note. */
   closePendingCancelRequests(orderId: string, note: string, at: Date): Promise<void>;
+  /** Whether a cash shift is still open (BR-13). */
+  shiftIsOpen(shiftId: string): Promise<boolean>;
+  /** Succeeded payments of an order become VOIDED. */
+  voidPayments(orderId: string, input: { at: Date; voidedById: string | null }): Promise<void>;
+  createCancelRequest(input: {
+    orderId: string;
+    customerId: string;
+    reason: string;
+    at: Date;
+  }): Promise<string>;
+  findCancelRequest(requestId: string): Promise<CancelRequestRef | null>;
+  /** Conditional review: applies only while the request is PENDING; false otherwise. */
+  reviewCancelRequest(
+    requestId: string,
+    input: {
+      status: "APPROVED" | "REJECTED";
+      reviewedById: string;
+      at: Date;
+      note: string;
+    },
+  ): Promise<boolean>;
+  listCancelRequests(filter: {
+    branchIds: string[] | null;
+    status: CancelRequestStatus;
+    page: number;
+    pageSize: number;
+  }): Promise<{ items: CancelRequestSummaryRecord[]; total: number }>;
+  /** Ids of online orders still waiting for confirmation after their deadline (BR-16). */
+  expiredConfirmations(now: Date, limit: number): Promise<string[]>;
   audit(entry: {
     actorId: string;
     targetId: string;

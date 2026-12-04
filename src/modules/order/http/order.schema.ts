@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { normalizePhone } from "../domain/identity.js";
-import { MAX_LINES, orderStatuses } from "../domain/order.js";
+import { MAX_LINES, orderStatuses, staffCancelReasons } from "../domain/order.js";
 
 export const idSchema = z.uuid();
 
@@ -146,6 +146,31 @@ export const acceptSchema = z.object({ expectedStatus: status }).strict();
 export const rejectSchema = z
   .object({ expectedStatus: status, note: z.string().trim().min(3).max(500) })
   .strict();
+// --- S7, C4, S10–S12 ---------------------------------------------------------
+export const cancelSchema = z
+  .object({
+    expectedStatus: status,
+    reason: z.enum(staffCancelReasons),
+    note: z.string().trim().min(3).max(500),
+  })
+  .strict();
+export const cancelRequestSchema = z
+  .object({ reason: z.string().trim().min(10).max(500) })
+  .strict();
+export const cancelRequestListQuerySchema = z
+  .object({
+    branchId: z.uuid().optional(),
+    status: z.enum(["PENDING", "APPROVED", "REJECTED"]).default("PENDING"),
+    ...page,
+  })
+  .strict();
+export const approveCancelRequestSchema = z
+  .object({ note: z.string().trim().max(500).default("") })
+  .strict();
+export const rejectCancelRequestSchema = z
+  .object({ note: z.string().trim().min(3).max(500) })
+  .strict();
+
 export const progressSchema = z
   .object({
     action: z.enum(["START", "READY", "COMPLETE", "DISPATCH"]),
