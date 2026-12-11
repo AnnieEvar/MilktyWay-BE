@@ -173,6 +173,7 @@ const staffSummary = z.object({
   customerPhone: z.string().nullable(),
   recipientName: z.string().nullable(),
   totalVnd: vnd,
+  shiftId: uuid.nullable().describe("Cash shift of a POS order; null for online orders."),
   itemCount: z.number().int(),
   hasPendingCancelRequest: z.boolean(),
   createdAt: date,
@@ -211,6 +212,28 @@ const kitchenCard = z.object({
       note: z.string(),
       variantId: uuid,
       options: z.array(z.object({ optionValueId: uuid, quantity: z.number().int() })),
+      recipe: z
+        .object({
+          perCup: z.array(
+            z.object({
+              inventoryItemId: uuid,
+              code: z.string(),
+              name: z.string(),
+              kind: z
+                .enum(["RAW", "PREPARED", "PACKAGING"])
+                .describe("RAW = F0 (used as bought), PREPARED = F1 (made in store)."),
+              unitCode: z.string(),
+              quantity: z
+                .string()
+                .describe('One serving, sugar/ice factors and toppings applied, e.g. "37.500".'),
+            }),
+          ),
+          steps: z.array(z.string()),
+          complete: z
+            .boolean()
+            .describe("false when the drink or a topping has no APPROVED recipe."),
+        })
+        .describe("Measuring guide for ONE cup; multiply by the number of cups being made."),
     }),
   ),
 });

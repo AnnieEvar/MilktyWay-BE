@@ -297,6 +297,9 @@ const requirementItem = z.object({
   inventoryItemId: uuid,
   code: z.string(),
   name: z.string(),
+  kind: z
+    .enum(["RAW", "PREPARED", "PACKAGING"])
+    .describe("RAW = F0 (used as bought), PREPARED = F1 (made in store)."),
   unitCode: z.string(),
   quantity: decimal,
 });

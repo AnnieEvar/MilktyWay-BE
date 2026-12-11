@@ -33,6 +33,7 @@ const summarySelect = {
   customerPhone: true,
   recipientName: true,
   totalVnd: true,
+  shiftId: true,
   createdAt: true,
   _count: { select: { items: true } },
   items: { orderBy: { lineNo: "asc" }, take: 1, select: { productName: true } },
@@ -53,6 +54,7 @@ const toSummary = (row: SummaryRow): OrderSummaryRecord => ({
   customerPhone: row.customerPhone,
   recipientName: row.recipientName,
   totalVnd: row.totalVnd,
+  shiftId: row.shiftId,
   itemCount: row._count.items,
   firstItemName: row.items[0]?.productName ?? null,
   hasPendingCancelRequest: row.cancelRequests.length > 0,
@@ -92,6 +94,7 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
     },
     loadCatalog: (branchId, at) =>
       createPrismaCatalogRepository(db).loadCatalogData({ branchId, at }),
+    loadApprovedRecipes: (input) => createPrismaCatalogRepository(db).loadApprovedRecipes(input),
     findCustomerByPhone: (phone) =>
       db.customer.findUnique({
         where: { phone },
@@ -185,6 +188,19 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
         ...(filter.branchIds ? { branchId: { in: filter.branchIds } } : {}),
         ...(filter.statuses?.length ? { status: { in: filter.statuses } } : {}),
         ...(filter.channel ? { channel: filter.channel } : {}),
+        ...(filter.shiftId ? { shiftId: filter.shiftId } : {}),
+        ...(filter.views
+          ? {
+              AND: [
+                {
+                  OR: [
+                    { channel: "ONLINE", status: { in: filter.views.online } },
+                    { channel: { not: "ONLINE" }, status: { in: filter.views.inStore } },
+                  ],
+                },
+              ],
+            }
+          : {}),
         ...(filter.paymentStatus ? { paymentStatus: filter.paymentStatus } : {}),
         ...(filter.from || filter.to
           ? {
