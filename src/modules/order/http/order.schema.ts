@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { normalizePhone } from "../domain/identity.js";
+import { normalizeCodes } from "../../promotion/domain/promotion.js";
 import { MAX_LINES, orderStatuses, staffCancelReasons } from "../domain/order.js";
 
 export const idSchema = z.uuid();
@@ -47,6 +48,15 @@ const line = (maxQuantity: number) =>
     })
     .strict();
 const lines = (maxQuantity: number) => z.array(line(maxQuantity)).min(1).max(MAX_LINES);
+/** PM BR-P09: up to 5 codes, normalised and de-duplicated; none = undefined. */
+const promotionCodes = z
+  .array(z.string().trim().min(1).max(30))
+  .max(5)
+  .optional()
+  .transform((codes) => {
+    const normalized = normalizeCodes(codes);
+    return normalized.length ? normalized : undefined;
+  });
 
 // --- Q1 ---------------------------------------------------------------------
 export const quoteSchema = z
@@ -55,6 +65,7 @@ export const quoteSchema = z
     channel,
     lines: lines(99),
     customerPhone: phone.optional(),
+    promotionCodes,
   })
   .strict()
   .superRefine((input, ctx) => {
@@ -87,6 +98,7 @@ export const posOrderSchema = z
       })
       .transform((payment) => (payment.method === "CASH" ? payment : { method: payment.method })),
     expectedTotalVnd: money,
+    promotionCodes,
   })
   .strict();
 
@@ -105,6 +117,7 @@ export const onlineOrderSchema = z
     note: z.string().trim().max(300).default(""),
     paymentMethod: z.enum(["COD", "MOMO", "BANK_TRANSFER"]),
     expectedTotalVnd: money,
+    promotionCodes,
   })
   .strict();
 

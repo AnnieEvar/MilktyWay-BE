@@ -67,6 +67,8 @@ model Branch {
   menuLocks        BranchMenuLock[]
   orders           Order[]
   orderSequences   OrderSequence[]
+  promotionScopes  PromotionBranch[]
+  orderPromotions  OrderPromotion[]
 
   @@map("branches")
 }
@@ -162,6 +164,7 @@ model Customer {
   orders              Order[]
   cancelRequests      OrderCancelRequest[]
   loyaltyTransactions LoyaltyTransaction[]
+  orderPromotions     OrderPromotion[]
 
   @@map("customers")
 }
@@ -357,15 +360,16 @@ enum UnitDimension {
 }
 
 model Category {
-  id          String    @id @default(uuid()) @map("category_id") @db.Uuid
-  code        String    @unique
+  id          String      @id @default(uuid()) @map("category_id") @db.Uuid
+  code        String      @unique
   name        String
   description String?
-  sortOrder   Int       @default(0) @map("sort_order")
-  isActive    Boolean   @default(true) @map("is_active")
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sortOrder   Int         @default(0) @map("sort_order")
+  isActive    Boolean     @default(true) @map("is_active")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
   products    Product[]
+  promotions  Promotion[]
 
   @@map("categories")
 }
@@ -396,6 +400,7 @@ model Product {
   priceOverrides PriceListItem[]      @relation("PriceItemProduct")
   menuLocks      BranchMenuLock[]
   orderItems     OrderItem[]
+  promotions     Promotion[]
 
   @@index([categoryId, status])
   @@map("products")
@@ -755,52 +760,54 @@ enum LoyaltyTransactionType {
 }
 
 model Order {
-  id                  String               @id @default(uuid()) @map("order_id") @db.Uuid
-  code                String               @unique
-  queueNumber         Int                  @map("queue_number")
-  businessDate        DateTime             @map("business_date") @db.Date
-  branchId            String               @map("branch_id") @db.Uuid
-  channel             SalesChannel
-  status              OrderStatus
-  cancelReason        OrderCancelReason?   @map("cancel_reason")
-  cancelNote          String?              @map("cancel_note")
-  paymentMethod       PaymentMethod        @map("payment_method")
-  paymentStatus       OrderPaymentStatus   @map("payment_status")
-  customerId          String?              @map("customer_id") @db.Uuid
-  customerName        String?              @map("customer_name")
-  customerPhone       String?              @map("customer_phone")
-  memberTier          MemberTier?          @map("member_tier")
-  recipientName       String?              @map("recipient_name")
-  recipientPhone      String?              @map("recipient_phone")
-  deliveryAddress     String?              @map("delivery_address")
-  note                String               @default("")
-  subtotalVnd         Int                  @map("subtotal_vnd")
-  memberDiscountVnd   Int                  @default(0) @map("member_discount_vnd")
-  shippingFeeVnd      Int                  @default(0) @map("shipping_fee_vnd")
-  totalVnd            Int                  @map("total_vnd")
-  terminalId          String?              @map("terminal_id") @db.Uuid
-  shiftId             String?              @map("shift_id") @db.Uuid
-  createdById         String?              @map("created_by") @db.Uuid
-  idempotencyKey      String               @unique @map("idempotency_key")
-  requestHash         String               @map("request_hash")
-  confirmDueAt        DateTime?            @map("confirm_due_at") @db.Timestamptz(3)
-  paymentDueAt        DateTime?            @map("payment_due_at") @db.Timestamptz(3)
-  confirmedAt         DateTime?            @map("confirmed_at") @db.Timestamptz(3)
-  readyAt             DateTime?            @map("ready_at") @db.Timestamptz(3)
-  completedAt         DateTime?            @map("completed_at") @db.Timestamptz(3)
-  cancelledAt         DateTime?            @map("cancelled_at") @db.Timestamptz(3)
-  lockVersion         Int                  @default(0) @map("lock_version")
-  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
-  branch              Branch               @relation(fields: [branchId], references: [id])
-  customer            Customer?            @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  terminal            PosTerminal?         @relation(fields: [terminalId], references: [id], onDelete: Restrict)
-  shift               CashShift?           @relation(fields: [shiftId], references: [id], onDelete: Restrict)
-  items               OrderItem[]
-  events              OrderStatusEvent[]
-  cancelRequests      OrderCancelRequest[]
-  payments            Payment[]
-  loyaltyTransactions LoyaltyTransaction[]
+  id                   String               @id @default(uuid()) @map("order_id") @db.Uuid
+  code                 String               @unique
+  queueNumber          Int                  @map("queue_number")
+  businessDate         DateTime             @map("business_date") @db.Date
+  branchId             String               @map("branch_id") @db.Uuid
+  channel              SalesChannel
+  status               OrderStatus
+  cancelReason         OrderCancelReason?   @map("cancel_reason")
+  cancelNote           String?              @map("cancel_note")
+  paymentMethod        PaymentMethod        @map("payment_method")
+  paymentStatus        OrderPaymentStatus   @map("payment_status")
+  customerId           String?              @map("customer_id") @db.Uuid
+  customerName         String?              @map("customer_name")
+  customerPhone        String?              @map("customer_phone")
+  memberTier           MemberTier?          @map("member_tier")
+  recipientName        String?              @map("recipient_name")
+  recipientPhone       String?              @map("recipient_phone")
+  deliveryAddress      String?              @map("delivery_address")
+  note                 String               @default("")
+  subtotalVnd          Int                  @map("subtotal_vnd")
+  memberDiscountVnd    Int                  @default(0) @map("member_discount_vnd")
+  promotionDiscountVnd Int                  @default(0) @map("promotion_discount_vnd")
+  shippingFeeVnd       Int                  @default(0) @map("shipping_fee_vnd")
+  totalVnd             Int                  @map("total_vnd")
+  terminalId           String?              @map("terminal_id") @db.Uuid
+  shiftId              String?              @map("shift_id") @db.Uuid
+  createdById          String?              @map("created_by") @db.Uuid
+  idempotencyKey       String               @unique @map("idempotency_key")
+  requestHash          String               @map("request_hash")
+  confirmDueAt         DateTime?            @map("confirm_due_at") @db.Timestamptz(3)
+  paymentDueAt         DateTime?            @map("payment_due_at") @db.Timestamptz(3)
+  confirmedAt          DateTime?            @map("confirmed_at") @db.Timestamptz(3)
+  readyAt              DateTime?            @map("ready_at") @db.Timestamptz(3)
+  completedAt          DateTime?            @map("completed_at") @db.Timestamptz(3)
+  cancelledAt          DateTime?            @map("cancelled_at") @db.Timestamptz(3)
+  lockVersion          Int                  @default(0) @map("lock_version")
+  createdAt            DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  branch               Branch               @relation(fields: [branchId], references: [id])
+  customer             Customer?            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  terminal             PosTerminal?         @relation(fields: [terminalId], references: [id], onDelete: Restrict)
+  shift                CashShift?           @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  items                OrderItem[]
+  events               OrderStatusEvent[]
+  cancelRequests       OrderCancelRequest[]
+  payments             Payment[]
+  loyaltyTransactions  LoyaltyTransaction[]
+  promotions           OrderPromotion[]
 
   @@index([branchId, status, createdAt])
   @@index([customerId, createdAt])
@@ -937,4 +944,136 @@ model LoyaltyTransaction {
 
   @@index([customerId, createdAt])
   @@map("loyalty_transactions")
+}
+
+// ---------------------------------------------------------------------------
+// Promotion (PM) — doc/modules/promotion/02-data-model.md
+// ---------------------------------------------------------------------------
+
+enum PromotionStatus {
+  DRAFT
+  ACTIVE
+  ENDED
+
+  @@map("promotion_status")
+}
+
+enum PromotionDiscountType {
+  PERCENT
+  FIXED
+  BUY_X_GET_Y
+
+  @@map("promotion_discount_type")
+}
+
+enum PromotionBranchMode {
+  ALL
+  INCLUDE
+  EXCLUDE
+
+  @@map("promotion_branch_mode")
+}
+
+enum PromotionUsageScope {
+  CHAIN
+  BRANCH
+  DAILY
+
+  @@map("promotion_usage_scope")
+}
+
+enum PromotionStacking {
+  EXCLUSIVE
+  STACKABLE
+
+  @@map("promotion_stacking")
+}
+
+enum OrderPromotionStatus {
+  APPLIED
+  RELEASED
+
+  @@map("order_promotion_status")
+}
+
+model Promotion {
+  id                  String                @id @default(uuid()) @map("promotion_id") @db.Uuid
+  code                String                @unique
+  name                String
+  description         String                @default("")
+  status              PromotionStatus       @default(DRAFT)
+  discountType        PromotionDiscountType @map("discount_type")
+  discountValue       Int                   @map("discount_value")
+  buyQuantity         Int?                  @map("buy_quantity")
+  giftQuantity        Int?                  @map("gift_quantity")
+  productId           String?               @map("product_id") @db.Uuid
+  categoryId          String?               @map("category_id") @db.Uuid
+  minQuantity         Int                   @default(1) @map("min_quantity")
+  channels            SalesChannel[]
+  branchMode          PromotionBranchMode   @default(ALL) @map("branch_mode")
+  startsOn            DateTime              @map("starts_on") @db.Date
+  endsOn              DateTime              @map("ends_on") @db.Date
+  hourFrom            String                @map("hour_from")
+  hourTo              String                @map("hour_to")
+  budgetVnd           Int                   @map("budget_vnd")
+  usageLimit          Int                   @map("usage_limit")
+  usageScope          PromotionUsageScope   @default(CHAIN) @map("usage_scope")
+  oncePerMember       Boolean               @default(false) @map("once_per_member")
+  stackWithMemberTier Boolean               @default(false) @map("stack_with_member_tier")
+  stacking            PromotionStacking     @default(EXCLUSIVE)
+  priority            Int                   @default(1) @db.SmallInt
+  createdById         String                @map("created_by") @db.Uuid
+  updatedById         String?               @map("updated_by") @db.Uuid
+  activatedAt         DateTime?             @map("activated_at") @db.Timestamptz(3)
+  endedAt             DateTime?             @map("ended_at") @db.Timestamptz(3)
+  lockVersion         Int                   @default(0) @map("lock_version")
+  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  product             Product?              @relation(fields: [productId], references: [id], onDelete: Restrict)
+  category            Category?             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  branches            PromotionBranch[]
+  redemptions         OrderPromotion[]
+
+  @@index([status, endsOn])
+  @@map("promotions")
+}
+
+model PromotionBranch {
+  promotionId String    @map("promotion_id") @db.Uuid
+  branchId    String    @map("branch_id") @db.Uuid
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+  branch      Branch    @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@id([promotionId, branchId])
+  @@map("promotion_branches")
+}
+
+model OrderPromotion {
+  id                  String                @id @default(uuid()) @map("order_promotion_id") @db.Uuid
+  orderId             String                @map("order_id") @db.Uuid
+  promotionId         String                @map("promotion_id") @db.Uuid
+  branchId            String                @map("branch_id") @db.Uuid
+  businessDate        DateTime              @map("business_date") @db.Date
+  customerId          String?               @map("customer_id") @db.Uuid
+  code                String
+  name                String
+  discountType        PromotionDiscountType @map("discount_type")
+  promotionVersion    Int                   @map("promotion_version")
+  discountVnd         Int                   @map("discount_vnd")
+  eligibleSubtotalVnd Int                   @map("eligible_subtotal_vnd")
+  status              OrderPromotionStatus  @default(APPLIED)
+  releasedAt          DateTime?             @map("released_at") @db.Timestamptz(3)
+  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  order               Order                 @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  promotion           Promotion             @relation(fields: [promotionId], references: [id], onDelete: Restrict)
+  branch              Branch                @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  customer            Customer?             @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, promotionId])
+  @@index([promotionId, status])
+  @@index([promotionId, branchId, status])
+  @@index([promotionId, businessDate, status])
+  @@index([promotionId, customerId, status])
+  @@index([orderId])
+  @@map("order_promotions")
 }

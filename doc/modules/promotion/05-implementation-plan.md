@@ -18,6 +18,15 @@ Cấu trúc thư mục giống CA, OR: `src/modules/promotion/{domain,applicatio
 
 Tổng khoảng **4,5 ngày công**.
 
+**Trạng thái (11/12/2026): xong cả 5 bước.**
+- Bước 1: migration `202612110001_add_promotions` (3 bảng, 6 enum, CHECK, thay `orders_amounts_check`), quyền `promotions.read`, seed `scripts/seed/promotion.seed.ts` (chạy 2 lần trong test).
+- Bước 2: `src/modules/promotion/domain/{promotion,pricing}.ts`, 14 unit test (`tests/unit/promotion-domain.test.ts`).
+- Bước 3: OR gọi `quotePromotions` trong `priceOrder` (cùng transaction khi tạo đơn), ghi `order_promotions` cùng đơn, trả lượt trong hàm `cancel` chung. Repository của OR ủy quyền phần đọc cho repository PM (giống cách gọi CA).
+- Bước 4–5: P1–P10, OpenAPI tag "PM - Promotions" (10 endpoint) + trường mới của OR; [06-kiem-thu.md](06-kiem-thu.md), [promotion.http](promotion.http).
+- 19 test tích hợp (`tests/integration/promotion.integration.test.ts`) phủ 37/37 AT cùng unit test.
+- Khác đặc tả: P1/P2 của QLCN và NV POS chỉ trả `usage.count` (tại chi nhánh của họ), không có `todayCount` (03 §3 đã sửa).
+- Chưa làm (PM-2): thu hồi điểm khi hoàn tiền, cảnh báo KM chồng chéo, dự báo KM hết.
+
 ## 2. Cách làm
 
 - **Bám mẫu CA/OR:** factory `createPromotionService(deps)` có `clock` tiêm vào; controller parse bằng zod; router dùng `protect` / `write` / `publicLimit`; cập nhật có điều kiện theo `lock_version` (`UPDATE … WHERE promotion_id = $id AND lock_version = $v`, không đổi dòng nào thì `409 PM_VERSION_CONFLICT`).

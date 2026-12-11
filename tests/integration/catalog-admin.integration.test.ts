@@ -162,6 +162,7 @@ beforeAll(async () => {
     branchService: container.branchService,
     catalogService,
     orderService: container.orderService,
+    promotionService: container.promotionService,
     inventoryService: container.inventoryService,
     logger: pino({ enabled: false }),
     ready: async () => {},
@@ -180,6 +181,7 @@ beforeAll(async () => {
       settings: { requireSeparateApprover: false, maxImageBytes: config.R2_MAX_IMAGE_BYTES },
     }),
     orderService: container.orderService,
+    promotionService: container.promotionService,
     logger: pino({ enabled: false }),
     ready: async () => {},
   });

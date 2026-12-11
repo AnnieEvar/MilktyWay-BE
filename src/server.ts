@@ -10,14 +10,22 @@ try {
   const config = loadConfig(process.env);
   const prisma = createPrismaClient(config.DATABASE_URL, config.DB_POOL_MAX);
   await prisma.$connect();
-  const { service, branchService, catalogService, orderService, inventoryService, imageStorage } =
-    await createContainer(config, prisma);
+  const {
+    service,
+    branchService,
+    catalogService,
+    orderService,
+    promotionService,
+    inventoryService,
+    imageStorage,
+  } = await createContainer(config, prisma);
   const app = createApp({
     config,
     service,
     branchService,
     catalogService,
     orderService,
+    promotionService,
     inventoryService,
     logger,
     ready: async () => {

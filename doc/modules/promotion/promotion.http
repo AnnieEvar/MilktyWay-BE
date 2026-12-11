@@ -1,0 +1,143 @@
+# Thử nhanh API Promotion bằng extension "REST Client" (humao.rest-client) trong VS Code.
+# Chạy server: npm run dev. Bấm "Send Request" theo thứ tự từ trên xuống.
+# Chuẩn bị DB và tài khoản: xem 06-kiem-thu.md §2. Quầy của POS phải có ca đang mở.
+
+@base = http://localhost:3000/api/v1
+@origin = http://localhost:1800
+@adminEmail = admin1@milktyway.local
+@posEmail = pos.cn01@milktyway.local
+@managerEmail = ql.cn01@milktyway.local
+@password = Doi-mat-khau-nay-2026!
+
+### 1. Đăng nhập ADMIN
+# @name admin
+POST {{base}}/auth/login
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "email": "{{adminEmail}}", "password": "{{password}}" }
+
+@adminToken = {{admin.response.body.$.data.accessToken}}
+
+### 2. Đăng nhập POS CN01
+# @name pos
+POST {{base}}/auth/login
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "email": "{{posEmail}}", "password": "{{password}}" }
+
+@posToken = {{pos.response.body.$.data.accessToken}}
+
+### 3. Chi nhánh, món và quầy của CN01
+# @name branches
+GET {{base}}/branches
+
+@branchId = {{branches.response.body.$.data[?(@.code=='CN01')].id}}
+
+# @name variants
+GET {{base}}/catalog/menu?branchId={{branchId}}
+
+@milkTeaVariant = {{variants.response.body.$.data.products[?(@.code=='TS01')].variants[0].id}}
+@fruitTeaVariant = {{variants.response.body.$.data.products[?(@.code=='TT01')].variants[0].id}}
+
+### 4. Danh sách KM (ADMIN): 5 KM seed
+# @name list
+GET {{base}}/promotions?pageSize=50
+Authorization: Bearer {{adminToken}}
+
+### 5. KM có thể nhập lúc này tại quầy CN01
+GET {{base}}/promotions/available?branchId={{branchId}}&channel=COUNTER
+Authorization: Bearer {{posToken}}
+
+### 6. Báo giá tại quầy với TRASUA20
+POST {{base}}/orders/quote
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+
+{ "branchId": "{{branchId}}", "channel": "COUNTER",
+  "lines": [ { "variantId": "{{milkTeaVariant}}", "quantity": 2 }, { "variantId": "{{fruitTeaVariant}}", "quantity": 1 } ],
+  "promotionCodes": ["trasua20"] }
+
+### 7. Hai mã: MUA2TANG1 độc quyền thắng, TRASUA20 bị loại
+# @name quote
+POST {{base}}/orders/quote
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+
+{ "branchId": "{{branchId}}", "channel": "COUNTER",
+  "lines": [ { "variantId": "{{milkTeaVariant}}", "quantity": 2 }, { "variantId": "{{fruitTeaVariant}}", "quantity": 1 } ],
+  "promotionCodes": ["TRASUA20", "MUA2TANG1"] }
+
+### 8. Quầy của POS (lấy từ phân công), điền tay nếu cần
+@terminalId = <id quầy CN01-Q1>
+
+### 9. Bán với MUA2TANG1 (thẻ), tổng lấy từ bước 7
+# @name sold
+POST {{base}}/pos/orders
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+Idempotency-Key: {{$guid}}
+
+{ "terminalId": "{{terminalId}}", "channel": "COUNTER",
+  "lines": [ { "variantId": "{{milkTeaVariant}}", "quantity": 2 }, { "variantId": "{{fruitTeaVariant}}", "quantity": 1 } ],
+  "payment": { "method": "CARD" },
+  "expectedTotalVnd": {{quote.response.body.$.data.totalVnd}},
+  "promotionCodes": ["MUA2TANG1"] }
+
+@orderId = {{sold.response.body.$.data.id}}
+
+### 10. Số lượt của MUA2TANG1
+@m2t1 = {{list.response.body.$.data[?(@.code=='MUA2TANG1')].id}}
+GET {{base}}/promotions/{{m2t1}}
+Authorization: Bearer {{adminToken}}
+
+### 11. Hủy đơn (POS hủy được khi còn CONFIRMED) → lượt RELEASED
+POST {{base}}/orders/{{orderId}}/cancel
+Authorization: Bearer {{posToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "expectedStatus": "CONFIRMED", "reason": "STORE_CANCELLED", "note": "Thử khuyến mãi" }
+
+### 12. Lượt dùng của MUA2TANG1
+GET {{base}}/promotions/{{m2t1}}/redemptions
+Authorization: Bearer {{adminToken}}
+
+### 13. Tạo KM nháp
+# @name draft
+POST {{base}}/promotions
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "code": "THU-KM", "name": "KM thử", "discountType": "FIXED", "discountValue": 5000,
+  "channels": ["COUNTER", "TAKEAWAY", "ONLINE"], "startsOn": "2026-12-01", "endsOn": "2027-01-31",
+  "hourFrom": "08:00", "hourTo": "22:00", "budgetVnd": 500000, "usageLimit": 100 }
+
+@draftId = {{draft.response.body.$.data.id}}
+
+### 14. Kích hoạt
+# @name activated
+POST {{base}}/promotions/{{draftId}}/activate
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "lockVersion": {{draft.response.body.$.data.lockVersion}} }
+
+### 15. Kết thúc
+POST {{base}}/promotions/{{draftId}}/end
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "lockVersion": {{activated.response.body.$.data.lockVersion}}, "reason": "Thử xong" }

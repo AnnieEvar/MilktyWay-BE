@@ -60,7 +60,7 @@ Giống [OR §1](../order/03-api-contract.md):
 - `branches` rỗng khi `branchMode = ALL`.
 - `usage` chỉ đếm lượt `APPLIED`. `byBranch` chỉ có các chi nhánh đã có lượt.
 - `hasRedemptions`: đã từng có lượt (kể cả `RELEASED`); `true` thì một số trường bị khóa (BR-P07).
-- **QLCN và NV POS** (không có `promotions.manage`): không có `usage.byBranch`, `hasRedemptions`, `activatedAt`, `endedAt`; `usage` chỉ gồm `count` và `todayCount` tính **tại chi nhánh của họ**.
+- **QLCN và NV POS** (không có `promotions.manage`): không có `hasRedemptions`, `activatedAt`, `endedAt`; `usage` chỉ gồm `count`, tính **tại các chi nhánh của họ**.
 
 ## 4. Quản lý KM
 

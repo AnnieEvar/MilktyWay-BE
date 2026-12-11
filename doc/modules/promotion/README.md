@@ -1,6 +1,6 @@
 # Module Promotion (PM) — Đặc tả
 
-Trạng thái: **bản v1.0, đang chờ triển khai** · 11/12/2026 · Phụ trách: nhóm BE
+Trạng thái: **bản v1.0, đã triển khai PM-1** · 11/12/2026 · Phụ trách: nhóm BE
 Thay thế phần "khuyến mãi" của nhóm CR trong các tài liệu cũ v0.1 ở [doc/](../../) (FR-44, FR-45, UC-30, UC-31, API-CR-08..10); các tài liệu đó đã lỗi thời.
 
 Đặc tả theo chuẩn chung ở [doc/backend-standards](../../backend-standards/README.md) và các quy ước đã dùng cho [Catalog](../catalog/README.md), [Order](../order/README.md):
@@ -19,7 +19,8 @@ Tài liệu viết bằng tiếng Việt. Tên định danh, enum, đường d�
 | 2 | [02-data-model.md](02-data-model.md) | ERD, bảng, enum, ràng buộc, Prisma schema nháp, thay đổi bảng của OR |
 | 3 | [03-api-contract.md](03-api-contract.md) | Endpoint quản lý KM, thay đổi API báo giá/tạo đơn của OR, mã lỗi, port nội bộ |
 | 4 | [04-seed-and-acceptance.md](04-seed-and-acceptance.md) | Dữ liệu seed, test nghiệm thu, việc FE phải sửa |
-| 5 | [05-implementation-plan.md](05-implementation-plan.md) | Thứ tự làm, định nghĩa hoàn thành |
+| 5 | [05-implementation-plan.md](05-implementation-plan.md) | Thứ tự làm, định nghĩa hoàn thành, trạng thái |
+| 6 | [06-kiem-thu.md](06-kiem-thu.md) + [promotion.http](promotion.http) | Chạy test tự động, thử thủ công, kiểm tra cùng FE |
 
 ## 2. Nguồn đầu vào
 

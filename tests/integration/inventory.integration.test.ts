@@ -63,6 +63,7 @@ beforeAll(async () => {
     branchService: container.branchService,
     catalogService: container.catalogService,
     orderService: container.orderService,
+    promotionService: container.promotionService,
     inventoryService: container.inventoryService,
     logger: pino({ enabled: false }),
     ready: async () => {},

@@ -26,6 +26,11 @@ import {
   createPrismaCatalogUnitOfWork,
 } from "../modules/catalog/infrastructure/prisma-catalog.repository.js";
 import { createOrderService } from "../modules/order/index.js";
+import { createPromotionService } from "../modules/promotion/index.js";
+import {
+  createPrismaPromotionRepository,
+  createPrismaPromotionUnitOfWork,
+} from "../modules/promotion/infrastructure/prisma-promotion.repository.js";
 import {
   createPrismaOrderRepository,
   createPrismaOrderUnitOfWork,
@@ -94,6 +99,12 @@ export async function createContainer(
       },
     },
   });
+  const promotionService = createPromotionService({
+    repository: createPrismaPromotionRepository(prisma),
+    unitOfWork: createPrismaPromotionUnitOfWork(prisma),
+    identity: service,
+    clock: overrides.clock ?? (() => new Date()),
+  });
   const inventoryService = createInventoryService({
     identity: service,
     unitOfWork: createPrismaInventoryUnitOfWork(prisma),
@@ -103,6 +114,7 @@ export async function createContainer(
     branchService,
     catalogService,
     orderService,
+    promotionService,
     inventoryService,
     repository,
     unitOfWork,

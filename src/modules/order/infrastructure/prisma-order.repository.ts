@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { AppError, notFound } from "../../../shared/application/errors.js";
 import { createPrismaCatalogRepository } from "../../catalog/infrastructure/prisma-catalog.repository.js";
+import { createPrismaPromotionRepository } from "../../promotion/infrastructure/prisma-promotion.repository.js";
 import { dateOnly } from "../domain/identity.js";
 import type { OrderStatus } from "../domain/order.js";
 import type {
@@ -19,6 +20,10 @@ const orderInclude = {
   events: { orderBy: { createdAt: "asc" } },
   payments: { orderBy: { createdAt: "asc" } },
   cancelRequests: { orderBy: { createdAt: "asc" } },
+  promotions: {
+    orderBy: { createdAt: "asc" },
+    select: { code: true, name: true, discountType: true, discountVnd: true, status: true },
+  },
 } as const;
 const summarySelect = {
   id: true,
@@ -33,6 +38,7 @@ const summarySelect = {
   customerPhone: true,
   recipientName: true,
   totalVnd: true,
+  promotionDiscountVnd: true,
   shiftId: true,
   createdAt: true,
   _count: { select: { items: true } },
@@ -54,6 +60,7 @@ const toSummary = (row: SummaryRow): OrderSummaryRecord => ({
   customerPhone: row.customerPhone,
   recipientName: row.recipientName,
   totalVnd: row.totalVnd,
+  promotionDiscountVnd: row.promotionDiscountVnd,
   shiftId: row.shiftId,
   itemCount: row._count.items,
   firstItemName: row.items[0]?.productName ?? null,
@@ -67,7 +74,12 @@ const countsOf = (rows: { status: OrderStatus; _count: { _all: number } }[]) =>
   >;
 
 export function createPrismaOrderRepository(db: Database): OrderRepository {
+  const promotions = createPrismaPromotionRepository(db);
   return {
+    findRulesByCodes: (codes) => promotions.findRulesByCodes(codes),
+    activeBranchIds: () => promotions.activeBranchIds(),
+    usageFor: (ids, view) => promotions.usageFor(ids, view),
+    releaseForOrder: (orderId, at) => promotions.releaseForOrder(orderId, at),
     findBranch: (branchId) =>
       db.branch.findUnique({
         where: { id: branchId },
@@ -130,7 +142,7 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       return Number(value);
     },
     async createOrder(order) {
-      const { items, event, payment, businessDate, ...fields } = order;
+      const { items, event, payment, businessDate, promotions: redemptions, ...fields } = order;
       const created = await db.order.create({
         data: {
           ...fields,
@@ -142,6 +154,18 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
               options: { create: options },
             })),
           },
+          ...(redemptions.length
+            ? {
+                promotions: {
+                  create: redemptions.map((redemption) => ({
+                    ...redemption,
+                    branchId: fields.branchId,
+                    businessDate: dateOnly(businessDate),
+                    customerId: fields.customerId,
+                  })),
+                },
+              }
+            : {}),
           events: {
             create: {
               ...event,
