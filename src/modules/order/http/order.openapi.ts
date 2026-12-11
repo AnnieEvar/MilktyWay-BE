@@ -57,7 +57,9 @@ const item = z.object({
   basePriceVnd: vnd,
   unitPriceVnd: vnd,
   lineTotalVnd: vnd,
-  discountVnd: vnd.describe("Share of the member discount allocated to this line (BR-07)."),
+  discountVnd: vnd.describe(
+    "Share of the member discount and of the promotion codes allocated to this line (BR-07, BR-P14).",
+  ),
 });
 
 const common = {
@@ -81,6 +83,16 @@ const common = {
   items: z.array(item),
   subtotalVnd: vnd,
   memberDiscountVnd: vnd,
+  promotionDiscountVnd: vnd.describe("Sum of the applied promotion codes (module PM)."),
+  promotions: z.array(
+    z.object({
+      code: z.string(),
+      name: z.string(),
+      discountType: z.enum(["PERCENT", "FIXED", "BUY_X_GET_Y"]),
+      discountVnd: vnd,
+      status: z.enum(["APPLIED", "RELEASED"]).describe("RELEASED once the order is cancelled."),
+    }),
+  ),
   shippingFeeVnd: vnd,
   totalVnd: vnd,
   createdAt: date,
@@ -173,6 +185,7 @@ const staffSummary = z.object({
   customerPhone: z.string().nullable(),
   recipientName: z.string().nullable(),
   totalVnd: vnd,
+  promotionDiscountVnd: vnd,
   shiftId: uuid.nullable().describe("Cash shift of a POS order; null for online orders."),
   itemCount: z.number().int(),
   hasPendingCancelRequest: z.boolean(),
@@ -272,6 +285,23 @@ const orderQuote: ApiSchema = (() => {
         .nullable(),
       subtotalVnd: vnd,
       memberDiscountVnd: vnd,
+      memberDiscountSuppressed: z
+        .boolean()
+        .describe("A member's tier discount was switched off by an applied promotion code."),
+      promotionDiscountVnd: vnd,
+      promotions: z
+        .array(
+          z.object({
+            code: z.string(),
+            promotionId: uuid.nullable(),
+            name: z.string().nullable(),
+            result: z.enum(["APPLIED", "NOT_SELECTED", "REJECTED"]),
+            discountVnd: vnd,
+            eligibleSubtotalVnd: vnd,
+            reason: z.object({ code: z.string(), message: z.string() }).nullable(),
+          }),
+        )
+        .describe("One entry per normalised promotion code, request order."),
       shippingFeeVnd: vnd,
       totalVnd: vnd,
     }),
@@ -331,6 +361,7 @@ export const orderOpenApi = {
         response: data("OrderQuote"),
         description: [
           "Prices the lines with the catalog, then applies the member discount (BRONZE −2.000, SILVER −5.000, GOLD −5%, VIP −10%) and, for ONLINE, the delivery fee (15.000, free from 150.000). VAT included.",
+          "promotionCodes (≤ 5, module PM) are checked and applied after the member discount; each code comes back in promotions[] as APPLIED, NOT_SELECTED (not stackable) or REJECTED with a reason. Rejected codes never fail the quote, but S1/C1 answer 422 PM_PROMOTION_REJECTED.",
           "A logged-in customer gets their own tier on ONLINE quotes. customerPhone (member lookup at the counter) is for POS staff only: 403 otherwise.",
           "Problems are reported per line (isValid=false). Rate limited (120/min/IP).",
         ].join("\n\n"),

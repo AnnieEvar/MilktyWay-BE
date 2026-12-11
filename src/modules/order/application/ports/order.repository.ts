@@ -1,5 +1,7 @@
 /** Data access needed by the order use cases. Implemented with Prisma in infrastructure/. */
 import type { ApprovedRecipe, CatalogData } from "../../../catalog/domain/catalog.js";
+import type { RedemptionDraft } from "../../../promotion/application/promotion-pricing.js";
+import type { PromotionPricingRepository } from "../../../promotion/application/ports/promotion.repository.js";
 import type {
   CancelReason,
   CancelRequestStatus,
@@ -95,6 +97,14 @@ export interface CancelRequestRecord {
   reviewedAt: Date | null;
   reviewNote: string | null;
 }
+/** A promotion used by the order (module PM). */
+export interface OrderPromotionRecord {
+  code: string;
+  name: string;
+  discountType: RedemptionDraft["discountType"];
+  discountVnd: number;
+  status: "APPLIED" | "RELEASED";
+}
 export interface OrderRecord {
   id: string;
   code: string;
@@ -117,6 +127,7 @@ export interface OrderRecord {
   note: string;
   subtotalVnd: number;
   memberDiscountVnd: number;
+  promotionDiscountVnd: number;
   shippingFeeVnd: number;
   totalVnd: number;
   terminalId: string | null;
@@ -135,6 +146,7 @@ export interface OrderRecord {
   events: OrderEventRecord[];
   payments: PaymentRecord[];
   cancelRequests: CancelRequestRecord[];
+  promotions: OrderPromotionRecord[];
 }
 
 export interface NewOrderItem extends Omit<OrderItemRecord, "id" | "options"> {
@@ -159,6 +171,7 @@ export interface NewOrder {
   note: string;
   subtotalVnd: number;
   memberDiscountVnd: number;
+  promotionDiscountVnd: number;
   shippingFeeVnd: number;
   totalVnd: number;
   terminalId: string | null;
@@ -173,6 +186,8 @@ export interface NewOrder {
   /** The creation event; its target status is the order's initial status. */
   event: Omit<OrderEventRecord, "fromStatus" | "toStatus" | "createdAt">;
   payment: NewPayment | null;
+  /** BR-P17: one redemption per applied promotion code. */
+  promotions: RedemptionDraft[];
 }
 export interface NewPayment {
   method: PaymentMethod;
@@ -226,6 +241,7 @@ export interface OrderSummaryRecord {
   customerPhone: string | null;
   recipientName: string | null;
   totalVnd: number;
+  promotionDiscountVnd: number;
   shiftId: string | null;
   itemCount: number;
   firstItemName: string | null;
@@ -243,7 +259,7 @@ export interface CancelRequestSummaryRecord extends CancelRequestRecord {
   order: { id: string; code: string; status: OrderStatus; totalVnd: number; branchId: string };
 }
 
-export interface OrderRepository {
+export interface OrderRepository extends PromotionPricingRepository {
   findBranch(branchId: string): Promise<BranchRef | null>;
   findTerminal(terminalId: string): Promise<TerminalRef | null>;
   /** Ids of the shifts of a terminal that are still open. */

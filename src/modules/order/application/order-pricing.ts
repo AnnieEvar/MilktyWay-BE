@@ -1,9 +1,18 @@
-/** Order quote shared by Q1, S1 and C1: catalog line prices + member discount + delivery fee. */
+/**
+ * Order quote shared by Q1, S1 and C1: catalog line prices + member discount + promotion codes
+ * (module PM) + delivery fee.
+ */
 import {
   buildCatalogContext,
   priceLines,
   type QuoteLineInput,
 } from "../../catalog/domain/pricing.js";
+import {
+  quotePromotions,
+  type PromotionQuote,
+} from "../../promotion/application/promotion-pricing.js";
+import { pmError } from "../../promotion/domain/promotion.js";
+import { businessDate } from "../domain/identity.js";
 import { orError, type MemberTier, type SalesChannel } from "../domain/order.js";
 import {
   computeTotals,
@@ -41,13 +50,20 @@ export async function memberOf(
   };
 }
 
+export interface PricedTotals extends OrderTotals {
+  promotionDiscountVnd: number;
+  memberDiscountSuppressed: boolean;
+}
+
 export interface PricedOrder {
   branchId: string;
   channel: SalesChannel;
   pricedAt: Date;
   priced: ReturnType<typeof priceLines>;
   member: Member | null;
-  totals: OrderTotals;
+  promotion: PromotionQuote;
+  /** `lineDiscountsVnd` = member share + promotion share of each line (BR-P14). */
+  totals: PricedTotals;
 }
 
 export async function priceOrder(
@@ -59,6 +75,7 @@ export async function priceOrder(
     member: Member | null;
     at: Date;
     shipping: ShippingPolicy;
+    promotionCodes?: readonly string[] | undefined;
   },
 ): Promise<PricedOrder> {
   const ctx = buildCatalogContext(await repo.loadCatalog(input.branchId, input.at), input.at);
@@ -66,32 +83,72 @@ export async function priceOrder(
     ctx,
     input.lines.map(({ note: _note, ...line }) => line),
   );
-  const totals = computeTotals({
+  const lineTotals = priced.lines.map((line) =>
+    line.status === "OK" ? (line.lineTotalVnd ?? 0) : 0,
+  );
+  const base = computeTotals({
     channel: input.channel,
-    lineTotalsVnd: priced.lines.map((line) =>
-      line.status === "OK" ? (line.lineTotalVnd ?? 0) : 0,
-    ),
+    lineTotalsVnd: lineTotals,
     tier: input.member?.tier ?? null,
     shipping: input.shipping,
   });
+  // PM (BR-P13): codes run after the member discount and may switch it off.
+  const promotion = await quotePromotions(repo, {
+    codes: input.promotionCodes ?? [],
+    branchId: input.branchId,
+    channel: input.channel,
+    at: input.at,
+    businessDate: businessDate(input.at),
+    member: input.member ? { customerId: input.member.customerId } : null,
+    lines: priced.lines.map((line, index) => {
+      const productId = line.snapshot?.productId ?? null;
+      return {
+        productId,
+        categoryId: productId ? (ctx.products.get(productId)?.categoryId ?? null) : null,
+        quantity: line.quantity,
+        lineTotalVnd: lineTotals[index] ?? 0,
+        valid: line.status === "OK",
+      };
+    }),
+    memberDiscountVnd: base.memberDiscountVnd,
+  });
+  const memberDiscountVnd = promotion.memberDiscountVnd;
   return {
     branchId: input.branchId,
     channel: input.channel,
     pricedAt: input.at,
     priced,
     member: input.member,
-    totals,
+    promotion,
+    totals: {
+      ...base,
+      memberDiscountVnd,
+      memberDiscountSuppressed: promotion.memberDiscountSuppressed,
+      promotionDiscountVnd: promotion.promotionDiscountVnd,
+      totalVnd: Math.max(
+        0,
+        base.subtotalVnd - memberDiscountVnd - promotion.promotionDiscountVnd + base.shippingFeeVnd,
+      ),
+      lineDiscountsVnd: lineTotals.map(
+        (_total, index) =>
+          (promotion.memberLineDiscountsVnd[index] ?? 0) +
+          (promotion.promotionLineDiscountsVnd[index] ?? 0),
+      ),
+    },
   };
 }
 
-/** Response body of Q1 (03 §4); also the `details.quote` of OR_TOTAL_CHANGED. */
+/** Response body of Q1 (03 §4, PM 03 §5.2); also the `details.quote` of OR_TOTAL_CHANGED. */
 export function quoteView(quote: PricedOrder) {
   return {
     branchId: quote.branchId,
     channel: quote.channel,
     pricedAt: quote.pricedAt,
     isValid: quote.priced.isValid,
-    lines: quote.priced.lines,
+    lines: quote.priced.lines.map((line, index) => ({
+      ...line,
+      discountVnd: quote.totals.lineDiscountsVnd[index] ?? 0,
+    })),
     member: quote.member
       ? {
           customerId: quote.member.customerId,
@@ -102,17 +159,29 @@ export function quoteView(quote: PricedOrder) {
       : null,
     subtotalVnd: quote.totals.subtotalVnd,
     memberDiscountVnd: quote.totals.memberDiscountVnd,
+    memberDiscountSuppressed: quote.totals.memberDiscountSuppressed,
+    promotionDiscountVnd: quote.totals.promotionDiscountVnd,
+    promotions: quote.promotion.promotions,
     shippingFeeVnd: quote.totals.shippingFeeVnd,
     totalVnd: quote.totals.totalVnd,
   };
 }
 
-/** BR-04 and BR-10 before an order is written. */
+/** BR-04, BR-P17 and BR-10 before an order is written. */
 export function assertOrderable(quote: PricedOrder, expectedTotalVnd: number) {
   if (!quote.priced.isValid)
     throw orError(422, "OR_LINES_INVALID", "Một số món trong đơn không hợp lệ.", {
       lines: quote.priced.lines,
     });
+  if (quote.promotion.promotions.some((result) => result.result === "REJECTED"))
+    throw pmError(
+      422,
+      "PM_PROMOTION_REJECTED",
+      "Có mã khuyến mãi không áp dụng được cho đơn này.",
+      {
+        promotions: quote.promotion.promotions,
+      },
+    );
   if (
     quote.totals.totalVnd !== expectedTotalVnd ||
     quote.priced.lines.some((line) => line.priceChanged)

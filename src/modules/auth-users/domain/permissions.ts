@@ -27,6 +27,7 @@ const permissions = {
   "payments.verify": ["BRANCH_MANAGER"],
   "payments.refund": ["ADMIN", "BRANCH_MANAGER"],
   "promotions.manage": ["ADMIN"],
+  "promotions.read": ["ADMIN", "BRANCH_MANAGER", "POS_STAFF"],
   "reports.read": ["ADMIN", "BRANCH_MANAGER"],
   "reports.inventory": ["ADMIN", "BRANCH_MANAGER", "INVENTORY_STAFF"],
 } as const satisfies Record<string, readonly StaffRole[]>;

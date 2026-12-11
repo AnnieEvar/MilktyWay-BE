@@ -41,6 +41,7 @@ import {
   type OrderDeps,
   type StaffPrincipal,
 } from "./order.deps.js";
+import { redemptionDrafts } from "../../promotion/application/promotion-pricing.js";
 import { kitchenGuides } from "./kitchen-guide.js";
 import {
   assertOrderable,
@@ -78,6 +79,7 @@ export interface QuoteInput {
   channel: SalesChannel;
   lines: OrderLineInput[];
   customerPhone?: string | undefined;
+  promotionCodes?: string[] | undefined;
 }
 export interface PosOrderInput {
   terminalId: string;
@@ -88,6 +90,7 @@ export interface PosOrderInput {
   note: string;
   payment: { method: "CASH" | "CARD" | "BANK_TRANSFER"; tenderedVnd?: number | undefined };
   expectedTotalVnd: number;
+  promotionCodes?: string[] | undefined;
 }
 export interface OnlineOrderInput {
   branchId: string;
@@ -96,6 +99,7 @@ export interface OnlineOrderInput {
   note: string;
   paymentMethod: "COD" | "MOMO" | "BANK_TRANSFER";
   expectedTotalVnd: number;
+  promotionCodes?: string[] | undefined;
 }
 export interface OrderListQuery {
   branchId?: string | undefined;
@@ -147,6 +151,12 @@ function itemsOf(quote: PricedOrder, lines: readonly OrderLineInput[]): NewOrder
     };
   });
 }
+
+/** BR-P14: codes are part of the request hash, sorted; none hashes like before PM. */
+const hashed = <T extends { promotionCodes?: string[] | undefined }>(input: T) => ({
+  ...input,
+  promotionCodes: input.promotionCodes?.length ? [...input.promotionCodes].sort() : undefined,
+});
 
 const isConflict = (error: unknown) => error instanceof AppError && error.code === "OR_CONFLICT";
 
@@ -296,6 +306,7 @@ export function createOrderService(deps: OrderDeps) {
     const staffId = input.actorType === "STAFF" ? input.actorId : null;
     if (paid) await repo.voidPayments(order.id, { at: input.now, voidedById: staffId });
     await repo.closePendingCancelRequests(order.id, "Đơn đã được hủy bởi cửa hàng.", input.now);
+    await repo.releaseForOrder(order.id, input.now); // BR-P18
     if (!staffId) return;
     await repo.audit({
       actorId: staffId,
@@ -372,6 +383,7 @@ export function createOrderService(deps: OrderDeps) {
           member,
           at: now,
           shipping: settings.shipping,
+          promotionCodes: input.promotionCodes,
         }),
       );
     },
@@ -379,7 +391,7 @@ export function createOrderService(deps: OrderDeps) {
     // --- S1 ---------------------------------------------------------------
     async createPosOrder(context: AuthContext, idempotencyKey: string, input: PosOrderInput) {
       const principal = await requireStaff(deps, context, "orders.pos");
-      const hash = requestHash(`staff:${principal.user.id}`, input);
+      const hash = requestHash(`staff:${principal.user.id}`, hashed(input));
       const result = await idempotent(idempotencyKey, hash, () =>
         unitOfWork.run(async (repo) => {
           const terminal = await repo.findTerminal(input.terminalId);
@@ -410,6 +422,7 @@ export function createOrderService(deps: OrderDeps) {
             member,
             at: now,
             shipping: settings.shipping,
+            promotionCodes: input.promotionCodes,
           });
           assertOrderable(quote, input.expectedTotalVnd);
           const total = quote.totals.totalVnd;
@@ -437,6 +450,7 @@ export function createOrderService(deps: OrderDeps) {
             note: input.note,
             subtotalVnd: quote.totals.subtotalVnd,
             memberDiscountVnd: quote.totals.memberDiscountVnd,
+            promotionDiscountVnd: quote.totals.promotionDiscountVnd,
             shippingFeeVnd: quote.totals.shippingFeeVnd,
             totalVnd: total,
             terminalId: terminal.id,
@@ -461,6 +475,7 @@ export function createOrderService(deps: OrderDeps) {
                     at: now,
                   }
                 : null,
+            promotions: redemptionDrafts(quote.promotion),
           });
         }),
       );
@@ -485,7 +500,7 @@ export function createOrderService(deps: OrderDeps) {
           "OR_PAYMENT_METHOD_INVALID",
           "Hiện chỉ hỗ trợ thanh toán khi nhận hàng (COD).",
         );
-      const hash = requestHash(customer ? `customer:${customer.id}` : "guest", input);
+      const hash = requestHash(customer ? `customer:${customer.id}` : "guest", hashed(input));
       const result = await idempotent(idempotencyKey, hash, () =>
         unitOfWork.run(async (repo) => {
           const branch = await activeBranch(repo, input.branchId);
@@ -512,6 +527,7 @@ export function createOrderService(deps: OrderDeps) {
             member,
             at: now,
             shipping: settings.shipping,
+            promotionCodes: input.promotionCodes,
           });
           assertOrderable(quote, input.expectedTotalVnd);
           return repo.createOrder({
@@ -531,6 +547,7 @@ export function createOrderService(deps: OrderDeps) {
             note: input.note,
             subtotalVnd: quote.totals.subtotalVnd,
             memberDiscountVnd: quote.totals.memberDiscountVnd,
+            promotionDiscountVnd: quote.totals.promotionDiscountVnd,
             shippingFeeVnd: quote.totals.shippingFeeVnd,
             totalVnd: quote.totals.totalVnd,
             terminalId: null,
@@ -549,6 +566,7 @@ export function createOrderService(deps: OrderDeps) {
               note: "",
             },
             payment: null,
+            promotions: redemptionDrafts(quote.promotion),
           });
         }),
       );
