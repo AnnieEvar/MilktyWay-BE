@@ -1,6 +1,7 @@
 /** Order state machine, cancel rules and derived views (doc/modules/order/01-requirements.md §4). */
 import {
   isTerminal,
+  orderStatuses,
   orError,
   type OrderStatus,
   type SalesChannel,
@@ -127,6 +128,26 @@ export function derivedViews(
     default:
       return { preparation: null, delivery: null };
   }
+}
+
+/**
+ * Inverse of derivedViews for list filters: the statuses that show the requested preparation
+ * and/or delivery value, split by online vs in-store channel (delivery differs between them).
+ * Empty status lists mean no order of that channel can match.
+ */
+export function statusesForViews(
+  preparation: PreparationView | undefined,
+  delivery: DeliveryView | undefined,
+): { online: OrderStatus[]; inStore: OrderStatus[] } {
+  const matching = (channel: SalesChannel) =>
+    orderStatuses.filter((status) => {
+      const views = derivedViews(status, channel);
+      return (
+        (preparation === undefined || views.preparation === preparation) &&
+        (delivery === undefined || views.delivery === delivery)
+      );
+    });
+  return { online: matching("ONLINE"), inStore: matching("COUNTER") };
 }
 
 /** Customer tabs (C2). */

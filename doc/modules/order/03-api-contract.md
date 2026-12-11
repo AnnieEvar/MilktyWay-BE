@@ -257,12 +257,14 @@ Header: `Idempotency-Key`, `Origin`, `X-Requested-With`, `Authorization`.
 - `branchId` (ADMIN có thể bỏ trống; người khác bị giới hạn trong chi nhánh được phân công);
 - `status`: một hoặc nhiều, ngăn bởi dấu phẩy;
 - `channel`, `paymentStatus`;
+- `preparation` (`WAITING`, `PREPARING`, `READY`) và `delivery` (`PICKUP`, `WAITING`, `DELIVERING`, `DELIVERED`): lọc theo hai trục suy ra từ `status` (01 §4). BE tự đổi ra `status` theo kênh (`PICKUP` chỉ có ở đơn tại quầy, `WAITING` của giao nhận chỉ có ở đơn online); dùng chung được với `status`, `channel`;
+- `shiftId`: đơn POS bán trong một ca (đơn online không có ca);
 - `from`, `to`: ngày `YYYY-MM-DD` theo giờ VN, lọc theo `createdAt`;
 - `q`: khớp `code`, SĐT khách/người nhận, tên khách/người nhận;
 - `sort=-createdAt` (mặc định) hoặc `createdAt`, `-totalVnd`;
 - `page`, `pageSize`.
 
-**Response:** `data` gồm phần tóm tắt `{ id, code, queueNumber, branch, channel, status, preparation, delivery, paymentMethod, paymentStatus, customerName, customerPhone, recipientName, totalVnd, itemCount, hasPendingCancelRequest, createdAt }`, cùng `meta` phân trang.
+**Response:** `data` gồm phần tóm tắt `{ id, code, queueNumber, branch, channel, status, preparation, delivery, paymentMethod, paymentStatus, customerName, customerPhone, recipientName, totalVnd, shiftId, itemCount, hasPendingCancelRequest, createdAt }`, cùng `meta` phân trang.
 
 ### S3 `GET /orders/{idOrCode}`
 
@@ -323,12 +325,20 @@ Body: `{ "expectedStatus": "CONFIRMED", "reason": "OUT_OF_STOCK", "note": "Hết
     "status": "PREPARING", "confirmedAt": "…", "waitingMinutes": 7, "note": "",
     "items": [ { "id": "uuid", "productName": "Trà sữa trân châu", "sizeCode": "L", "quantity": 2,
                  "optionSummary": "50% · Vừa đá · Trân châu đen", "note": "",
-                 "variantId": "uuid", "options": [ { "optionValueId": "uuid", "quantity": 1 } ] } ] } ],
+                 "variantId": "uuid", "options": [ { "optionValueId": "uuid", "quantity": 1 } ],
+                 "recipe": {
+                   "perCup": [ { "inventoryItemId": "uuid", "code": "NL-002", "name": "Bột sữa",
+                                 "kind": "RAW", "unitCode": "g", "quantity": "35.000" } ],
+                   "steps": [ "Đong cốt trà theo định mức." ], "complete": true } } ] } ],
   "meta": { "generatedAt": "…" } }
 ```
 
 - `optionSummary` do BE ghép sẵn theo thứ tự nhóm.
-- `variantId` và `options` đủ để FE gọi `POST /catalog/requirements` xem định lượng.
+- `recipe` là định mức cho **một ly** của dòng món: lấy từ công thức `APPROVED` hiện hành của đúng size đó, đã áp hệ số đường/đá và cộng topping. FE nhân với số ly đang pha (cột "Cần đong N ly").
+  - `kind`: `RAW` = **F0** (nguyên liệu dùng trực tiếp), `PREPARED` = **F1** (bán thành phẩm làm tại quán), `PACKAGING` = bao bì.
+  - `complete = false` khi món hoặc topping chưa có công thức đã duyệt; `perCup` khi đó chỉ có phần tìm được.
+  - Công thức là **từng size**, nên không có "chuẩn M rồi nhân hệ số L": cột FE nên là "Định mức/ly".
+- `variantId` và `options` vẫn giữ để FE gọi `POST /catalog/requirements` khi cần.
 - KDS **không gộp đơn**; mỗi đơn một thẻ.
 
 ### S9 `GET /orders/counts?branchId=`

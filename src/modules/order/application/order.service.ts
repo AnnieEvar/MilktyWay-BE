@@ -14,7 +14,10 @@ import {
   progressTarget,
   statusChanged,
   statusesForTab,
+  statusesForViews,
   type CustomerTab,
+  type DeliveryView,
+  type PreparationView,
   type ProgressAction,
 } from "../domain/lifecycle.js";
 import {
@@ -38,6 +41,7 @@ import {
   type OrderDeps,
   type StaffPrincipal,
 } from "./order.deps.js";
+import { kitchenGuides } from "./kitchen-guide.js";
 import {
   assertOrderable,
   memberOf,
@@ -97,6 +101,9 @@ export interface OrderListQuery {
   branchId?: string | undefined;
   status?: OrderStatus[] | undefined;
   channel?: SalesChannel | undefined;
+  preparation?: PreparationView | undefined;
+  delivery?: DeliveryView | undefined;
+  shiftId?: string | undefined;
   paymentStatus?: OrderPaymentStatus | undefined;
   from?: string | undefined;
   to?: string | undefined;
@@ -591,6 +598,11 @@ export function createOrderService(deps: OrderDeps) {
         branchIds: scopeBranchIds(principal, query.branchId),
         statuses: query.status,
         channel: query.channel,
+        views:
+          query.preparation || query.delivery
+            ? statusesForViews(query.preparation, query.delivery)
+            : undefined,
+        shiftId: query.shiftId,
         paymentStatus: query.paymentStatus,
         from: query.from,
         to: query.to,
@@ -632,11 +644,12 @@ export function createOrderService(deps: OrderDeps) {
       const principal = await requireStaff(deps, context, "orders.kitchen");
       const scoped = singleBranchId(principal, branchId);
       const now = clock();
-      const orders = await repository.kitchenQueue(scoped);
+      const orders = (await repository.kitchenQueue(scoped)).filter((order) =>
+        kitchenStatuses.includes(order.status),
+      );
+      const guides = await kitchenGuides(repository, scoped, orders, now);
       return {
-        items: orders
-          .filter((order) => kitchenStatuses.includes(order.status))
-          .map((order) => kitchenView(order, now)),
+        items: orders.map((order) => kitchenView(order, now, guides)),
         generatedAt: now,
       };
     },

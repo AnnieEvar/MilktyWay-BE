@@ -504,6 +504,7 @@ describe("catalog requirements", () => {
     inventoryItemId: itemCode,
     itemCode,
     itemName: itemCode,
+    itemKind: "RAW" as const,
     unitCode: "u",
     quantityMilli: toMilli(quantity),
     scaleBy,

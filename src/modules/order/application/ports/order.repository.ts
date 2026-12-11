@@ -1,5 +1,5 @@
 /** Data access needed by the order use cases. Implemented with Prisma in infrastructure/. */
-import type { CatalogData } from "../../../catalog/domain/catalog.js";
+import type { ApprovedRecipe, CatalogData } from "../../../catalog/domain/catalog.js";
 import type {
   CancelReason,
   CancelRequestStatus,
@@ -201,6 +201,9 @@ export interface OrderListFilter {
   branchIds: string[] | null;
   statuses?: OrderStatus[] | undefined;
   channel?: SalesChannel | undefined;
+  /** Preparation/delivery filter as statuses per channel kind (lifecycle.statusesForViews). */
+  views?: { online: OrderStatus[]; inStore: OrderStatus[] } | undefined;
+  shiftId?: string | undefined;
   paymentStatus?: OrderPaymentStatus | undefined;
   /** Inclusive `YYYY-MM-DD` Vietnam business dates. */
   from?: string | undefined;
@@ -223,6 +226,7 @@ export interface OrderSummaryRecord {
   customerPhone: string | null;
   recipientName: string | null;
   totalVnd: number;
+  shiftId: string | null;
   itemCount: number;
   firstItemName: string | null;
   hasPendingCancelRequest: boolean;
@@ -246,6 +250,11 @@ export interface OrderRepository {
   openShiftIds(terminalId: string): Promise<string[]>;
   /** Catalog data of a branch at a moment, read through the current transaction. */
   loadCatalog(branchId: string, at: Date): Promise<CatalogData>;
+  /** APPROVED recipes of variants and option values (KDS measuring guide). */
+  loadApprovedRecipes(input: { variantIds: string[]; optionValueIds: string[] }): Promise<{
+    byVariant: Map<string, ApprovedRecipe>;
+    byOptionValue: Map<string, ApprovedRecipe>;
+  }>;
   findCustomerByPhone(phone: string): Promise<CustomerRef | null>;
   findCustomer(customerId: string): Promise<CustomerRef | null>;
   pointsBalance(customerId: string): Promise<number>;

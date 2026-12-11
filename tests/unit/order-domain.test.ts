@@ -14,6 +14,7 @@ import {
   assertStaffCanCancel,
   canRequestCancel,
   derivedViews,
+  statusesForViews,
   progressTarget,
   statusesForTab,
 } from "../../src/modules/order/domain/lifecycle.js";
@@ -165,6 +166,23 @@ describe("state machine (01 §4)", () => {
       preparation: null,
       delivery: null,
     });
+  });
+
+  it("inverts the QLY axes into statuses per channel kind for list filters", () => {
+    expect(statusesForViews("WAITING", undefined)).toEqual({
+      online: ["CONFIRMED"],
+      inStore: ["CONFIRMED"],
+    });
+    expect(statusesForViews(undefined, "PICKUP")).toEqual({
+      online: [],
+      inStore: ["CONFIRMED", "PREPARING", "READY"],
+    });
+    expect(statusesForViews(undefined, "DELIVERING")).toEqual({
+      online: ["DELIVERING"],
+      inStore: ["DELIVERING"],
+    });
+    expect(statusesForViews("READY", "WAITING")).toEqual({ online: ["READY"], inStore: [] });
+    expect(statusesForViews("PREPARING", "DELIVERED")).toEqual({ online: [], inStore: [] });
   });
 
   it("groups statuses into customer tabs", () => {

@@ -1,4 +1,9 @@
-import { fromMilli, type ApprovedRecipe, type RecipeLine } from "./catalog.js";
+import {
+  fromMilli,
+  type ApprovedRecipe,
+  type InventoryItemKind,
+  type RecipeLine,
+} from "./catalog.js";
 import {
   resolveSelection,
   type CatalogContext,
@@ -10,6 +15,7 @@ export interface RequirementItem {
   inventoryItemId: string;
   code: string;
   name: string;
+  kind: InventoryItemKind;
   unitCode: string;
   quantity: string;
 }
@@ -36,6 +42,7 @@ const toItems = (totals: Totals): RequirementItem[] =>
       inventoryItemId: line.inventoryItemId,
       code: line.itemCode,
       name: line.itemName,
+      kind: line.itemKind,
       unitCode: line.unitCode,
       quantity: fromMilli(milli),
     }));

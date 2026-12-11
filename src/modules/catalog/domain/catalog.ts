@@ -7,6 +7,8 @@ export type ProductTag = "BEST_SELLER" | "FAVORITE" | "NEW" | "SEASONAL" | "REFR
 export type OptionGroupKind = "SUGAR_LEVEL" | "ICE_LEVEL" | "TOPPING" | "OTHER";
 export type OptionSelectionMode = "SINGLE" | "MULTIPLE";
 export type RecipeScaleBy = "NONE" | "SUGAR_LEVEL" | "ICE_LEVEL";
+/** RAW = F0 (used as bought), PREPARED = F1 (made in store), PACKAGING = cups, lids, straws. */
+export type InventoryItemKind = "RAW" | "PREPARED" | "PACKAGING";
 
 export interface Category {
   id: string;
@@ -111,6 +113,7 @@ export interface RecipeLine {
   inventoryItemId: string;
   itemCode: string;
   itemName: string;
+  itemKind: InventoryItemKind;
   unitCode: string;
   /** Thousandths of the item's base unit. */
   quantityMilli: number;

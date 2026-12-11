@@ -116,6 +116,7 @@ function toApprovedRecipe(record: RecipeRow): ApprovedRecipe {
       inventoryItemId: item.inventoryItemId,
       itemCode: item.inventoryItem.code,
       itemName: item.inventoryItem.name,
+      itemKind: item.inventoryItem.kind,
       unitCode: item.inventoryItem.baseUnit.code,
       quantityMilli: toMilli(decimal(item.quantity)),
       scaleBy: item.scaleBy,

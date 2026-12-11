@@ -129,6 +129,9 @@ export const orderListQuerySchema = z
       .pipe(z.array(status).min(1).max(orderStatuses.length))
       .optional(),
     channel: channel.optional(),
+    preparation: z.enum(["WAITING", "PREPARING", "READY"]).optional(),
+    delivery: z.enum(["PICKUP", "WAITING", "DELIVERING", "DELIVERED"]).optional(),
+    shiftId: z.uuid().optional(),
     paymentStatus: z
       .enum(["UNPAID", "PAID", "VOIDED", "PARTIALLY_REFUNDED", "REFUNDED"])
       .optional(),

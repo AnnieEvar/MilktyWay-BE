@@ -1,5 +1,6 @@
 /** Response shapes of the order API (doc/modules/order/03-api-contract.md §3). */
 import { canRequestCancel, derivedViews } from "../domain/lifecycle.js";
+import type { CupGuide } from "./kitchen-guide.js";
 import type { OrderItemRecord, OrderRecord, OrderSummaryRecord } from "./ports/order.repository.js";
 
 const itemView = (item: OrderItemRecord) => ({
@@ -162,6 +163,7 @@ export function staffSummaryView(summary: OrderSummaryRecord) {
     customerPhone: summary.customerPhone,
     recipientName: summary.recipientName,
     totalVnd: summary.totalVnd,
+    shiftId: summary.shiftId,
     itemCount: summary.itemCount,
     hasPendingCancelRequest: summary.hasPendingCancelRequest,
     createdAt: summary.createdAt,
@@ -190,8 +192,10 @@ export const optionSummary = (item: OrderItemRecord) =>
     .map((option) => (option.quantity > 1 ? `${option.name} ×${option.quantity}` : option.name))
     .join(" · ");
 
+const emptyGuide: CupGuide = { perCup: [], steps: [], complete: false };
+
 /** One KDS card (03 §7 S8). */
-export function kitchenView(order: OrderRecord, now: Date) {
+export function kitchenView(order: OrderRecord, now: Date, guides: Map<string, CupGuide>) {
   const since = order.confirmedAt ?? order.createdAt;
   return {
     id: order.id,
@@ -214,6 +218,7 @@ export function kitchenView(order: OrderRecord, now: Date) {
         optionValueId: option.optionValueId,
         quantity: option.quantity,
       })),
+      recipe: guides.get(item.id) ?? emptyGuide,
     })),
   };
 }

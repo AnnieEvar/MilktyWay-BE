@@ -154,3 +154,6 @@ vite.config.ts.timestamp-*
 # Generated clients and local test/development data
 /src/generated/
 /.data/
+
+# Claude Code local settings (machine-specific paths)
+.claude/settings.local.json

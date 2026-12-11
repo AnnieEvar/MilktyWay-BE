@@ -683,6 +683,24 @@ describe("S6/S8 kitchen and delivery", () => {
     expect(other.body.data.map((o: { id: string }) => o.id)).not.toContain(counterOrder.id);
   });
 
+  it("gives each kitchen line a per-cup measuring guide with F0/F1 kinds", async () => {
+    const queue = await request(app).get(api("/kitchen/queue")).set(as.posA).expect(200);
+    const card = queue.body.data.find((o: { id: string }) => o.id === counterOrder.id);
+    // TS01-M ×2: the guide is for ONE cup, the same as a one-serving requirements request.
+    const item = card.items[0];
+    expect(item.quantity).toBe(2);
+    expect(item.recipe.complete).toBe(true);
+    expect(item.recipe.perCup.length).toBeGreaterThan(0);
+    for (const row of item.recipe.perCup)
+      expect(["RAW", "PREPARED", "PACKAGING"]).toContain(row.kind);
+    const oneCup = await request(app)
+      .post(api("/catalog/requirements"))
+      .set(as.posA)
+      .send({ lines: [{ variantId: item.variantId, quantity: 1, options: item.options }] })
+      .expect(200);
+    expect(item.recipe.perCup).toEqual(oneCup.body.data.lines[0].items);
+  });
+
   it("AT-OR-21/23 completes a counter order and rejects stale actions", async () => {
     await progress(counterOrder.id, "START", "CONFIRMED").expect(200);
     const stale = await progress(counterOrder.id, "START", "CONFIRMED").expect(409);
@@ -754,6 +772,38 @@ describe("S2/S9 lists and counts", () => {
       .set(as.admin)
       .expect(200);
     expect(admin.body.meta.total).toBe(all.body.meta.total);
+  });
+
+  it("filters the list by preparation, delivery and shift", async () => {
+    const ids = (body: { data: { id: string }[] }) => body.data.map((o) => o.id);
+    const delivered = await request(app)
+      .get(api("/orders?delivery=DELIVERED&pageSize=100"))
+      .set(as.mgrA)
+      .expect(200);
+    expect(ids(delivered.body)).toContain(counterOrder.id);
+    expect(delivered.body.data.every((o: { delivery: string }) => o.delivery === "DELIVERED")).toBe(
+      true,
+    );
+    const waiting = await request(app)
+      .get(api("/orders?preparation=WAITING&pageSize=100"))
+      .set(as.mgrA)
+      .expect(200);
+    expect(ids(waiting.body)).not.toContain(counterOrder.id);
+    expect(
+      waiting.body.data.every((o: { preparation: string }) => o.preparation === "WAITING"),
+    ).toBe(true);
+    const pickup = await request(app)
+      .get(api("/orders?delivery=PICKUP&pageSize=100"))
+      .set(as.mgrA)
+      .expect(200);
+    expect(pickup.body.data.every((o: { channel: string }) => o.channel !== "ONLINE")).toBe(true);
+    const shiftId = (await db.order.findUniqueOrThrow({ where: { id: counterOrder.id } })).shiftId;
+    const byShift = await request(app)
+      .get(api(`/orders?shiftId=${shiftId}&pageSize=100`))
+      .set(as.mgrA)
+      .expect(200);
+    expect(ids(byShift.body)).toContain(counterOrder.id);
+    expect(byShift.body.data.every((o: { shiftId: string }) => o.shiftId === shiftId)).toBe(true);
   });
 
   it("counts orders by status for the badge", async () => {
