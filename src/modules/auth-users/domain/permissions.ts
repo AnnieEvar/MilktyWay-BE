@@ -3,6 +3,7 @@ import type { Principal, StaffRole } from "./identity.js";
 
 const permissions = {
   "users.read": ["ADMIN", "BRANCH_MANAGER"],
+  "users.create": ["ADMIN", "BRANCH_MANAGER"],
   "users.updateAccess": ["ADMIN", "BRANCH_MANAGER"],
   "staffAssignments.create": ["ADMIN", "BRANCH_MANAGER"],
   "branches.manage": ["ADMIN"],
@@ -36,25 +37,44 @@ export type Permission = keyof typeof permissions;
 
 export function hasPermission(principal: Principal, permission: Permission): boolean {
   const roles: readonly StaffRole[] = permissions[permission];
-  return principal.kind === "STAFF" && principal.user.status === "ACTIVE" && roles.includes(principal.user.role);
+  return (
+    principal.kind === "STAFF" &&
+    principal.user.status === "ACTIVE" &&
+    roles.includes(principal.user.role)
+  );
 }
 
 export function permissionsFor(principal: Principal): Permission[] {
-  return (Object.keys(permissions) as Permission[]).filter((permission) => hasPermission(principal, permission));
+  return (Object.keys(permissions) as Permission[]).filter((permission) =>
+    hasPermission(principal, permission),
+  );
 }
 
-export function assertBranchPermission(principal: Principal, permission: Permission, branchId: string): void {
-  if (!branchId || !hasPermission(principal, permission) || principal.kind !== "STAFF") throw forbidden();
+export function assertBranchPermission(
+  principal: Principal,
+  permission: Permission,
+  branchId: string,
+): void {
+  if (!branchId || !hasPermission(principal, permission) || principal.kind !== "STAFF")
+    throw forbidden();
   if (principal.user.role === "ADMIN") return;
-  if (!principal.user.assignments.some((assignment) => assignment.branchId === branchId)) throw forbidden();
+  if (!principal.user.assignments.some((assignment) => assignment.branchId === branchId))
+    throw forbidden();
 }
 
-export function assertWarehousePermission(principal: Principal, permission: Permission, warehouseId: string): void {
-  if (!warehouseId || !hasPermission(principal, permission) || principal.kind !== "STAFF") throw forbidden();
+export function assertWarehousePermission(
+  principal: Principal,
+  permission: Permission,
+  warehouseId: string,
+): void {
+  if (!warehouseId || !hasPermission(principal, permission) || principal.kind !== "STAFF")
+    throw forbidden();
   if (principal.user.role === "ADMIN") return;
-  if (!principal.user.assignments.some((assignment) => assignment.warehouseId === warehouseId)) throw forbidden();
+  if (!principal.user.assignments.some((assignment) => assignment.warehouseId === warehouseId))
+    throw forbidden();
 }
 
 export function assertCustomerOwnership(principal: Principal, customerId: string): void {
-  if (!customerId || principal.kind !== "CUSTOMER" || principal.customer.id !== customerId) throw forbidden();
+  if (!customerId || principal.kind !== "CUSTOMER" || principal.customer.id !== customerId)
+    throw forbidden();
 }

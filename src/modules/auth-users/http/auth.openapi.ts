@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { dataResponse, jsonSchema, operation, schemaRef } from "../../../shared/http/openapi.js";
-import { staffRoles } from "../domain/identity.js";
+import { staffRoles, creatableStaffRoles } from "../domain/identity.js";
 import * as schemas from "./auth.schema.js";
 
 const uuid = z.uuid();
@@ -23,6 +23,7 @@ const staff = z.object({
   employeeCode: z.string(),
   email: z.email(),
   fullName: z.string(),
+  phone: z.string().nullable(),
   role: z.enum(staffRoles),
   status: z.enum(["ACTIVE", "LOCKED"]),
   scopes: z.array(scope),
@@ -44,6 +45,16 @@ const authOperation = operation.bind(undefined, "AU - Authentication & users");
 export const authOpenApi = {
   schemas: {
     Staff: jsonSchema(staff),
+    StaffCreationOptions: jsonSchema(
+      z.object({
+        roles: z.array(z.enum(creatableStaffRoles)),
+        branches: z.array(z.object({ id: uuid, code: z.string(), name: z.string() })),
+        warehouses: z.array(
+          z.object({ id: uuid, code: z.string(), name: z.string(), branchId: uuid.nullable() }),
+        ),
+        terminals: z.array(z.object({ id: uuid, code: z.string(), branchId: uuid })),
+      }),
+    ),
     Customer: jsonSchema(customer),
     StaffAssignment: jsonSchema(assignment.extend({ userId: uuid, endedAt: date.nullable() })),
     Principal: jsonSchema(
@@ -107,6 +118,14 @@ export const authOpenApi = {
       }),
     },
     "/api/v1/users": {
+      post: authOperation("createStaff", "Create a manager or subordinate staff account", {
+        browser: true,
+        body: schemas.createStaffSchema,
+        status: 201,
+        response: dataResponse(schemaRef("Staff")),
+        description:
+          "ADMIN creates branch managers or operational staff. BRANCH_MANAGER creates POS_STAFF/INVENTORY_STAFF only in assigned branches. Account, initial assignment and audit commit together. ADMIN accounts are provisioned internally. Passwords are hashed, never returned or audited.",
+      }),
       get: authOperation("listStaff", "List staff visible to the current user", {
         query: schemas.listUsersSchema,
         response: dataResponse(schemaRef("Staff"), true),
@@ -119,8 +138,19 @@ export const authOpenApi = {
         body: schemas.accessSchema,
         response: dataResponse(schemaRef("Staff")),
         description:
-          "Supply role and/or status plus a reason. Role and scope policies prevent self-elevation and changes outside the actor's scope.",
+          "Supply role and/or status plus a reason. Role and scope policies prevent self-elevation and changes outside the actor's scope. Elevation to ADMIN is reserved for internal provisioning.",
       }),
+    },
+    "/api/v1/users/creation-options": {
+      get: authOperation(
+        "staffCreationOptions",
+        "Get allowed roles and active assignment destinations for the create-staff form",
+        {
+          response: dataResponse(schemaRef("StaffCreationOptions")),
+          description:
+            "ADMIN sees all active destinations, including central warehouses. Managers see only their active assigned branches, warehouses and terminals. POS, inventory staff and customers are denied.",
+        },
+      ),
     },
     "/api/v1/staff-assignments": {
       post: authOperation("assignStaff", "Assign staff to a branch or warehouse", {

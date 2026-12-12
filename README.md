@@ -6,6 +6,10 @@ Read [doc/backend-standards/README.md](doc/backend-standards/README.md) and docu
 
 Earlier business analysis documents are in `doc/`. Personal notes and progress tracking belong in `doc/.me/`, which is ignored by Git.
 
+## Staff account creation
+
+ADMIN accounts are provisioned internally. ADMIN can create branch managers, and assigned managers can create POS/inventory staff through `POST /api/v1/users`, atomically including their initial assignment. See [the AU creation guide](doc/modules/auth-users/README.md) for the role/scope rules and frontend integration details.
+
 ## Inventory module
 
 Inventory reference APIs (ingredients, default thresholds, and base-unit lookup) are documented in [doc/modules/inventory](doc/modules/inventory/README.md). The implementation follows the management FE forms; lot balances and stock workflows come in subsequent slices.

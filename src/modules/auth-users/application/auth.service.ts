@@ -1,9 +1,30 @@
 import { randomUUID } from "node:crypto";
 import { AppError, forbidden, notFound, unauthorized } from "../../../shared/application/errors.js";
-import { assertAssignmentScope, assertCanManageStaff, managedBranchIds } from "../domain/user-access.policy.js";
-import type { AuthContext, Customer, Principal, Session, SessionKind, Staff, StaffRole } from "../domain/identity.js";
+import {
+  assertAssignmentScope,
+  assertCanManageStaff,
+  assertCanCreateStaff,
+  managedBranchIds,
+} from "../domain/user-access.policy.js";
+import type { CreateStaffInput } from "../domain/identity.js";
+import { creatableStaffRoles } from "../domain/identity.js";
+import type {
+  AuthContext,
+  Customer,
+  Principal,
+  Session,
+  SessionKind,
+  Staff,
+  StaffRole,
+} from "../domain/identity.js";
 import type { AssignmentInput, AuthRepository, AuthUnitOfWork } from "./ports/auth.repository.js";
-import type { AuthSettings, OtpGateway, PasswordHasher, SessionCredentials, TokenGateway } from "./ports/security.js";
+import type {
+  AuthSettings,
+  OtpGateway,
+  PasswordHasher,
+  SessionCredentials,
+  TokenGateway,
+} from "./ports/security.js";
 
 export function createAuthService(dependencies: {
   repository: AuthRepository;
@@ -23,8 +44,13 @@ export function createAuthService(dependencies: {
     }
   }
 
-  async function livePrincipal(repo: AuthRepository, session: Session, now: Date): Promise<Principal> {
-    if (session.revokedAt || session.expiresAt <= now || session.idleExpiresAt <= now) throw unauthorized();
+  async function livePrincipal(
+    repo: AuthRepository,
+    session: Session,
+    now: Date,
+  ): Promise<Principal> {
+    if (session.revokedAt || session.expiresAt <= now || session.idleExpiresAt <= now)
+      throw unauthorized();
     if (session.kind === "STAFF" && session.userId) {
       const user = await repo.findStaffById(session.userId, now);
       if (user?.status !== "ACTIVE") throw unauthorized();
@@ -39,7 +65,11 @@ export function createAuthService(dependencies: {
 
   async function resolve(repo: AuthRepository, context: AuthContext, now: Date) {
     const session = await repo.findSession(context.sessionId);
-    if (!session || session.kind !== context.kind || (session.userId ?? session.customerId) !== context.subjectId) {
+    if (
+      !session ||
+      session.kind !== context.kind ||
+      (session.userId ?? session.customerId) !== context.subjectId
+    ) {
       throw unauthorized();
     }
     return { session, principal: await livePrincipal(repo, session, now) };
@@ -51,7 +81,12 @@ export function createAuthService(dependencies: {
     return principal.user;
   }
 
-  async function member(repo: AuthRepository, context: AuthContext, now: Date, requireMembership = true): Promise<Customer> {
+  async function member(
+    repo: AuthRepository,
+    context: AuthContext,
+    now: Date,
+    requireMembership = true,
+  ): Promise<Customer> {
     const { principal } = await resolve(repo, context, now);
     if (principal.kind !== "CUSTOMER") throw forbidden();
     if (requireMembership && !principal.customer.joinedAt) {
@@ -60,13 +95,21 @@ export function createAuthService(dependencies: {
     return principal.customer;
   }
 
-  async function credentials(repo: AuthRepository, session: Session, now: Date): Promise<SessionCredentials> {
+  async function credentials(
+    repo: AuthRepository,
+    session: Session,
+    now: Date,
+  ): Promise<SessionCredentials> {
     const subjectId = session.userId ?? session.customerId;
     if (!subjectId) throw unauthorized();
     const refreshToken = tokens.randomToken();
     await repo.createRefreshToken(session.id, tokens.hashToken(refreshToken));
     return {
-      accessToken: await tokens.sign({ sessionId: session.id, subjectId, kind: session.kind }, now, settings.accessTtlSeconds),
+      accessToken: await tokens.sign(
+        { sessionId: session.id, subjectId, kind: session.kind },
+        now,
+        settings.accessTtlSeconds,
+      ),
       expiresIn: settings.accessTtlSeconds,
       refreshToken,
       csrfToken: session.csrfToken,
@@ -75,14 +118,25 @@ export function createAuthService(dependencies: {
     };
   }
 
-  async function newSession(repo: AuthRepository, input: { kind: SessionKind; subjectId: string; remember: boolean }, now: Date) {
-    const expiresAt = after(now, input.remember ? settings.rememberSessionTtlSeconds : settings.sessionTtlSeconds);
+  async function newSession(
+    repo: AuthRepository,
+    input: { kind: SessionKind; subjectId: string; remember: boolean },
+    now: Date,
+  ) {
+    const expiresAt = after(
+      now,
+      input.remember ? settings.rememberSessionTtlSeconds : settings.sessionTtlSeconds,
+    );
     const session = await repo.createSession({
-      id: randomUUID(), kind: input.kind,
+      id: randomUUID(),
+      kind: input.kind,
       userId: input.kind === "STAFF" ? input.subjectId : null,
       customerId: input.kind === "CUSTOMER" ? input.subjectId : null,
-      csrfToken: tokens.randomToken(), expiresAt,
-      idleExpiresAt: new Date(Math.min(expiresAt.getTime(), after(now, settings.idleTtlSeconds).getTime())),
+      csrfToken: tokens.randomToken(),
+      expiresAt,
+      idleExpiresAt: new Date(
+        Math.min(expiresAt.getTime(), after(now, settings.idleTtlSeconds).getTime()),
+      ),
     });
     return credentials(repo, session, now);
   }
@@ -92,14 +146,22 @@ export function createAuthService(dependencies: {
     async login(input: { email: string; password: string; remember: boolean }) {
       await limit(`login:${input.email}`, 10, 900);
       const candidate = await repository.findStaffByEmail(input.email, clock());
-      const valid = await passwords.verify(candidate?.passwordHash ?? passwords.dummyHash, input.password);
+      const valid = await passwords.verify(
+        candidate?.passwordHash ?? passwords.dummyHash,
+        input.password,
+      );
       if (!valid || candidate?.status !== "ACTIVE") {
         throw new AppError(401, "AUTH_INVALID_CREDENTIALS", "Invalid email or password.");
       }
       return unitOfWork.run(async (repo) => {
         const user = await repo.findStaffById(candidate.id, clock());
-        if (user?.status !== "ACTIVE" || user.passwordHash !== candidate.passwordHash) throw unauthorized();
-        return newSession(repo, { kind: "STAFF", subjectId: user.id, remember: input.remember }, clock());
+        if (user?.status !== "ACTIVE" || user.passwordHash !== candidate.passwordHash)
+          throw unauthorized();
+        return newSession(
+          repo,
+          { kind: "STAFF", subjectId: user.id, remember: input.remember },
+          clock(),
+        );
       });
     },
     async authenticate(accessToken: string): Promise<AuthContext> {
@@ -128,10 +190,19 @@ export function createAuthService(dependencies: {
           await repo.revokeSession(record.session.id, now);
           return null;
         }
-        await repo.touchSession(record.session.id, new Date(Math.min(record.session.expiresAt.getTime(), after(now, settings.idleTtlSeconds).getTime())));
+        await repo.touchSession(
+          record.session.id,
+          new Date(
+            Math.min(
+              record.session.expiresAt.getTime(),
+              after(now, settings.idleTtlSeconds).getTime(),
+            ),
+          ),
+        );
         return credentials(repo, record.session, now);
       });
-      if (!result) throw new AppError(401, "AUTH_REFRESH_REPLAY", "Session revoked. Sign in again.");
+      if (!result)
+        throw new AppError(401, "AUTH_REFRESH_REPLAY", "Session revoked. Sign in again.");
       return result;
     },
     async logout(context: AuthContext) {
@@ -147,25 +218,100 @@ export function createAuthService(dependencies: {
         return repo.listStaff({ ...input, branchIds: managedBranchIds(actor), now });
       });
     },
-    async updateAccess(context: AuthContext, input: { userId: string; role?: StaffRole; status?: "ACTIVE" | "LOCKED"; reason: string }) {
+    async createStaff(context: AuthContext, input: CreateStaffInput) {
+      // Reject unauthorized callers before expensive hashing. Hash outside a DB transaction.
+      assertCanCreateStaff(await staffActor(repository, context, clock()), input.role, input);
+      const passwordHash = await passwords.hash(input.password);
+      return unitOfWork.run(async (repo) => {
+        const now = clock();
+        // Assignment, role and session may have changed while the password was hashed.
+        const actor = await staffActor(repo, context, now);
+        assertCanCreateStaff(actor, input.role, input);
+        const destination = {
+          branchId: input.branchId,
+          warehouseId: input.warehouseId,
+          terminalId: input.terminalId,
+        };
+        if (!(await repo.validateDestination(destination)))
+          throw new AppError(
+            422,
+            "AU_INVALID_ASSIGNMENT",
+            "Chi nhánh, kho hoặc quầy phải đang hoạt động và thuộc cùng phạm vi.",
+          );
+        const created = await repo.createStaff({
+          employeeCode: input.employeeCode,
+          fullName: input.fullName,
+          email: input.email,
+          phone: input.phone,
+          passwordHash,
+          role: input.role,
+        });
+        await repo.replaceAssignment({ userId: created.id, ...destination }, now);
+        await repo.audit({
+          actorId: actor.id,
+          targetId: created.id,
+          action: "USER_CREATED",
+          reason: input.reason,
+          details: { role: created.role, employeeCode: created.employeeCode, ...destination },
+        });
+        const user = await repo.findStaffById(created.id, now);
+        if (!user) throw notFound();
+        return user;
+      });
+    },
+    async staffCreationOptions(context: AuthContext) {
+      return unitOfWork.run(async (repo) => {
+        const actor = await staffActor(repo, context, clock());
+        const branchIds = managedBranchIds(actor);
+        return {
+          ...(await repo.staffCreationDestinations(branchIds)),
+          roles:
+            actor.role === "ADMIN" ? [...creatableStaffRoles] : ["POS_STAFF", "INVENTORY_STAFF"],
+        };
+      });
+    },
+    async updateAccess(
+      context: AuthContext,
+      input: { userId: string; role?: StaffRole; status?: "ACTIVE" | "LOCKED"; reason: string },
+    ) {
       return unitOfWork.run(async (repo) => {
         const now = clock();
         const actor = await staffActor(repo, context, now);
         const target = await repo.findStaffById(input.userId, now);
         if (!target) throw notFound();
         assertCanManageStaff(actor, target, input.role);
-        if (target.role === "ADMIN" && target.status === "ACTIVE" && (input.role && input.role !== "ADMIN" || input.status === "LOCKED") && await repo.countActiveAdmins() <= 1) {
-          throw new AppError(409, "AU_LAST_ADMIN", "The last active administrator cannot be removed.");
+        if (
+          target.role === "ADMIN" &&
+          target.status === "ACTIVE" &&
+          ((input.role && input.role !== "ADMIN") || input.status === "LOCKED") &&
+          (await repo.countActiveAdmins()) <= 1
+        ) {
+          throw new AppError(
+            409,
+            "AU_LAST_ADMIN",
+            "The last active administrator cannot be removed.",
+          );
         }
         const nextRole = input.role ?? target.role;
         // A role transition must not reinterpret an old warehouse/terminal assignment.
         if (nextRole !== target.role) await repo.endAssignments(target.id, now);
         await repo.updateAccess(target.id, {
-          ...(input.role ? { role: input.role } : {}), ...(input.status ? { status: input.status } : {}),
+          ...(input.role ? { role: input.role } : {}),
+          ...(input.status ? { status: input.status } : {}),
         });
         await repo.revokeStaffSessions(target.id, now);
-        await repo.audit({ actorId: actor.id, targetId: target.id, action: "USER_ACCESS_UPDATED", reason: input.reason,
-          details: { previousRole: target.role, role: nextRole, previousStatus: target.status, status: input.status ?? target.status } });
+        await repo.audit({
+          actorId: actor.id,
+          targetId: target.id,
+          action: "USER_ACCESS_UPDATED",
+          reason: input.reason,
+          details: {
+            previousRole: target.role,
+            role: nextRole,
+            previousStatus: target.status,
+            status: input.status ?? target.status,
+          },
+        });
         const updated = await repo.findStaffById(target.id, now);
         if (!updated) throw notFound();
         return updated;
@@ -178,11 +324,25 @@ export function createAuthService(dependencies: {
         const target = await repo.findStaffById(input.userId, now);
         if (!target) throw notFound();
         assertAssignmentScope(actor, target, input);
-        if (!(await repo.validateDestination(input))) throw new AppError(422, "AU_INVALID_ASSIGNMENT", "Assignment locations must be active and belong to the same branch.");
+        if (!(await repo.validateDestination(input)))
+          throw new AppError(
+            422,
+            "AU_INVALID_ASSIGNMENT",
+            "Assignment locations must be active and belong to the same branch.",
+          );
         const assignment = await repo.replaceAssignment(input, now);
         await repo.revokeStaffSessions(target.id, now);
-        await repo.audit({ actorId: actor.id, targetId: target.id, action: "STAFF_ASSIGNED", reason: input.reason,
-          details: { branchId: input.branchId, warehouseId: input.warehouseId, terminalId: input.terminalId } });
+        await repo.audit({
+          actorId: actor.id,
+          targetId: target.id,
+          action: "STAFF_ASSIGNED",
+          reason: input.reason,
+          details: {
+            branchId: input.branchId,
+            warehouseId: input.warehouseId,
+            terminalId: input.terminalId,
+          },
+        });
         return assignment;
       });
     },
@@ -193,11 +353,29 @@ export function createAuthService(dependencies: {
       const id = randomUUID();
       const code = tokens.otpCode();
       const expiresAt = after(now, 300);
-      await unitOfWork.run((repo) => repo.createOtp({ id, phone, purpose: "CUSTOMER_LOGIN", codeHash: tokens.hashOtp(id, code), attempts: 0, expiresAt, consumedAt: null }, now));
-      try { await otp.deliver({ challengeId: id, phone, code, expiresAt }); }
-      catch {
+      await unitOfWork.run((repo) =>
+        repo.createOtp(
+          {
+            id,
+            phone,
+            purpose: "CUSTOMER_LOGIN",
+            codeHash: tokens.hashOtp(id, code),
+            attempts: 0,
+            expiresAt,
+            consumedAt: null,
+          },
+          now,
+        ),
+      );
+      try {
+        await otp.deliver({ challengeId: id, phone, code, expiresAt });
+      } catch {
         await unitOfWork.run((repo) => repo.consumeOtp(id, clock()));
-        throw new AppError(503, "AUTH_OTP_DELIVERY_FAILED", "OTP delivery is unavailable. Try again later.");
+        throw new AppError(
+          503,
+          "AUTH_OTP_DELIVERY_FAILED",
+          "OTP delivery is unavailable. Try again later.",
+        );
       }
       return { challengeId: id, expiresIn: 300 };
     },
@@ -205,16 +383,28 @@ export function createAuthService(dependencies: {
       const result = await unitOfWork.run(async (repo) => {
         const challenge = await repo.findOtp(input.challengeId);
         const now = clock();
-        if (!challenge || challenge.consumedAt || challenge.expiresAt <= now || challenge.attempts >= 5 || challenge.purpose !== "CUSTOMER_LOGIN") return null;
+        if (
+          !challenge ||
+          challenge.consumedAt ||
+          challenge.expiresAt <= now ||
+          challenge.attempts >= 5 ||
+          challenge.purpose !== "CUSTOMER_LOGIN"
+        )
+          return null;
         if (!tokens.equal(challenge.codeHash, tokens.hashOtp(challenge.id, input.code))) {
           await repo.failOtp(challenge.id);
           return null;
         }
         if (!(await repo.consumeOtp(challenge.id, now))) return null;
         const customer = await repo.verifyCustomerPhone(challenge.phone, now);
-        return newSession(repo, { kind: "CUSTOMER", subjectId: customer.id, remember: input.remember }, now);
+        return newSession(
+          repo,
+          { kind: "CUSTOMER", subjectId: customer.id, remember: input.remember },
+          now,
+        );
       });
-      if (!result) throw new AppError(401, "AUTH_INVALID_OTP", "Invalid or expired verification code.");
+      if (!result)
+        throw new AppError(401, "AUTH_INVALID_OTP", "Invalid or expired verification code.");
       return result;
     },
     async enroll(context: AuthContext, fullName: string) {
@@ -224,7 +414,9 @@ export function createAuthService(dependencies: {
         return customer.joinedAt ? customer : repo.enrollCustomer(customer.id, fullName, now);
       });
     },
-    async customerProfile(context: AuthContext) { return member(repository, context, clock()); },
+    async customerProfile(context: AuthContext) {
+      return member(repository, context, clock());
+    },
     async updateProfile(context: AuthContext, patch: { fullName?: string; email?: string | null }) {
       return unitOfWork.run(async (repo) => {
         const customer = await member(repo, context, clock());
