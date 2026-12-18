@@ -5,6 +5,7 @@ import { createPrismaPromotionRepository } from "../../promotion/infrastructure/
 import { dateOnly } from "../domain/identity.js";
 import type { OrderStatus } from "../domain/order.js";
 import type {
+  OrderListCriteria,
   OrderRecord,
   OrderRepository,
   OrderSummaryRecord,
@@ -72,6 +73,51 @@ const countsOf = (rows: { status: OrderStatus; _count: { _all: number } }[]) =>
   Object.fromEntries(rows.map((row) => [row.status, row._count._all])) as Partial<
     Record<OrderStatus, number>
   >;
+
+/** Filters of the staff order list (S2), shared with the report CSV export (RP R9). */
+export function orderListWhere(filter: OrderListCriteria): Prisma.OrderWhereInput {
+  const q = filter.q?.trim();
+  const digits = q?.replace(/\D/g, "") ?? "";
+  return {
+    ...(filter.branchIds ? { branchId: { in: filter.branchIds } } : {}),
+    ...(filter.statuses?.length ? { status: { in: filter.statuses } } : {}),
+    ...(filter.channel ? { channel: filter.channel } : {}),
+    ...(filter.shiftId ? { shiftId: filter.shiftId } : {}),
+    ...(filter.views
+      ? {
+          AND: [
+            {
+              OR: [
+                { channel: "ONLINE", status: { in: filter.views.online } },
+                { channel: { not: "ONLINE" }, status: { in: filter.views.inStore } },
+              ],
+            },
+          ],
+        }
+      : {}),
+    ...(filter.paymentStatus ? { paymentStatus: filter.paymentStatus } : {}),
+    ...(filter.from || filter.to
+      ? {
+          businessDate: {
+            ...(filter.from ? { gte: dateOnly(filter.from) } : {}),
+            ...(filter.to ? { lte: dateOnly(filter.to) } : {}),
+          },
+        }
+      : {}),
+    ...(q
+      ? {
+          OR: [
+            { code: { contains: q, mode: "insensitive" } },
+            { customerName: { contains: q, mode: "insensitive" } },
+            { recipientName: { contains: q, mode: "insensitive" } },
+            ...(digits.length >= 3
+              ? [{ customerPhone: { contains: digits } }, { recipientPhone: { contains: digits } }]
+              : []),
+          ],
+        }
+      : {}),
+  };
+}
 
 export function createPrismaOrderRepository(db: Database): OrderRepository {
   const promotions = createPrismaPromotionRepository(db);
@@ -206,50 +252,7 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       return row?.id ?? null;
     },
     async listOrders(filter) {
-      const q = filter.q?.trim();
-      const digits = q?.replace(/\D/g, "") ?? "";
-      const where: Prisma.OrderWhereInput = {
-        ...(filter.branchIds ? { branchId: { in: filter.branchIds } } : {}),
-        ...(filter.statuses?.length ? { status: { in: filter.statuses } } : {}),
-        ...(filter.channel ? { channel: filter.channel } : {}),
-        ...(filter.shiftId ? { shiftId: filter.shiftId } : {}),
-        ...(filter.views
-          ? {
-              AND: [
-                {
-                  OR: [
-                    { channel: "ONLINE", status: { in: filter.views.online } },
-                    { channel: { not: "ONLINE" }, status: { in: filter.views.inStore } },
-                  ],
-                },
-              ],
-            }
-          : {}),
-        ...(filter.paymentStatus ? { paymentStatus: filter.paymentStatus } : {}),
-        ...(filter.from || filter.to
-          ? {
-              businessDate: {
-                ...(filter.from ? { gte: dateOnly(filter.from) } : {}),
-                ...(filter.to ? { lte: dateOnly(filter.to) } : {}),
-              },
-            }
-          : {}),
-        ...(q
-          ? {
-              OR: [
-                { code: { contains: q, mode: "insensitive" } },
-                { customerName: { contains: q, mode: "insensitive" } },
-                { recipientName: { contains: q, mode: "insensitive" } },
-                ...(digits.length >= 3
-                  ? [
-                      { customerPhone: { contains: digits } },
-                      { recipientPhone: { contains: digits } },
-                    ]
-                  : []),
-              ],
-            }
-          : {}),
-      };
+      const where = orderListWhere(filter);
       const orderBy: Prisma.OrderOrderByWithRelationInput[] =
         filter.sort === "createdAt"
           ? [{ createdAt: "asc" }]

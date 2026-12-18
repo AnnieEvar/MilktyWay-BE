@@ -16,6 +16,7 @@ try {
     catalogService,
     orderService,
     promotionService,
+    reportServices,
     inventoryService,
     imageStorage,
   } = await createContainer(config, prisma);
@@ -26,6 +27,7 @@ try {
     catalogService,
     orderService,
     promotionService,
+    reportServices,
     inventoryService,
     logger,
     ready: async () => {

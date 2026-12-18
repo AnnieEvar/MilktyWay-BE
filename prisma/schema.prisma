@@ -70,6 +70,8 @@ model Branch {
   orderSequences   OrderSequence[]
   promotionScopes  PromotionBranch[]
   orderPromotions  OrderPromotion[]
+  expenses         Expense[]
+  expenseSequence  ExpenseSequence?
 
   @@map("branches")
 }
@@ -1077,4 +1079,63 @@ model OrderPromotion {
   @@index([promotionId, customerId, status])
   @@index([orderId])
   @@map("order_promotions")
+}
+
+// ---------------------------------------------------------------------------
+// Report (RP) — doc/modules/report/02-data-model.md
+// ---------------------------------------------------------------------------
+
+enum ExpenseCategory {
+  RENT
+  PAYROLL
+  UTILITIES
+  MAINTENANCE
+  WASTE
+  SUPPLIES
+
+  @@map("expense_category")
+}
+
+enum ExpenseStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  VOIDED
+
+  @@map("expense_status")
+}
+
+model Expense {
+  id             String          @id @default(uuid()) @map("expense_id") @db.Uuid
+  code           String          @unique
+  branchId       String          @map("branch_id") @db.Uuid
+  category       ExpenseCategory
+  amountVnd      BigInt          @map("amount_vnd")
+  expenseDate    DateTime        @map("expense_date") @db.Date
+  description    String
+  attachmentName String?         @map("attachment_name")
+  status         ExpenseStatus   @default(PENDING)
+  createdById    String          @map("created_by") @db.Uuid
+  reviewedById   String?         @map("reviewed_by") @db.Uuid
+  reviewedAt     DateTime?       @map("reviewed_at") @db.Timestamptz(3)
+  reviewNote     String?         @map("review_note")
+  voidedById     String?         @map("voided_by") @db.Uuid
+  voidedAt       DateTime?       @map("voided_at") @db.Timestamptz(3)
+  voidReason     String?         @map("void_reason")
+  lockVersion    Int             @default(0) @map("lock_version")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  branch         Branch          @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, expenseDate])
+  @@index([status, createdAt])
+  @@map("expenses")
+}
+
+model ExpenseSequence {
+  branchId  String @id @map("branch_id") @db.Uuid
+  lastValue Int    @default(0) @map("last_value")
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@map("expense_sequences")
 }

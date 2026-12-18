@@ -77,6 +77,11 @@ try {
       const { seedPromotions } = await import("./seed/promotion.seed.js");
       await seedPromotions(prisma);
       await seedPromotions(prisma);
+      // Report demo data: 3 days only, at a fixed date away from the report tests' fixture.
+      const { seedReports } = await import("./seed/report.seed.js");
+      const seedAt = new Date("2026-11-10T05:00:00Z");
+      await seedReports(prisma, { days: 3, now: seedAt });
+      await seedReports(prisma, { days: 3, now: seedAt });
       process.env.TEST_BRANCH_ONE = branchOne.id;
       process.env.TEST_BRANCH_TWO = branchTwo.id;
       process.env.TEST_BRANCH_WAREHOUSE = branchWarehouse.id;

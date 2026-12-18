@@ -86,7 +86,9 @@ describe("order seed", () => {
       expect(order.events.at(0)?.fromStatus).toBeNull();
       expect(order.events.map((e) => e.toStatus).at(-1)).toBe(order.status);
     }
-    expect(new Set(orders.map((o) => o.queueNumber)).size).toBe(7);
+    // Queue numbers restart every Vietnam day (BR-19): seed orders run up to 4 hours back, so
+    // between 00:00 and 04:00 some fall on the previous day. Codes stay unique.
+    expect(new Set(orders.map((o) => o.code)).size).toBe(7);
 
     const [first, , , , completed, cancelled, withRequest] = orders;
     // 0001: TS01-L × 2 + BLACK_PEARL (50.000) and TT01-M; SILVER member, delivery fee charged.

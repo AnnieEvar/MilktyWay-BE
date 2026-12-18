@@ -7,6 +7,7 @@ import { createPrismaClient } from "../src/shared/infrastructure/database/prisma
 import { seedCatalog } from "./seed/catalog.seed.js";
 import { seedOrders } from "./seed/order.seed.js";
 import { seedPromotions } from "./seed/promotion.seed.js";
+import { seedReports } from "./seed/report.seed.js";
 
 if (process.env.NODE_ENV === "production")
   throw new Error("Refusing to seed a production environment.");
@@ -21,6 +22,8 @@ try {
   console.log("Order seed completed.");
   await seedPromotions(prisma);
   console.log("Promotion seed completed.");
+  await seedReports(prisma);
+  console.log("Report seed completed (6 months of demo orders and expenses).");
 } finally {
   await prisma.$disconnect();
 }
