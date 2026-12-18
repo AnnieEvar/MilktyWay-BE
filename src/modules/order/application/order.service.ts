@@ -55,6 +55,7 @@ import type {
   BranchRef,
   CancelRequestRef,
   NewOrderItem,
+  OrderListCriteria,
   OrderRecord,
   OrderRepository,
   TransitionPatch,
@@ -115,6 +116,27 @@ export interface OrderListQuery {
   sort: "-createdAt" | "createdAt" | "-totalVnd";
   page: number;
   pageSize: number;
+}
+
+/** S2 query → repository criteria (also used by the report CSV export). */
+export function orderListCriteria(
+  query: Omit<OrderListQuery, "sort" | "page" | "pageSize">,
+  branchIds: string[] | null,
+): OrderListCriteria {
+  return {
+    branchIds,
+    statuses: query.status,
+    channel: query.channel,
+    views:
+      query.preparation || query.delivery
+        ? statusesForViews(query.preparation, query.delivery)
+        : undefined,
+    shiftId: query.shiftId,
+    paymentStatus: query.paymentStatus,
+    from: query.from,
+    to: query.to,
+    q: query.q,
+  };
 }
 
 /** Snapshot of each priced line into order items (D-O6) with its share of the discount (BR-07). */
@@ -613,18 +635,7 @@ export function createOrderService(deps: OrderDeps) {
     async listOrders(context: AuthContext, query: OrderListQuery) {
       const principal = await requireStaff(deps, context, "orders.read");
       const page = await repository.listOrders({
-        branchIds: scopeBranchIds(principal, query.branchId),
-        statuses: query.status,
-        channel: query.channel,
-        views:
-          query.preparation || query.delivery
-            ? statusesForViews(query.preparation, query.delivery)
-            : undefined,
-        shiftId: query.shiftId,
-        paymentStatus: query.paymentStatus,
-        from: query.from,
-        to: query.to,
-        q: query.q,
+        ...orderListCriteria(query, scopeBranchIds(principal, query.branchId)),
         sort: query.sort,
         page: query.page,
         pageSize: query.pageSize,

@@ -12,6 +12,7 @@ import { createBranchRouter, type BranchService } from "./modules/branch/index.j
 import { createCatalogRouter, type CatalogService } from "./modules/catalog/index.js";
 import { createOrderRouter, type OrderService } from "./modules/order/index.js";
 import { createPromotionRouter, type PromotionService } from "./modules/promotion/index.js";
+import { createReportRouter, type ReportServices } from "./modules/report/index.js";
 import { createDocsRouter } from "./docs/docs.routes.js";
 import { createInventoryRouter, type InventoryService } from "./modules/inventory/index.js";
 
@@ -22,6 +23,7 @@ export function createApp(deps: {
   catalogService: CatalogService;
   orderService: OrderService;
   promotionService: PromotionService;
+  reportServices: ReportServices;
   inventoryService: InventoryService;
   logger: Logger;
   ready: () => Promise<void>;
@@ -80,6 +82,7 @@ export function createApp(deps: {
   app.use("/api/v1", createCatalogRouter(catalogService, service, config));
   app.use("/api/v1", createOrderRouter(orderService, service, config));
   app.use("/api/v1", createPromotionRouter(deps.promotionService, service, config));
+  app.use("/api/v1", createReportRouter(deps.reportServices, service, config));
   app.use("/api/v1", createInventoryRouter(deps.inventoryService, service, config));
   app.use((_req, _res, next) => next(new AppError(404, "ROUTE_NOT_FOUND", "Route not found.")));
   const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {

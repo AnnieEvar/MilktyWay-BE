@@ -35,14 +35,13 @@ async function pgError(statement: Promise<unknown>): Promise<string> {
 }
 
 describe("order seed", () => {
-  it("creates the demo terminals, customers and points once", async () => {
+  it("creates one demo terminal per branch, customers and points once", async () => {
     const branches = await db.branch.findMany({
-      where: { code: { in: ["CN01", "CN02", "CN03"] } },
-      include: { terminals: true },
+      where: { code: { startsWith: "CN" } },
+      include: { terminals: { where: { isActive: true } } },
     });
-    expect(
-      Object.fromEntries(branches.map((b) => [b.code, b.terminals.map((t) => t.code).sort()])),
-    ).toEqual({ CN01: ["Q1", "Q2", "Q3"], CN02: ["Q1", "Q2"], CN03: ["Q1", "Q2"] });
+    expect(branches).toHaveLength(12);
+    for (const branch of branches) expect(branch.terminals.map((t) => t.code)).toEqual(["Q1"]);
 
     const customers = await db.customer.findMany({
       where: { phone: { in: ["0900000001", "0900000002", "0900000003", "0901111111"] } },
@@ -87,7 +86,9 @@ describe("order seed", () => {
       expect(order.events.at(0)?.fromStatus).toBeNull();
       expect(order.events.map((e) => e.toStatus).at(-1)).toBe(order.status);
     }
-    expect(new Set(orders.map((o) => o.queueNumber)).size).toBe(7);
+    // Queue numbers restart every Vietnam day (BR-19): seed orders run up to 4 hours back, so
+    // between 00:00 and 04:00 some fall on the previous day. Codes stay unique.
+    expect(new Set(orders.map((o) => o.code)).size).toBe(7);
 
     const [first, , , , completed, cancelled, withRequest] = orders;
     // 0001: TS01-L × 2 + BLACK_PEARL (50.000) and TT01-M; SILVER member, delivery fee charged.

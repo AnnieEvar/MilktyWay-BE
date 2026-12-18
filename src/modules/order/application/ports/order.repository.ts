@@ -228,6 +228,8 @@ export interface OrderListFilter {
   page: number;
   pageSize: number;
 }
+/** The filter part of the list (no sort or paging): shared with the report export. */
+export type OrderListCriteria = Omit<OrderListFilter, "sort" | "page" | "pageSize">;
 export interface OrderSummaryRecord {
   id: string;
   code: string;

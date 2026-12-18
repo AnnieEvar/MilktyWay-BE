@@ -31,6 +31,10 @@ const schema = z.object({
   ORDER_SWEEP_INTERVAL_SECONDS: z.coerce.number().int().min(5).max(3600).default(30),
   ORDER_SHIPPING_FEE_VND: z.coerce.number().int().min(0).max(1_000_000).default(15_000),
   ORDER_FREE_SHIPPING_FROM_VND: z.coerce.number().int().min(0).max(100_000_000).default(150_000),
+  // Reports (doc/modules/report): D-R4 estimates, BR-R13 low-margin flag.
+  REPORT_ESTIMATED_COGS_PERCENT: z.coerce.number().int().min(0).max(95).default(40),
+  REPORT_ESTIMATED_TAX_PERCENT: z.coerce.number().int().min(0).max(50).default(20),
+  REPORT_LOW_MARGIN_MONTHS: z.coerce.number().int().min(1).max(12).default(3),
   R2_ENABLED: boolean.default(false),
   R2_ENDPOINT: z.string().trim().default(""),
   R2_BUCKET: z.string().trim().default(""),

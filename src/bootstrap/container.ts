@@ -27,6 +27,11 @@ import {
 } from "../modules/catalog/infrastructure/prisma-catalog.repository.js";
 import { createOrderService } from "../modules/order/index.js";
 import { createPromotionService } from "../modules/promotion/index.js";
+import { createReportServices } from "../modules/report/index.js";
+import {
+  createPrismaReportRepository,
+  createPrismaReportUnitOfWork,
+} from "../modules/report/infrastructure/prisma-report.repository.js";
 import {
   createPrismaPromotionRepository,
   createPrismaPromotionUnitOfWork,
@@ -105,6 +110,17 @@ export async function createContainer(
     identity: service,
     clock: overrides.clock ?? (() => new Date()),
   });
+  const reportServices = createReportServices({
+    repository: createPrismaReportRepository(prisma),
+    unitOfWork: createPrismaReportUnitOfWork(prisma),
+    identity: service,
+    clock: overrides.clock ?? (() => new Date()),
+    settings: {
+      cogsPercent: config.REPORT_ESTIMATED_COGS_PERCENT,
+      taxPercent: config.REPORT_ESTIMATED_TAX_PERCENT,
+      lowMarginMonths: config.REPORT_LOW_MARGIN_MONTHS,
+    },
+  });
   const inventoryService = createInventoryService({
     identity: service,
     unitOfWork: createPrismaInventoryUnitOfWork(prisma),
@@ -115,6 +131,7 @@ export async function createContainer(
     catalogService,
     orderService,
     promotionService,
+    reportServices,
     inventoryService,
     repository,
     unitOfWork,

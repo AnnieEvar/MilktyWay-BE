@@ -17,11 +17,12 @@ import type { OrderStatus } from "../../src/modules/order/domain/order.js";
 /** Synthetic staff id for seeded actions (actor columns have no FK). */
 export const SEED_STAFF_ID = "00000000-0000-4000-8000-000000000003";
 
-const TERMINALS: Record<string, string[]> = {
-  CN01: ["Q1", "Q2", "Q3"],
-  CN02: ["Q1", "Q2"],
-  CN03: ["Q1", "Q2"],
-};
+/** One POS counter per branch (team decision 18/12/2026): every demo branch CN01–CN12 has Q1. */
+const TERMINAL_CODE = "Q1";
+const TERMINAL_BRANCHES = Array.from(
+  { length: 12 },
+  (_, i) => `CN${String(i + 1).padStart(2, "0")}`,
+);
 
 const CUSTOMERS: { phone: string; name: string; member: boolean; points: number }[] = [
   { phone: "0900000001", name: "Khách hàng demo", member: true, points: 1250 },
@@ -132,20 +133,31 @@ function pathTo(target: OrderStatus): OrderStatus[] {
 
 export async function seedOrders(prisma: PrismaClient, now = new Date()) {
   const branches = new Map(
-    (await prisma.branch.findMany({ where: { code: { in: Object.keys(TERMINALS) } } })).map(
-      (branch) => [branch.code, branch],
-    ),
+    (await prisma.branch.findMany({ where: { code: { in: TERMINAL_BRANCHES } } })).map((branch) => [
+      branch.code,
+      branch,
+    ]),
   );
 
-  for (const [branchCode, codes] of Object.entries(TERMINALS)) {
+  for (const branchCode of TERMINAL_BRANCHES) {
     const branch = branches.get(branchCode);
     if (!branch) throw new Error(`Branch ${branchCode} must exist before seeding orders.`);
-    for (const code of codes)
-      await prisma.posTerminal.upsert({
-        where: { branchId_code: { branchId: branch.id, code } },
-        update: {},
-        create: { branchId: branch.id, code },
-      });
+    await prisma.posTerminal.upsert({
+      where: { branchId_code: { branchId: branch.id, code: TERMINAL_CODE } },
+      update: {},
+      create: { branchId: branch.id, code: TERMINAL_CODE },
+    });
+    // Databases seeded before 18/12 have Q2/Q3: switch them off (kept for shift/order history)
+    // unless a shift is still open on them.
+    await prisma.posTerminal.updateMany({
+      where: {
+        branchId: branch.id,
+        code: { not: TERMINAL_CODE },
+        isActive: true,
+        cashShifts: { none: { closedAt: null } },
+      },
+      data: { isActive: false },
+    });
   }
 
   const customers = new Map<string, { id: string; points: number; member: boolean }>();

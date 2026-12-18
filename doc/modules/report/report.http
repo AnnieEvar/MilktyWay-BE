@@ -1,0 +1,95 @@
+# Thử nhanh API Report bằng extension "REST Client" (humao.rest-client) trong VS Code.
+# Chạy server: npm run dev. Bấm "Send Request" theo thứ tự từ trên xuống.
+# Chuẩn bị DB và tài khoản: xem 06-kiem-thu.md §2.
+
+@base = http://localhost:3000/api/v1
+@origin = http://localhost:1800
+@adminEmail = admin1@milktyway.local
+@managerEmail = ql.cn01@milktyway.local
+@password = Doi-mat-khau-nay-2026!
+
+### 1. Đăng nhập ADMIN
+# @name admin
+POST {{base}}/auth/login
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "email": "{{adminEmail}}", "password": "{{password}}" }
+
+@adminToken = {{admin.response.body.$.data.accessToken}}
+
+### 2. Đăng nhập QLCN CN01
+# @name manager
+POST {{base}}/auth/login
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "email": "{{managerEmail}}", "password": "{{password}}" }
+
+@managerToken = {{manager.response.body.$.data.accessToken}}
+
+### 3. Dashboard tháng này
+GET {{base}}/reports/dashboard?range=month
+Authorization: Bearer {{adminToken}}
+
+### 4. Doanh thu và lợi nhuận gộp theo tuần, 30 ngày gần nhất
+GET {{base}}/reports/sales?groupBy=week
+Authorization: Bearer {{adminToken}}
+
+### 5. Lượng khách theo giờ, tách chi nhánh
+GET {{base}}/reports/sales?groupBy=hour&splitBy=branch
+Authorization: Bearer {{adminToken}}
+
+### 6. Top 5 món (theo size) kèm xu hướng
+GET {{base}}/reports/products
+Authorization: Bearer {{adminToken}}
+
+### 7. Hiệu quả chương trình KM
+GET {{base}}/reports/promotions
+Authorization: Bearer {{adminToken}}
+
+### 8. Báo cáo hội viên
+GET {{base}}/reports/customers
+Authorization: Bearer {{adminToken}}
+
+### 9. Lãi/lỗ tháng trước theo chi nhánh
+GET {{base}}/reports/profit-loss
+Authorization: Bearer {{adminToken}}
+
+### 10. Xu hướng lãi/lỗ 6 tháng (sửa fromMonth/toMonth cho đúng tháng hiện tại)
+GET {{base}}/reports/profit-loss?fromMonth=2026-07&toMonth=2026-12&groupBy=month
+Authorization: Bearer {{adminToken}}
+
+### 11. QLCN lập phiếu chi (chi nhánh của mình); sửa branchId và expenseDate
+# @name expense
+POST {{base}}/expenses
+Authorization: Bearer {{managerToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "branchId": "<id CN01>", "category": "UTILITIES", "amountVnd": 6850000,
+  "expenseDate": "2026-12-18", "description": "Hóa đơn điện máy lạnh & máy làm đá", "attachmentName": "EVN-202612.pdf" }
+
+### 12. Danh sách phiếu chi kèm tổng theo danh mục
+GET {{base}}/expenses?status=PENDING
+Authorization: Bearer {{adminToken}}
+
+### 13. ADMIN duyệt phiếu vừa lập
+POST {{base}}/expenses/{{expense.response.body.$.data.id}}/approve
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+
+{ "lockVersion": {{expense.response.body.$.data.lockVersion}} }
+
+### 14. Xuất danh sách đơn 7 ngày gần nhất ra CSV (sửa from/to)
+GET {{base}}/reports/export?report=orders&from=2026-12-12&to=2026-12-18
+Authorization: Bearer {{adminToken}}
+
+### 15. Xuất lãi/lỗ ra CSV
+GET {{base}}/reports/export?report=profit-loss
+Authorization: Bearer {{adminToken}}
