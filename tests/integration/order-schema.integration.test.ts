@@ -35,14 +35,13 @@ async function pgError(statement: Promise<unknown>): Promise<string> {
 }
 
 describe("order seed", () => {
-  it("creates the demo terminals, customers and points once", async () => {
+  it("creates one demo terminal per branch, customers and points once", async () => {
     const branches = await db.branch.findMany({
-      where: { code: { in: ["CN01", "CN02", "CN03"] } },
-      include: { terminals: true },
+      where: { code: { startsWith: "CN" } },
+      include: { terminals: { where: { isActive: true } } },
     });
-    expect(
-      Object.fromEntries(branches.map((b) => [b.code, b.terminals.map((t) => t.code).sort()])),
-    ).toEqual({ CN01: ["Q1", "Q2", "Q3"], CN02: ["Q1", "Q2"], CN03: ["Q1", "Q2"] });
+    expect(branches).toHaveLength(12);
+    for (const branch of branches) expect(branch.terminals.map((t) => t.code)).toEqual(["Q1"]);
 
     const customers = await db.customer.findMany({
       where: { phone: { in: ["0900000001", "0900000002", "0900000003", "0901111111"] } },

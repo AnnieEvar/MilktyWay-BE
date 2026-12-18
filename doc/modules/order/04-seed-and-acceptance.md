@@ -6,11 +6,7 @@ Thuộc [đặc tả Order](README.md). Seed của OR chạy **sau** seed catalo
 
 ### 1.1 Quầy POS (module BR, tạo nếu chưa có)
 
-| Chi nhánh | Quầy |
-|---|---|
-| CN01 | `Q1`, `Q2`, `Q3` |
-| CN02 | `Q1`, `Q2` |
-| CN03 | `Q1`, `Q2` |
+Mỗi chi nhánh **một quầy** (nhóm chốt 18/12/2026): CN01–CN12 đều có đúng quầy `Q1`. FE tự chọn quầy duy nhất của chi nhánh, nhân viên không phải chọn. DB đã seed trước ngày đó có thêm `Q2`, `Q3`: seed chuyển chúng sang `isActive = false` (không xóa, để giữ lịch sử ca và đơn), trừ quầy còn ca đang mở.
 
 Ca tiền mặt **không** seed, vì ca cần người mở là tài khoản thật. QLCN mở ca qua `POST /cash-shifts/open` (module BR) sau khi chạy `npm run provision:staff`.
 
