@@ -6,6 +6,7 @@ import { orderOpenApi } from "../modules/order/index.js";
 import { inventoryOpenApi } from "../modules/inventory/index.js";
 import { promotionOpenApi } from "../modules/promotion/index.js";
 import { reportOpenApi } from "../modules/report/index.js";
+import { paymentOpenApi } from "../modules/payment/index.js";
 import { jsonSchema, schemaRef } from "../shared/http/openapi.js";
 
 export const openApiDocument = {
@@ -14,7 +15,7 @@ export const openApiDocument = {
     title: "MilktyWay API",
     version: "0.1.0",
     description: [
-      "Implemented AU (authentication/users), BR (branch operations), CA (catalog), OR (orders), PM (promotions), RP (reports) and IN (inventory reference data) APIs.",
+      "Implemented AU (authentication/users), BR (branch operations), CA (catalog), OR (orders), PA (simulated payments), PM (promotions), RP (reports) and IN (inventory reference data) APIs.",
       "Responses use a data envelope; paginated lists also include meta. IDs are UUIDs and cash amounts are integer VND.",
       "To test protected endpoints, log in and paste data.accessToken into Bearer authentication.",
       "Writes and GET /auth/csrf require X-Requested-With: MilktyWay and an allowlisted Origin. Add this docs page's origin to CORS_ORIGINS to test writes in the browser. The browser supplies Origin automatically for writes.",
@@ -28,6 +29,7 @@ export const openApiDocument = {
     { name: "CA - Catalog" },
     { name: "OR - Orders" },
     { name: "PM - Promotions" },
+    { name: "PA - Payments (simulated)" },
     { name: "RP - Reports" },
     { name: "IN - Inventory" },
     { name: "Health" },
@@ -39,6 +41,7 @@ export const openApiDocument = {
     ...orderOpenApi.paths,
     ...promotionOpenApi.paths,
     ...reportOpenApi.paths,
+    ...paymentOpenApi.paths,
     ...inventoryOpenApi.paths,
     "/health/live": {
       get: {
@@ -102,6 +105,7 @@ export const openApiDocument = {
       ...orderOpenApi.schemas,
       ...promotionOpenApi.schemas,
       ...reportOpenApi.schemas,
+      ...paymentOpenApi.schemas,
       ...inventoryOpenApi.schemas,
       Pagination: jsonSchema(
         z.object({ page: z.number().int(), pageSize: z.number().int(), total: z.number().int() }),

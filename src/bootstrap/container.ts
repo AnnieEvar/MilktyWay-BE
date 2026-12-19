@@ -26,6 +26,9 @@ import {
   createPrismaCatalogUnitOfWork,
 } from "../modules/catalog/infrastructure/prisma-catalog.repository.js";
 import { createOrderService } from "../modules/order/index.js";
+import { createPaymentService } from "../modules/payment/index.js";
+import { createPaymentTokens } from "../modules/payment/infrastructure/payment-tokens.js";
+import { createPrismaPaymentUnitOfWork } from "../modules/payment/infrastructure/prisma-payment.repository.js";
 import { createPromotionService } from "../modules/promotion/index.js";
 import { createReportServices } from "../modules/report/index.js";
 import {
@@ -91,6 +94,19 @@ export async function createContainer(
       maxImageBytes: config.R2_MAX_IMAGE_BYTES,
     },
   });
+  const paymentTokens = createPaymentTokens(config.ACCESS_TOKEN_SECRET);
+  const paymentService = createPaymentService({
+    unitOfWork: createPrismaPaymentUnitOfWork(prisma, createPrismaOrderRepository),
+    identity: service,
+    tokens: paymentTokens,
+    clock: overrides.clock ?? (() => new Date()),
+    settings: {
+      publicUrl: config.PAYMENT_PUBLIC_URL,
+      mockEnabled: config.PAYMENT_MOCK_ENABLED,
+      ttlMinutes: config.PAYMENT_TTL_MINUTES,
+      confirmMinutes: config.ORDER_CONFIRM_TIMEOUT_MINUTES,
+    },
+  });
   const orderService = createOrderService({
     repository: createPrismaOrderRepository(prisma),
     unitOfWork: createPrismaOrderUnitOfWork(prisma),
@@ -98,11 +114,14 @@ export async function createContainer(
     clock: overrides.clock ?? (() => new Date()),
     settings: {
       confirmTimeoutMinutes: config.ORDER_CONFIRM_TIMEOUT_MINUTES,
+      paymentTimeoutMinutes: config.PAYMENT_TTL_MINUTES,
+      paymentMockEnabled: config.PAYMENT_MOCK_ENABLED,
       shipping: {
         feeVnd: config.ORDER_SHIPPING_FEE_VND,
         freeFromVnd: config.ORDER_FREE_SHIPPING_FROM_VND,
       },
     },
+    paymentAccess: paymentTokens,
   });
   const promotionService = createPromotionService({
     repository: createPrismaPromotionRepository(prisma),
@@ -133,6 +152,7 @@ export async function createContainer(
     promotionService,
     reportServices,
     inventoryService,
+    paymentService,
     repository,
     unitOfWork,
     passwords,

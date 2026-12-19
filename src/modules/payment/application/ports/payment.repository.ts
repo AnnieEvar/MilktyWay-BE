@@ -1,0 +1,71 @@
+import type { OrderRepository } from "../../../order/index.js";
+import type { PaymentMethod, PaymentOutcome } from "../../domain/payment.js";
+
+export interface Payment {
+  id: string;
+  orderId: string;
+  method: PaymentMethod;
+  status: "PENDING" | PaymentOutcome | "VOIDED";
+  amountVnd: number;
+  tenderedVnd: number | null;
+  changeVnd: number | null;
+  shiftId: string | null;
+  createdById: string | null;
+  idempotencyKey: string | null;
+  requestHash: string | null;
+  expiresAt: Date | null;
+  failureReason: string | null;
+  createdAt: Date;
+  completedAt: Date | null;
+  voidedAt: Date | null;
+}
+export interface Refund {
+  id: string;
+  paymentId: string;
+  amountVnd: number;
+  reason: string;
+  approvedById: string;
+  shiftId: string | null;
+  idempotencyKey: string;
+  createdAt: Date;
+}
+export interface PaymentShift {
+  id: string;
+  branchId: string;
+  terminalId: string;
+  closedAt: Date | null;
+  openingCashVnd: number;
+  closingCashVnd: number | null;
+}
+export interface PaymentRepository {
+  find(id: string): Promise<Payment | null>;
+  byKey(key: string): Promise<Payment | null>;
+  list(orderId: string): Promise<Payment[]>;
+  create(
+    input: Omit<Payment, "id" | "completedAt" | "voidedAt" | "failureReason">,
+  ): Promise<Payment>;
+  finish(
+    id: string,
+    outcome: PaymentOutcome,
+    at: Date,
+    reason: string | null,
+    cash?: { tenderedVnd: number; changeVnd: number },
+  ): Promise<void>;
+  findShift(id: string): Promise<PaymentShift | null>;
+  refundByKey(key: string): Promise<Refund | null>;
+  refunds(paymentId: string): Promise<Refund[]>;
+  createRefund(input: Omit<Refund, "id">): Promise<Refund>;
+  shiftPayments(shiftId: string): Promise<Payment[]>;
+  shiftRefunds(shiftId: string): Promise<(Refund & { method: PaymentMethod })[]>;
+}
+export interface PaymentWork {
+  payments: PaymentRepository;
+  orders: OrderRepository;
+}
+export interface PaymentUnitOfWork {
+  run<T>(work: (repos: PaymentWork) => Promise<T>): Promise<T>;
+}
+export interface PaymentTokens {
+  issue(kind: "order" | "payment", id: string): string;
+  valid(kind: "order" | "payment", id: string, token: string): boolean;
+}

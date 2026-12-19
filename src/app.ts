@@ -15,6 +15,11 @@ import { createPromotionRouter, type PromotionService } from "./modules/promotio
 import { createReportRouter, type ReportServices } from "./modules/report/index.js";
 import { createDocsRouter } from "./docs/docs.routes.js";
 import { createInventoryRouter, type InventoryService } from "./modules/inventory/index.js";
+import {
+  createPaymentRouter,
+  createMockCheckoutRouter,
+  type PaymentService,
+} from "./modules/payment/index.js";
 
 export function createApp(deps: {
   config: Config;
@@ -25,6 +30,7 @@ export function createApp(deps: {
   promotionService: PromotionService;
   reportServices: ReportServices;
   inventoryService: InventoryService;
+  paymentService: PaymentService;
   logger: Logger;
   ready: () => Promise<void>;
 }) {
@@ -59,12 +65,14 @@ export function createApp(deps: {
         "X-CSRF-Token",
         "X-Requested-With",
         "Idempotency-Key",
+        "X-Order-Token",
       ],
       exposedHeaders: ["X-Request-Id"],
     }),
   );
   app.use(express.json({ limit: "16kb", strict: true }));
   app.use(cookieParser());
+  app.use(createMockCheckoutRouter(config));
   app.use(createDocsRouter());
   app.get("/health/live", (_req, res) => {
     res.json({ status: "ok" });
@@ -84,6 +92,7 @@ export function createApp(deps: {
   app.use("/api/v1", createPromotionRouter(deps.promotionService, service, config));
   app.use("/api/v1", createReportRouter(deps.reportServices, service, config));
   app.use("/api/v1", createInventoryRouter(deps.inventoryService, service, config));
+  app.use("/api/v1", createPaymentRouter(deps.paymentService, service, config));
   app.use((_req, _res, next) => next(new AppError(404, "ROUTE_NOT_FOUND", "Route not found.")));
   const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {
     if (res.headersSent) {

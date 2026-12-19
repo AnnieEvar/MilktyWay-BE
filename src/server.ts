@@ -18,6 +18,7 @@ try {
     promotionService,
     reportServices,
     inventoryService,
+    paymentService,
     imageStorage,
   } = await createContainer(config, prisma);
   const app = createApp({
@@ -29,6 +30,7 @@ try {
     promotionService,
     reportServices,
     inventoryService,
+    paymentService,
     logger,
     ready: async () => {
       await prisma.$queryRaw`SELECT 1`;

@@ -368,18 +368,20 @@ export const orderOpenApi = {
       }),
     },
     "/api/v1/orders": {
-      post: orderOperation("createOnlineOrder", "Place an online COD order (C1)", {
+      post: orderOperation("createOnlineOrder", "Place an online order (C1)", {
         public: true,
         browser: true,
         security: optionalAuth,
         parameters: [IDEMPOTENCY_KEY],
         body: schemas.onlineOrderSchema,
         status: 201,
-        response: data("CustomerOrder"),
+        response: dataResponse(
+          jsonSchema(customerOrder.extend({ paymentAccessToken: z.string() })),
+        ),
         description: [
-          "Guest or logged-in customer (staff tokens: 403). Creates a PENDING_CONFIRMATION order due for confirmation within 5 minutes.",
+          "Guest or logged-in customer (staff tokens: 403). COD starts PENDING_CONFIRMATION; BANK_TRANSFER/MOMO (simulated) start AWAITING_PAYMENT when PAYMENT_MOCK_ENABLED=true. Creation/replay includes paymentAccessToken for guest payment access. After successful payment, the confirmation timer begins.",
           "Replaying the same key and body returns the existing order with 200; the same key with another body is 409 OR_IDEMPOTENCY_CONFLICT.",
-          "Errors: 400 OR_IDEMPOTENCY_KEY_REQUIRED, 409 OR_BRANCH_NOT_ACCEPTING_ONLINE, 409 OR_BRANCH_BUSY, 409 OR_TOTAL_CHANGED (details.quote), 422 OR_LINES_INVALID (details.lines), 422 OR_PAYMENT_METHOD_INVALID (only COD in OR-1). Rate limited (30/min/IP).",
+          "Errors: 400 OR_IDEMPOTENCY_KEY_REQUIRED, 409 OR_BRANCH_NOT_ACCEPTING_ONLINE, 409 OR_BRANCH_BUSY, 409 OR_TOTAL_CHANGED (details.quote), 422 OR_LINES_INVALID (details.lines), 422 OR_PAYMENT_METHOD_INVALID (prepaid simulation disabled). Rate limited (30/min/IP).",
         ].join("\n\n"),
       }),
       get: orderOperation("listOrders", "List orders (S2)", {
@@ -447,7 +449,7 @@ export const orderOpenApi = {
         status: 201,
         response: data("Order"),
         description: [
-          "orders.pos at the terminal the staff member is assigned to (409 OR_TERMINAL_MISMATCH), which must have an open shift (409 OR_SHIFT_NOT_OPEN). The order starts CONFIRMED and PAID; the payment is recorded in that shift.",
+          "orders.pos at the terminal the staff member is assigned to (409 OR_TERMINAL_MISMATCH), which must have an open shift (409 OR_SHIFT_NOT_OPEN). By default the order starts CONFIRMED and PAID. With payment.defer=true it starts AWAITING_PAYMENT/UNPAID; use PA to create and confirm a payment session before kitchen preparation.",
           "CASH needs tenderedVnd ≥ total (422 OR_PAYMENT_INSUFFICIENT); changeVnd is returned. Same idempotency rules as C1.",
         ].join("\n\n"),
       }),

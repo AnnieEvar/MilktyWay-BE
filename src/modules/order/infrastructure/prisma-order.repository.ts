@@ -344,6 +344,28 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
         data: { customerId, orderId, type: "EARN", points },
       });
     },
+    async revokeEarnedPoints(orderId, at) {
+      const earned = await db.loyaltyTransaction.findFirst({ where: { orderId, type: "EARN" } });
+      if (!earned) return;
+      const revoked = await db.loyaltyTransaction.findFirst({ where: { orderId, type: "REVOKE" } });
+      if (!revoked)
+        await db.loyaltyTransaction.create({
+          data: {
+            customerId: earned.customerId,
+            orderId,
+            type: "REVOKE",
+            points: -earned.points,
+            note: "Full simulated refund",
+            createdAt: at,
+          },
+        });
+    },
+    async cancelPendingPayments(orderId, at) {
+      await db.payment.updateMany({
+        where: { orderId, status: "PENDING" },
+        data: { status: "CANCELLED", completedAt: at, failureReason: "ORDER_CANCELLED" },
+      });
+    },
     async closePendingCancelRequests(orderId, note, at) {
       await db.orderCancelRequest.updateMany({
         where: { orderId, status: "PENDING" },
@@ -407,7 +429,12 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
     },
     async expiredConfirmations(now, limit) {
       const rows = await db.order.findMany({
-        where: { status: "PENDING_CONFIRMATION", confirmDueAt: { lt: now } },
+        where: {
+          OR: [
+            { status: "PENDING_CONFIRMATION", confirmDueAt: { lte: now } },
+            { status: "AWAITING_PAYMENT", paymentDueAt: { lte: now } },
+          ],
+        },
         orderBy: { confirmDueAt: "asc" },
         take: limit,
         select: { id: true },

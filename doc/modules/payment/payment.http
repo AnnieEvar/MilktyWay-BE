@@ -1,0 +1,87 @@
+@base = http://localhost:3000
+@origin = http://localhost:1800
+@accessToken = paste-staff-or-customer-access-token
+@orderId = paste-order-uuid
+@orderToken = paste-paymentAccessToken-from-online-order-creation
+@paymentId = paste-payment-uuid
+@mockToken = paste-fragment-after-hash-from-checkoutUrl
+@shiftId = paste-open-shift-uuid
+
+### 1. Create an online BANK_TRANSFER/MOMO order via OR first.
+### 2. Generate a new UUID here for each NEW attempt; retain it when retrying the same request.
+POST {{base}}/api/v1/orders/{{orderId}}/payments
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+X-Order-Token: {{orderToken}}
+Idempotency-Key: 7189fe38-e136-4445-a33e-c9c3666499f3
+Content-Type: application/json
+
+{"method":"BANK_TRANSFER"}
+
+### 3. Open response.data.checkoutUrl in a browser; use one of its buttons.
+### Or simulate the same action here (token is the URL fragment, without #).
+POST {{base}}/api/v1/payments/{{paymentId}}/mock
+Origin: {{base}}
+X-Requested-With: MilktyWay
+Content-Type: application/json
+
+{"token":"{{mockToken}}","outcome":"SUCCEEDED"}
+
+### 4. Poll (inspect data.status; 200 alone does not mean success).
+GET {{base}}/api/v1/payments/{{paymentId}}
+X-Order-Token: {{orderToken}}
+
+### Payment/refund history, without internal idempotency fields.
+GET {{base}}/api/v1/orders/{{orderId}}/payments
+X-Order-Token: {{orderToken}}
+
+### Cancel a PENDING attempt. Retry via step 2 with a new UUID before the order deadline.
+POST {{base}}/api/v1/payments/{{paymentId}}/cancel
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+X-Order-Token: {{orderToken}}
+Content-Type: application/json
+
+{}
+
+### Cash flow: create a POS CASH order with payment.defer=true, then create payment.
+POST {{base}}/api/v1/orders/{{orderId}}/payments
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+Authorization: Bearer {{accessToken}}
+Idempotency-Key: 58fe65c9-c6f5-41cf-84ce-c039db14eab7
+Content-Type: application/json
+
+{"method":"CASH","shiftId":"{{shiftId}}"}
+
+### Assigned POS / manager confirms cash (replace tender to cover the actual total).
+POST {{base}}/api/v1/payments/{{paymentId}}/confirm
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"outcome":"SUCCEEDED","tenderedVnd":100000,"note":"Đã nhận tiền mặt"}
+
+### Manager verifies a pending transfer.
+POST {{base}}/api/v1/payments/{{paymentId}}/verify
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"outcome":"SUCCEEDED","note":"Đã xác nhận chuyển khoản giả lập"}
+
+### Manager/admin simulates refund. CASH/COD must include a current open shiftId.
+POST {{base}}/api/v1/payments/{{paymentId}}/refunds
+Origin: {{origin}}
+X-Requested-With: MilktyWay
+Authorization: Bearer {{accessToken}}
+Idempotency-Key: cfc37c94-8c29-48ed-b230-c6c744a68023
+Content-Type: application/json
+
+{"amountVnd":10000,"reason":"Hoàn giả lập theo yêu cầu khách","shiftId":"{{shiftId}}"}
+
+### Reconcile actual collections/refunds recorded in this shift.
+GET {{base}}/api/v1/cash-shifts/{{shiftId}}/reconciliation
+Authorization: Bearer {{accessToken}}

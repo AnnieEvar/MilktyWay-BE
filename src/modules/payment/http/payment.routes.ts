@@ -1,0 +1,88 @@
+import { Router, type RequestHandler } from "express";
+import type { Config } from "../../../config/env.js";
+import { forbidden, notFound, unauthorized } from "../../../shared/application/errors.js";
+import type { AuthService } from "../../auth-users/index.js";
+import type { PaymentService } from "../application/payment.service.js";
+import { createPaymentController } from "./payment.controller.js";
+import { mockCheckoutCss, mockCheckoutHtml, mockCheckoutJs } from "./mock-checkout.js";
+
+export function createPaymentRouter(service: PaymentService, auth: AuthService, config: Config) {
+  const router = Router();
+  const c = createPaymentController(service);
+  const optionalAuth: RequestHandler = async (req, res, next) => {
+    const header = req.get("authorization");
+    if (header !== undefined) {
+      if (!header.startsWith("Bearer ") || header.length > 4096) throw unauthorized();
+      res.locals.auth = await auth.authenticate(header.slice(7));
+    }
+    next();
+  };
+  const protect: RequestHandler = (req, _res, next) => {
+    if (!req.get("authorization")) throw unauthorized();
+    next();
+  };
+  const boundary: RequestHandler = (req, _res, next) => {
+    const origin = req.get("origin");
+    if (!origin || !config.origins.includes(origin) || req.get("x-requested-with") !== "MilktyWay")
+      throw forbidden();
+    next();
+  };
+  const limit: RequestHandler = async (req, _res, next) => {
+    await auth.limit(`payment:${req.ip ?? "unknown"}`, 120, 60);
+    next();
+  };
+  router.use(
+    ["/payments", "/orders/:orderId/payments", "/cash-shifts/:shiftId/reconciliation"],
+    (_req, res, next) => {
+      res.set("Cache-Control", "no-store");
+      next();
+    },
+  );
+  // This endpoint uses a payment capability instead of session cookies. The demo shell is
+  // same-origin with the API; it does not need to be listed among the frontend CORS origins.
+  router.post(
+    "/payments/:paymentId/mock",
+    limit,
+    (req, _res, next) => {
+      if (!config.PAYMENT_MOCK_ENABLED) throw notFound();
+      const origin = req.get("origin");
+      if (
+        !origin ||
+        (origin !== config.PAYMENT_PUBLIC_URL && !config.origins.includes(origin)) ||
+        req.get("x-requested-with") !== "MilktyWay"
+      )
+        throw forbidden();
+      next();
+    },
+    c.mock,
+  );
+  router.post("/orders/:orderId/payments", boundary, limit, optionalAuth, c.create);
+  router.get("/orders/:orderId/payments", limit, optionalAuth, c.list);
+  router.get("/payments/:paymentId", limit, optionalAuth, c.get);
+  router.post("/payments/:paymentId/confirm", boundary, protect, optionalAuth, c.confirm);
+  router.post("/payments/:paymentId/verify", boundary, protect, optionalAuth, c.verify);
+  router.post("/payments/:paymentId/cancel", boundary, limit, optionalAuth, c.cancel);
+  router.post("/payments/:paymentId/refunds", boundary, protect, optionalAuth, c.refund);
+  router.get("/cash-shifts/:shiftId/reconciliation", protect, optionalAuth, c.reconciliation);
+  return router;
+}
+
+export function createMockCheckoutRouter(config: Config) {
+  const router = Router();
+  router.use("/payments/mock", (_req, res, next) => {
+    if (!config.PAYMENT_MOCK_ENABLED) throw notFound();
+    res.set({
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy":
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+    });
+    next();
+  });
+  router.get("/payments/mock/app.js", (_req, res) =>
+    res.type("application/javascript").send(mockCheckoutJs),
+  );
+  router.get("/payments/mock/style.css", (_req, res) => res.type("text/css").send(mockCheckoutCss));
+  router.get("/payments/mock/:paymentId", (_req, res) => res.type("html").send(mockCheckoutHtml));
+  return router;
+}

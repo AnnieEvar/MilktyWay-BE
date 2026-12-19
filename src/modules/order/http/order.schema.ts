@@ -90,13 +90,25 @@ export const posOrderSchema = z
       .object({
         method: z.enum(["CASH", "CARD", "BANK_TRANSFER"]),
         tenderedVnd: money.optional(),
+        defer: z.boolean().optional(),
       })
       .strict()
-      .refine((payment) => payment.method !== "CASH" || payment.tenderedVnd !== undefined, {
-        path: ["tenderedVnd"],
-        message: "Nhập tiền khách đưa.",
-      })
-      .transform((payment) => (payment.method === "CASH" ? payment : { method: payment.method })),
+      .refine(
+        (payment) =>
+          payment.defer || payment.method !== "CASH" || payment.tenderedVnd !== undefined,
+        {
+          path: ["tenderedVnd"],
+          message: "Nhập tiền khách đưa.",
+        },
+      )
+      .transform((payment) =>
+        payment.method === "CASH"
+          ? payment
+          : {
+              method: payment.method,
+              ...(payment.defer === undefined ? {} : { defer: payment.defer }),
+            },
+      ),
     expectedTotalVnd: money,
     promotionCodes,
   })
