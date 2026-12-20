@@ -181,6 +181,7 @@ export interface NewOrder {
   requestHash: string;
   confirmDueAt: Date | null;
   confirmedAt: Date | null;
+  paymentDueAt?: Date | null;
   createdAt: Date;
   items: NewOrderItem[];
   /** The creation event; its target status is the order's initial status. */
@@ -203,6 +204,8 @@ export interface NewPayment {
 export interface TransitionPatch {
   status: OrderStatus;
   paymentStatus?: OrderPaymentStatus;
+  confirmDueAt?: Date | null;
+  paymentDueAt?: Date | null;
   cancelReason?: CancelReason;
   cancelNote?: string;
   confirmedAt?: Date;
@@ -306,6 +309,8 @@ export interface OrderRepository extends PromotionPricingRepository {
   ): Promise<void>;
   addPayment(orderId: string, payment: NewPayment): Promise<void>;
   earnPoints(input: { customerId: string; orderId: string; points: number }): Promise<void>;
+  revokeEarnedPoints(orderId: string, at: Date): Promise<void>;
+  cancelPendingPayments(orderId: string, at: Date): Promise<void>;
   /** Pending cancel requests of an order become REJECTED with a system note. */
   closePendingCancelRequests(orderId: string, note: string, at: Date): Promise<void>;
   /** Whether a cash shift is still open (BR-13). */

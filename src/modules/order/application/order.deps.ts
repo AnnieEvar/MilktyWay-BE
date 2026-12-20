@@ -6,6 +6,8 @@ import type { OrderRepository, OrderUnitOfWork } from "./ports/order.repository.
 
 export interface OrderSettings {
   confirmTimeoutMinutes: number;
+  paymentTimeoutMinutes: number;
+  paymentMockEnabled: boolean;
   shipping: ShippingPolicy;
 }
 
@@ -15,6 +17,7 @@ export interface OrderDeps {
   identity: { me(context: AuthContext): Promise<Principal> };
   clock: () => Date;
   settings: OrderSettings;
+  paymentAccess: { issue(kind: "order", id: string): string };
 }
 
 export type StaffPrincipal = Extract<Principal, { kind: "STAFF" }>;

@@ -89,7 +89,11 @@ export interface PosOrderInput {
   customerPhone?: string | undefined;
   customerName: string;
   note: string;
-  payment: { method: "CASH" | "CARD" | "BANK_TRANSFER"; tenderedVnd?: number | undefined };
+  payment: {
+    method: "CASH" | "CARD" | "BANK_TRANSFER";
+    tenderedVnd?: number | undefined;
+    defer?: boolean | undefined;
+  };
   expectedTotalVnd: number;
   promotionCodes?: string[] | undefined;
 }
@@ -301,7 +305,10 @@ export function createOrderService(deps: OrderDeps) {
     const paid = order.paymentStatus === "PAID";
     if (paid)
       for (const payment of order.payments.filter((p) => p.status === "SUCCEEDED"))
-        if (!payment.shiftId || !(await repo.shiftIsOpen(payment.shiftId)))
+        if (
+          (payment.shiftId && !(await repo.shiftIsOpen(payment.shiftId))) ||
+          (!payment.shiftId && ["CASH", "COD"].includes(payment.method))
+        )
           throw orError(
             409,
             "OR_REFUND_REQUIRED",
@@ -327,6 +334,7 @@ export function createOrderService(deps: OrderDeps) {
     );
     const staffId = input.actorType === "STAFF" ? input.actorId : null;
     if (paid) await repo.voidPayments(order.id, { at: input.now, voidedById: staffId });
+    await repo.cancelPendingPayments(order.id, input.now);
     await repo.closePendingCancelRequests(order.id, "Đơn đã được hủy bởi cửa hàng.", input.now);
     await repo.releaseForOrder(order.id, input.now); // BR-P18
     if (!staffId) return;
@@ -448,9 +456,10 @@ export function createOrderService(deps: OrderDeps) {
           });
           assertOrderable(quote, input.expectedTotalVnd);
           const total = quote.totals.totalVnd;
+          const deferred = input.payment.defer === true && total > 0;
           const cash = input.payment.method === "CASH";
           const tendered = cash ? (input.payment.tenderedVnd ?? 0) : null;
-          if (tendered !== null && tendered < total)
+          if (!deferred && tendered !== null && tendered < total)
             throw orError(422, "OR_PAYMENT_INSUFFICIENT", "Tiền khách đưa chưa đủ.", {
               totalVnd: total,
             });
@@ -459,9 +468,9 @@ export function createOrderService(deps: OrderDeps) {
             ...(await nextCode(repo, branch, now)),
             branchId: branch.id,
             channel: input.channel,
-            status: "CONFIRMED",
+            status: deferred ? "AWAITING_PAYMENT" : "CONFIRMED",
             paymentMethod: input.payment.method,
-            paymentStatus: "PAID",
+            paymentStatus: deferred ? "UNPAID" : "PAID",
             customerId: customer?.id ?? null,
             customerName: member?.name ?? (input.customerName || null),
             customerPhone: input.customerPhone ?? null,
@@ -481,12 +490,15 @@ export function createOrderService(deps: OrderDeps) {
             idempotencyKey,
             requestHash: hash,
             confirmDueAt: null,
-            confirmedAt: now,
+            confirmedAt: deferred ? null : now,
+            paymentDueAt: deferred
+              ? new Date(now.getTime() + settings.paymentTimeoutMinutes * 60_000)
+              : null,
             createdAt: now,
             items: itemsOf(quote, input.lines),
             event: { actorType: "STAFF", actorId: principal.user.id, reason: "CREATED", note: "" },
             payment:
-              total > 0
+              total > 0 && !deferred
                 ? {
                     method: input.payment.method,
                     amountVnd: total,
@@ -516,11 +528,11 @@ export function createOrderService(deps: OrderDeps) {
       const principal = context ? await deps.identity.me(context) : null;
       if (principal?.kind === "STAFF") throw forbidden();
       const customer = principal?.kind === "CUSTOMER" ? principal.customer : null;
-      if (input.paymentMethod !== "COD")
+      if (input.paymentMethod !== "COD" && !settings.paymentMockEnabled)
         throw orError(
           422,
           "OR_PAYMENT_METHOD_INVALID",
-          "Hiện chỉ hỗ trợ thanh toán khi nhận hàng (COD).",
+          "Cần bật PAYMENT_MOCK_ENABLED để tạo đơn trả trước giả lập.",
         );
       const hash = requestHash(customer ? `customer:${customer.id}` : "guest", hashed(input));
       const result = await idempotent(idempotencyKey, hash, () =>
@@ -533,7 +545,9 @@ export function createOrderService(deps: OrderDeps) {
               "Chi nhánh đang tạm ngừng nhận đơn online.",
             );
           if (
-            (await repo.countByStatus(branch.id, "PENDING_CONFIRMATION")) >= branch.maxPendingOnline
+            (await repo.countByStatus(branch.id, "PENDING_CONFIRMATION")) +
+              (await repo.countByStatus(branch.id, "AWAITING_PAYMENT")) >=
+            branch.maxPendingOnline
           )
             throw orError(
               409,
@@ -552,13 +566,14 @@ export function createOrderService(deps: OrderDeps) {
             promotionCodes: input.promotionCodes,
           });
           assertOrderable(quote, input.expectedTotalVnd);
+          const prepaid = input.paymentMethod !== "COD" && quote.totals.totalVnd > 0;
           return repo.createOrder({
             ...(await nextCode(repo, branch, now)),
             branchId: branch.id,
             channel: "ONLINE",
-            status: "PENDING_CONFIRMATION",
-            paymentMethod: "COD",
-            paymentStatus: "UNPAID",
+            status: prepaid ? "AWAITING_PAYMENT" : "PENDING_CONFIRMATION",
+            paymentMethod: input.paymentMethod,
+            paymentStatus: quote.totals.totalVnd === 0 ? "PAID" : "UNPAID",
             customerId: customer?.id ?? null,
             customerName: customer?.fullName ?? null,
             customerPhone: null,
@@ -577,7 +592,12 @@ export function createOrderService(deps: OrderDeps) {
             createdById: null,
             idempotencyKey,
             requestHash: hash,
-            confirmDueAt: new Date(now.getTime() + settings.confirmTimeoutMinutes * 60_000),
+            confirmDueAt: prepaid
+              ? null
+              : new Date(now.getTime() + settings.confirmTimeoutMinutes * 60_000),
+            paymentDueAt: prepaid
+              ? new Date(now.getTime() + settings.paymentTimeoutMinutes * 60_000)
+              : null,
             confirmedAt: null,
             createdAt: now,
             items: itemsOf(quote, input.lines),
@@ -593,7 +613,10 @@ export function createOrderService(deps: OrderDeps) {
         }),
       );
       return {
-        order: customerOrderView(await load(repository, result.orderId)),
+        order: {
+          ...customerOrderView(await load(repository, result.orderId)),
+          paymentAccessToken: deps.paymentAccess.issue("order", result.orderId),
+        },
         created: result.created,
       };
     },
@@ -752,6 +775,7 @@ export function createOrderService(deps: OrderDeps) {
             { actorType: "STAFF", actorId: principal.user.id, reason: input.action },
             now,
           );
+          if (collectCod) await repo.cancelPendingPayments(order.id, now);
           if (collectCod && order.totalVnd > 0)
             await repo.addPayment(order.id, {
               method: "COD" satisfies PaymentMethod,
@@ -901,14 +925,18 @@ export function createOrderService(deps: OrderDeps) {
         try {
           const done = await unitOfWork.run(async (repo) => {
             const order = await repo.findOrder(orderId);
+            const dueAt =
+              order?.status === "AWAITING_PAYMENT" ? order.paymentDueAt : order?.confirmDueAt;
             if (
-              order?.status !== "PENDING_CONFIRMATION" ||
-              !order.confirmDueAt ||
-              order.confirmDueAt.getTime() >= now.getTime()
+              !order ||
+              !["PENDING_CONFIRMATION", "AWAITING_PAYMENT"].includes(order.status) ||
+              !dueAt ||
+              dueAt.getTime() > now.getTime()
             )
               return false;
             await cancel(repo, order, {
-              reason: "CONFIRMATION_TIMEOUT",
+              reason:
+                order.status === "AWAITING_PAYMENT" ? "PAYMENT_EXPIRED" : "CONFIRMATION_TIMEOUT",
               note: "",
               actorType: "SYSTEM",
               actorId: null,
@@ -919,7 +947,13 @@ export function createOrderService(deps: OrderDeps) {
           if (done) cancelled += 1;
         } catch (error) {
           // Accepted or cancelled meanwhile by someone else: nothing to do.
-          if (!(error instanceof AppError && error.code === "OR_STATUS_CHANGED")) throw error;
+          // A paid order tied to a closed shift requires manager refund through PA;
+          // keep sweeping the remaining orders instead of aborting the entire batch.
+          if (!(
+            error instanceof AppError &&
+            ["OR_STATUS_CHANGED", "OR_REFUND_REQUIRED"].includes(error.code)
+          ))
+            throw error;
         }
       }
       return cancelled;

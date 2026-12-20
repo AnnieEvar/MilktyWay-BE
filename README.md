@@ -20,6 +20,10 @@ The BR module supports branches, delivery zones, POS terminals, and basic cash-s
 
 After configuring the development database, apply the committed migrations with `npm run db:deploy` and generate the client with `npm run db:generate`. Run `npm run dev` to start the API, or `npm run test:integration` to exercise AU and BR against a disposable local PostgreSQL instance.
 
+## Payment simulation
+
+The PA module supports staff-confirmed cash/COD, simulated QR/online checkout, payment history, refunds, and shift reconciliation. See [the payment guide](doc/modules/payment/README.md) for setup and the FE flow. The backend serves the test checkout page itself; no bank or wallet integration is used.
+
 ## Image storage
 
 Cloudflare R2 image-storage preparation is documented in [the R2 guide](doc/r2-image-storage.md). Storage is disabled by default; enabling it requires the R2 variables in `.env.example`. The composition root exposes an optional `imageStorage` adapter for future module upload endpoints.

@@ -1,0 +1,652 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import request from "supertest";
+import pino from "pino";
+import { randomUUID } from "node:crypto";
+import { createApp } from "../../src/app.js";
+import { createContainer } from "../../src/bootstrap/container.js";
+import { loadConfig } from "../../src/config/env.js";
+import { createPrismaClient } from "../../src/shared/infrastructure/database/prisma-client.js";
+
+const runtimeUrl = process.env.TEST_DATABASE_URL;
+const adminUrl = process.env.TEST_ADMIN_DATABASE_URL;
+if (!runtimeUrl || !adminUrl) throw new Error("Run npm run test:integration.");
+const db = createPrismaClient(adminUrl);
+const runtime = createPrismaClient(runtimeUrl, 10);
+const browser = { Origin: "http://localhost:1800", "X-Requested-With": "MilktyWay" };
+const mockBrowser = { Origin: "http://localhost:3000", "X-Requested-With": "MilktyWay" };
+const config = loadConfig({
+  NODE_ENV: "test",
+  DATABASE_URL: runtimeUrl,
+  ACCESS_TOKEN_SECRET: "payment-access".repeat(5),
+  OTP_HMAC_SECRET: "payment-otp".repeat(6),
+  OTP_PROVIDER: "development",
+  PAYMENT_MOCK_ENABLED: "true",
+});
+let now = new Date();
+let app: ReturnType<typeof createApp>;
+let disabledApp: ReturnType<typeof createApp>;
+let container: Awaited<ReturnType<typeof createContainer>>;
+let branchId: string;
+let terminalId: string;
+let shiftId: string;
+let variantId: string;
+let pos: Record<string, string>;
+let manager: Record<string, string>;
+let otherManager: Record<string, string>;
+const mailbox = new Map<string, { code: string }>();
+const api = (path: string) => `/api/v1${path}`;
+const key = () => ({ "Idempotency-Key": randomUUID() });
+const lines = () => [{ variantId, quantity: 1 }];
+async function login(email: string) {
+  const result = await request(app)
+    .post(api("/auth/login"))
+    .set(browser)
+    .send({ email, password: "Test-password-2026!" })
+    .expect(200);
+  return { ...browser, Authorization: `Bearer ${result.body.data.accessToken as string}` };
+}
+async function online(method = "BANK_TRANSFER", auth: Record<string, string> = browser) {
+  const quote = await request(app)
+    .post(api("/orders/quote"))
+    .set(auth)
+    .send({ branchId, channel: "ONLINE", lines: lines() })
+    .expect(200);
+  const response = await request(app)
+    .post(api("/orders"))
+    .set(auth)
+    .set(key())
+    .send({
+      branchId,
+      lines: lines(),
+      expectedTotalVnd: quote.body.data.totalVnd,
+      paymentMethod: method,
+      recipient: { name: "Khách kiểm thử", phone: "0909888777", address: "12 Nguyễn Huệ, TP.HCM" },
+    })
+    .expect(201);
+  return {
+    order: response.body.data,
+    access: { ...browser, "X-Order-Token": response.body.data.paymentAccessToken as string },
+  };
+}
+async function pending(method = "BANK_TRANSFER") {
+  const placed = await online(method);
+  const response = await request(app)
+    .post(api(`/orders/${placed.order.id}/payments`))
+    .set(placed.access)
+    .set(key())
+    .send({ method })
+    .expect(201);
+  return {
+    ...placed,
+    payment: response.body.data,
+    token: new URL(response.body.data.checkoutUrl).hash.slice(1),
+  };
+}
+async function cashOrder() {
+  const quote = await request(app)
+    .post(api("/orders/quote"))
+    .set(pos)
+    .send({ branchId, channel: "COUNTER", lines: lines() })
+    .expect(200);
+  return (
+    await request(app)
+      .post(api("/pos/orders"))
+      .set(pos)
+      .set(key())
+      .send({
+        terminalId,
+        channel: "COUNTER",
+        lines: lines(),
+        expectedTotalVnd: quote.body.data.totalVnd,
+        payment: { method: "CASH", defer: true },
+      })
+      .expect(201)
+  ).body.data;
+}
+
+beforeAll(async () => {
+  container = await createContainer(config, runtime, {
+    clock: () => now,
+    otp: {
+      deliver: async (input) => {
+        mailbox.set(input.challengeId, input);
+      },
+    },
+  });
+  const deps = { config, ...container, logger: pino({ enabled: false }), ready: async () => {} };
+  app = createApp(deps);
+  disabledApp = createApp({ ...deps, config: { ...config, PAYMENT_MOCK_ENABLED: false } });
+  await db.rateLimitBucket.deleteMany();
+  branchId = (await db.branch.create({ data: { code: "PAA", name: "Payment test branch" } })).id;
+  terminalId = (await db.posTerminal.create({ data: { branchId, code: "Q1" } })).id;
+  const passwordHash = await container.passwords.hash("Test-password-2026!");
+  for (const [code, role, terminal] of [
+    ["PA-POS", "POS_STAFF", terminalId],
+    ["PA-MGR", "BRANCH_MANAGER", null],
+  ] as const)
+    await db.user.create({
+      data: {
+        employeeCode: code,
+        role,
+        fullName: code,
+        email: `${code.toLowerCase()}@example.test`,
+        passwordHash,
+        assignments: {
+          create: {
+            branchId,
+            terminalId: terminal,
+            startedAt: new Date(now.getTime() - 86_400_000),
+          },
+        },
+      },
+    });
+  pos = await login("pa-pos@example.test");
+  manager = await login("pa-mgr@example.test");
+  otherManager = await login("manager2@example.test");
+  shiftId = (
+    await request(app)
+      .post(api("/cash-shifts/open"))
+      .set(manager)
+      .send({ terminalId, openingCashVnd: 100_000 })
+      .expect(201)
+  ).body.data.id;
+  const variant = await db.productVariant.findUnique({ where: { sku: "TS01-M" } });
+  if (!variant) throw new Error("Missing catalog seed.");
+  variantId = variant.id;
+});
+afterAll(async () => {
+  await runtime.$disconnect();
+  await db.$disconnect();
+});
+
+describe("simulated payments", () => {
+  it("creates a QR checkout and settles a guest order exactly once under concurrent clicks", async () => {
+    const { order, access } = await online();
+    expect(order.status).toBe("AWAITING_PAYMENT");
+    const idempotency = key();
+    const path = api(`/orders/${order.id}/payments`);
+    const created = await request(app)
+      .post(path)
+      .set(access)
+      .set(idempotency)
+      .send({ method: "BANK_TRANSFER" })
+      .expect(201);
+    const payment = created.body.data;
+    expect(payment.amountVnd).toBe(order.totalVnd);
+    expect(payment.qrDataUrl).toMatch(/^data:image\/png;base64,/);
+    const checkout = new URL(payment.checkoutUrl);
+    expect(checkout.pathname).toBe(`/payments/mock/${payment.id}`);
+    expect(checkout.search).toBe("");
+    await request(app).get(checkout.pathname).expect(200).expect("Content-Type", /html/);
+    const script = await request(app).get("/payments/mock/app.js").expect(200);
+    expect(script.text).toContain("SUCCEEDED");
+    expect(
+      (
+        await request(app)
+          .post(path)
+          .set(access)
+          .set(idempotency)
+          .send({ method: "BANK_TRANSFER" })
+          .expect(200)
+      ).body.data.id,
+    ).toBe(payment.id);
+    await request(app).post(path).set(access).set(idempotency).send({ method: "MOMO" }).expect(409);
+    await request(app)
+      .post(path)
+      .set(access)
+      .set(key())
+      .send({ method: "BANK_TRANSFER" })
+      .expect(409);
+    await request(app)
+      .post(path)
+      .set(access)
+      .set(key())
+      .send({ method: "BANK_TRANSFER", amountVnd: 1 })
+      .expect(422);
+    const mock = api(`/payments/${payment.id}/mock`);
+    await request(app)
+      .post(mock)
+      .set(mockBrowser)
+      .send({ token: "x".repeat(43), outcome: "SUCCEEDED" })
+      .expect(404);
+    await request(app)
+      .post(mock)
+      .set({ ...mockBrowser, Origin: "https://evil.example" })
+      .send({ token: checkout.hash.slice(1), outcome: "SUCCEEDED" })
+      .expect(403);
+    const results = await Promise.all(
+      [1, 2, 3].map(() =>
+        request(app)
+          .post(mock)
+          .set(mockBrowser)
+          .send({ token: checkout.hash.slice(1), outcome: "SUCCEEDED" }),
+      ),
+    );
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    const updated = await db.order.findUniqueOrThrow({ where: { id: order.id } });
+    expect(updated).toMatchObject({
+      status: "PENDING_CONFIRMATION",
+      paymentStatus: "PAID",
+      paymentDueAt: null,
+    });
+    expect(updated.confirmDueAt?.getTime()).toBe(now.getTime() + 5 * 60_000);
+    expect(await db.payment.count({ where: { orderId: order.id, status: "SUCCEEDED" } })).toBe(1);
+    expect(
+      await db.orderStatusEvent.count({
+        where: { orderId: order.id, reason: "PAYMENT_SUCCEEDED" },
+      }),
+    ).toBe(1);
+    await request(app)
+      .post(mock)
+      .set(mockBrowser)
+      .send({ token: checkout.hash.slice(1), outcome: "FAILED" })
+      .expect(409);
+    expect(
+      (
+        await request(app)
+          .get(api(`/payments/${payment.id}`))
+          .set(access)
+          .expect(200)
+      ).body.data.status,
+    ).toBe("SUCCEEDED");
+    await request(app)
+      .get(api(`/orders/${order.id}/payments`))
+      .expect(404);
+    await request(app)
+      .get(api(`/orders/${order.id}/payments`))
+      .set(otherManager)
+      .expect(404);
+    await request(app)
+      .get(api(`/orders/${order.id}/payments`))
+      .set({ ...browser, "X-Order-Token": "bad-token" })
+      .expect(404);
+  });
+
+  it("supports failure, cancellation and retry without treating an old session as successful", async () => {
+    const { order, payment, token, access } = await pending("MOMO");
+    const mock = api(`/payments/${payment.id}/mock`);
+    await request(app).post(mock).set(mockBrowser).send({ token, outcome: "FAILED" }).expect(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).paymentStatus).toBe(
+      "UNPAID",
+    );
+    const second = (
+      await request(app)
+        .post(api(`/orders/${order.id}/payments`))
+        .set(access)
+        .set(key())
+        .send({ method: "MOMO" })
+        .expect(201)
+    ).body.data;
+    await request(app)
+      .post(api(`/payments/${second.id}/cancel`))
+      .set(access)
+      .send({})
+      .expect(200);
+    await request(app)
+      .post(api(`/payments/${second.id}/cancel`))
+      .set(access)
+      .send({})
+      .expect(200);
+    await request(app)
+      .post(api(`/payments/${second.id}/mock`))
+      .set(mockBrowser)
+      .send({ token: new URL(second.checkoutUrl).hash.slice(1), outcome: "SUCCEEDED" })
+      .expect(409);
+    expect(await db.payment.count({ where: { orderId: order.id, status: "SUCCEEDED" } })).toBe(0);
+  });
+
+  it("lets assigned staff confirm cash, validates tender, and reconciles net cash", async () => {
+    const order = await cashOrder();
+    expect(order.status).toBe("AWAITING_PAYMENT");
+    const response = await request(app)
+      .post(api(`/orders/${order.id}/payments`))
+      .set(pos)
+      .set(key())
+      .send({ method: "CASH" })
+      .expect(201);
+    const payment = response.body.data;
+    expect(payment.checkoutUrl).toBeNull();
+    const path = api(`/payments/${payment.id}/confirm`);
+    await request(app).post(path).set(browser).send({ tenderedVnd: order.totalVnd }).expect(401);
+    await request(app)
+      .post(path)
+      .set(otherManager)
+      .send({ tenderedVnd: order.totalVnd })
+      .expect(404);
+    await request(app)
+      .post(path)
+      .set(pos)
+      .send({ tenderedVnd: order.totalVnd - 1 })
+      .expect(422);
+    expect((await db.payment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe(
+      "PENDING",
+    );
+    const confirmed = await request(app)
+      .post(path)
+      .set(pos)
+      .send({ tenderedVnd: order.totalVnd + 10_000 })
+      .expect(200);
+    expect(confirmed.body.data).toMatchObject({ status: "SUCCEEDED", changeVnd: 10_000 });
+    await request(app)
+      .post(path)
+      .set(pos)
+      .send({ tenderedVnd: order.totalVnd + 10_000 })
+      .expect(200);
+    expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).status).toBe(
+      "CONFIRMED",
+    );
+    const reconciliation = (
+      await request(app)
+        .get(api(`/cash-shifts/${shiftId}/reconciliation`))
+        .set(pos)
+        .expect(200)
+    ).body.data;
+    expect(reconciliation.expectedCashVnd).toBe(100_000 + order.totalVnd);
+    await request(app)
+      .post(api(`/payments/${payment.id}/verify`))
+      .set(pos)
+      .send({ note: "POS cannot verify" })
+      .expect(403);
+  });
+
+  it("supports manager verification of a pending transfer and rejects cross-branch collection", async () => {
+    const { order } = await online();
+    await request(app)
+      .post(api(`/orders/${order.id}/payments`))
+      .set(otherManager)
+      .set(key())
+      .send({ method: "BANK_TRANSFER", shiftId })
+      .expect(404);
+    const payment = (
+      await request(app)
+        .post(api(`/orders/${order.id}/payments`))
+        .set(manager)
+        .set(key())
+        .send({ method: "BANK_TRANSFER", shiftId })
+        .expect(201)
+    ).body.data;
+    await request(app)
+      .post(api(`/payments/${payment.id}/verify`))
+      .set(manager)
+      .send({})
+      .expect(422);
+    await request(app)
+      .post(api(`/payments/${payment.id}/verify`))
+      .set(manager)
+      .send({ note: "Đã xác nhận chuyển khoản giả lập" })
+      .expect(200);
+    expect(
+      await db.auditLog.count({ where: { targetId: payment.id, action: "PAYMENT_CONFIRMED" } }),
+    ).toBe(1);
+  });
+
+  it("refunds once per key and prevents concurrent refunds exceeding the payment", async () => {
+    const { order, payment, token } = await pending();
+    await request(app)
+      .post(api(`/payments/${payment.id}/mock`))
+      .set(mockBrowser)
+      .send({ token, outcome: "SUCCEEDED" })
+      .expect(200);
+    // Use real OR lifecycle to ensure prepaid completion does not collect COD again.
+    await request(app)
+      .post(api(`/orders/${order.id}/accept`))
+      .set(pos)
+      .send({ expectedStatus: "PENDING_CONFIRMATION" })
+      .expect(200);
+    for (const [action, expectedStatus] of [
+      ["START", "CONFIRMED"],
+      ["READY", "PREPARING"],
+      ["DISPATCH", "READY"],
+      ["COMPLETE", "DELIVERING"],
+    ])
+      await request(app)
+        .post(api(`/orders/${order.id}/progress`))
+        .set(pos)
+        .send({ action, expectedStatus })
+        .expect(200);
+    const path = api(`/payments/${payment.id}/refunds`);
+    const part = Math.floor(payment.amountVnd / 2);
+    const headers = key();
+    const input = { amountVnd: part, reason: "Hoàn giả lập lần một" };
+    const first = (await request(app).post(path).set(manager).set(headers).send(input).expect(201))
+      .body.data;
+    expect(
+      (await request(app).post(path).set(manager).set(headers).send(input).expect(200)).body.data
+        .id,
+    ).toBe(first.id);
+    await request(app).post(path).set(pos).set(key()).send(input).expect(403);
+    const rest = payment.amountVnd - part;
+    const results = await Promise.all(
+      [1, 2].map(() =>
+        request(app)
+          .post(path)
+          .set(manager)
+          .set(key())
+          .send({ amountVnd: rest, reason: "Hoàn phần còn lại" }),
+      ),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual([201, 422]);
+    expect(
+      (await db.refund.aggregate({ where: { paymentId: payment.id }, _sum: { amountVnd: true } }))
+        ._sum.amountVnd,
+    ).toBe(payment.amountVnd);
+    expect((await db.order.findUniqueOrThrow({ where: { id: order.id } })).paymentStatus).toBe(
+      "REFUNDED",
+    );
+    expect(await db.payment.count({ where: { orderId: order.id, status: "SUCCEEDED" } })).toBe(1);
+  });
+
+  it("does not serve the demo when disabled and expires unpaid orders without collection", async () => {
+    const { order, payment, token } = await pending();
+    await request(disabledApp).get(`/payments/mock/${payment.id}`).expect(404);
+    await request(disabledApp)
+      .post(api(`/payments/${payment.id}/mock`))
+      .set(mockBrowser)
+      .send({ token, outcome: "SUCCEEDED" })
+      .expect(404);
+    const original = now;
+    now = new Date(now.getTime() + 15 * 60_000);
+    try {
+      const result = await request(app)
+        .post(api(`/payments/${payment.id}/mock`))
+        .set(mockBrowser)
+        .send({ token, outcome: "SUCCEEDED" })
+        .expect(200);
+      expect(result.body.data).toMatchObject({
+        status: "FAILED",
+        failureReason: "PAYMENT_EXPIRED",
+      });
+      await container.orderService.expireConfirmations();
+      expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
+        status: "CANCELLED",
+        cancelReason: "PAYMENT_EXPIRED",
+        paymentStatus: "UNPAID",
+      });
+    } finally {
+      now = original;
+    }
+  });
+
+  it("enforces customer ownership and revokes earned loyalty points once after full refund", async () => {
+    const customer = async (phone: string) => {
+      const challenge = await request(app)
+        .post(api("/customers/otp/request"))
+        .set(browser)
+        .send({ phone })
+        .expect(202);
+      const message = mailbox.get(challenge.body.data.challengeId);
+      if (!message) throw new Error("OTP not delivered.");
+      const verified = await request(app)
+        .post(api("/customers/otp/verify"))
+        .set(browser)
+        .send({ challengeId: challenge.body.data.challengeId, code: message.code })
+        .expect(200);
+      return { ...browser, Authorization: `Bearer ${verified.body.data.accessToken as string}` };
+    };
+    const owner = await customer("0900000001");
+    const outsider = await customer("0900000002");
+    const { order } = await online("BANK_TRANSFER", owner);
+    await request(app)
+      .get(api(`/orders/${order.id}/payments`))
+      .set(outsider)
+      .expect(404);
+    await request(app)
+      .post(api(`/orders/${order.id}/payments`))
+      .set(outsider)
+      .set(key())
+      .send({ method: "BANK_TRANSFER" })
+      .expect(404);
+    const payment = (
+      await request(app)
+        .post(api(`/orders/${order.id}/payments`))
+        .set(owner)
+        .set(key())
+        .send({ method: "BANK_TRANSFER" })
+        .expect(201)
+    ).body.data;
+    await request(app)
+      .post(api(`/payments/${payment.id}/mock`))
+      .set(mockBrowser)
+      .send({ token: new URL(payment.checkoutUrl).hash.slice(1), outcome: "SUCCEEDED" })
+      .expect(200);
+    await request(app)
+      .post(api(`/orders/${order.id}/accept`))
+      .set(pos)
+      .send({ expectedStatus: "PENDING_CONFIRMATION" })
+      .expect(200);
+    for (const [action, expectedStatus] of [
+      ["START", "CONFIRMED"],
+      ["READY", "PREPARING"],
+      ["DISPATCH", "READY"],
+      ["COMPLETE", "DELIVERING"],
+    ])
+      await request(app)
+        .post(api(`/orders/${order.id}/progress`))
+        .set(pos)
+        .send({ action, expectedStatus })
+        .expect(200);
+    const earned = await db.loyaltyTransaction.findFirstOrThrow({
+      where: { orderId: order.id, type: "EARN" },
+    });
+    const headers = key();
+    const input = { amountVnd: payment.amountVnd, reason: "Hoàn toàn bộ đơn thành viên" };
+    await request(app)
+      .post(api(`/payments/${payment.id}/refunds`))
+      .set(manager)
+      .set(headers)
+      .send(input)
+      .expect(201);
+    await request(app)
+      .post(api(`/payments/${payment.id}/refunds`))
+      .set(manager)
+      .set(headers)
+      .send(input)
+      .expect(200);
+    const reversed = await db.loyaltyTransaction.findMany({
+      where: { orderId: order.id, type: "REVOKE" },
+    });
+    expect(reversed).toHaveLength(1);
+    expect(reversed[0]?.points).toBe(-earned.points);
+    const history = (
+      await request(app)
+        .get(api(`/orders/${order.id}/payments`))
+        .set(owner)
+        .expect(200)
+    ).body.data;
+    expect(history[0].refunds[0]).not.toHaveProperty("idempotencyKey");
+    expect(history[0]).not.toHaveProperty("requestHash");
+  });
+
+  it("rejects settlement after shift close and refunds active paid orders through a new cash shift", async () => {
+    const order = await cashOrder();
+    const payment = (
+      await request(app)
+        .post(api(`/orders/${order.id}/payments`))
+        .set(pos)
+        .set(key())
+        .send({ method: "CASH" })
+        .expect(201)
+    ).body.data;
+    await request(app)
+      .post(api(`/cash-shifts/${shiftId}/close`))
+      .set(pos)
+      .send({ closingCashVnd: 100_000 })
+      .expect(200);
+    const late = await request(app)
+      .post(api(`/payments/${payment.id}/confirm`))
+      .set(pos)
+      .send({ tenderedVnd: order.totalVnd })
+      .expect(409);
+    expect(late.body.error.code).toBe("PA_SHIFT_CLOSED");
+    await request(app)
+      .post(api(`/payments/${payment.id}/cancel`))
+      .set(pos)
+      .send({})
+      .expect(200);
+    shiftId = (
+      await request(app)
+        .post(api("/cash-shifts/open"))
+        .set(manager)
+        .send({ terminalId, openingCashVnd: 200_000 })
+        .expect(201)
+    ).body.data.id;
+    const next = (
+      await request(app)
+        .post(api(`/orders/${order.id}/payments`))
+        .set(pos)
+        .set(key())
+        .send({ method: "CASH", shiftId })
+        .expect(201)
+    ).body.data;
+    await request(app)
+      .post(api(`/payments/${next.id}/confirm`))
+      .set(pos)
+      .send({ tenderedVnd: order.totalVnd })
+      .expect(200);
+    await request(app)
+      .post(api(`/cash-shifts/${shiftId}/close`))
+      .set(pos)
+      .send({ closingCashVnd: 200_000 + order.totalVnd })
+      .expect(200);
+    await request(app)
+      .post(api(`/orders/${order.id}/cancel`))
+      .set(manager)
+      .send({
+        expectedStatus: "CONFIRMED",
+        reason: "STORE_CANCELLED",
+        note: "Cần hoàn tiền sau đóng ca",
+      })
+      .expect(409);
+    shiftId = (
+      await request(app)
+        .post(api("/cash-shifts/open"))
+        .set(manager)
+        .send({ terminalId, openingCashVnd: 200_000 })
+        .expect(201)
+    ).body.data.id;
+    const refundPath = api(`/payments/${next.id}/refunds`);
+    await request(app)
+      .post(refundPath)
+      .set(manager)
+      .set(key())
+      .send({ amountVnd: 1, reason: "Không hoàn một phần đơn đang xử lý", shiftId })
+      .expect(409);
+    await request(app)
+      .post(refundPath)
+      .set(manager)
+      .set(key())
+      .send({ amountVnd: order.totalVnd, reason: "Hoàn và hủy đơn", shiftId })
+      .expect(201);
+    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
+      status: "CANCELLED",
+      paymentStatus: "REFUNDED",
+    });
+    const reconciliation = (
+      await request(app)
+        .get(api(`/cash-shifts/${shiftId}/reconciliation`))
+        .set(manager)
+        .expect(200)
+    ).body.data;
+    expect(reconciliation.expectedCashVnd).toBe(200_000 - order.totalVnd);
+  });
+});

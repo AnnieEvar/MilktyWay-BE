@@ -172,7 +172,7 @@ beforeAll(async () => {
     catalogService: container.catalogService,
     orderService: container.orderService,
     promotionService: container.promotionService, reportServices: container.reportServices,
-    inventoryService: container.inventoryService,
+    inventoryService: container.inventoryService, paymentService: container.paymentService,
     logger: pino({ enabled: false }),
     ready: async () => {},
   });

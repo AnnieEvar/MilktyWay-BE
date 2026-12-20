@@ -31,6 +31,7 @@ enum SessionKind {
 }
 
 model User {
+  approvedRefunds  Refund[]
   id               String            @id @default(uuid()) @map("user_id") @db.Uuid
   employeeCode     String            @unique @map("employee_code")
   email            String            @unique
@@ -130,6 +131,7 @@ model CashShift {
   closedBy       User?       @relation("CashShiftCloser", fields: [closedById], references: [id])
   orders         Order[]
   payments       Payment[]
+  refunds        Refund[]
 
   @@index([terminalId, openedAt])
   @@map("cash_shifts")
@@ -907,30 +909,51 @@ model OrderSequence {
   @@map("order_sequences")
 }
 
-// Owned by the payment module (PA); created early with minimal columns.
+// PA: simulated collections, checkout sessions, and staff confirmations.
 model Payment {
-  id            String        @id @default(uuid()) @map("payment_id") @db.Uuid
-  orderId       String        @map("order_id") @db.Uuid
-  method        PaymentMethod
-  status        PaymentStatus
-  amountVnd     Int           @map("amount_vnd")
-  tenderedVnd   Int?          @map("tendered_vnd")
-  changeVnd     Int?          @map("change_vnd")
-  shiftId       String?       @map("shift_id") @db.Uuid
-  providerRef   String?       @unique @map("provider_ref")
-  expiresAt     DateTime?     @map("expires_at") @db.Timestamptz(3)
-  failureReason String?       @map("failure_reason")
-  createdById   String?       @map("created_by") @db.Uuid
-  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  completedAt   DateTime?     @map("completed_at") @db.Timestamptz(3)
-  voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(3)
-  voidedById    String?       @map("voided_by") @db.Uuid
-  order         Order         @relation(fields: [orderId], references: [id])
-  shift         CashShift?    @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  id             String        @id @default(uuid()) @map("payment_id") @db.Uuid
+  orderId        String        @map("order_id") @db.Uuid
+  method         PaymentMethod
+  status         PaymentStatus
+  amountVnd      Int           @map("amount_vnd")
+  tenderedVnd    Int?          @map("tendered_vnd")
+  changeVnd      Int?          @map("change_vnd")
+  shiftId        String?       @map("shift_id") @db.Uuid
+  providerRef    String?       @unique @map("provider_ref")
+  idempotencyKey String?       @unique @map("idempotency_key")
+  requestHash    String?       @map("request_hash")
+  expiresAt      DateTime?     @map("expires_at") @db.Timestamptz(3)
+  failureReason  String?       @map("failure_reason")
+  createdById    String?       @map("created_by") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  completedAt    DateTime?     @map("completed_at") @db.Timestamptz(3)
+  voidedAt       DateTime?     @map("voided_at") @db.Timestamptz(3)
+  voidedById     String?       @map("voided_by") @db.Uuid
+  order          Order         @relation(fields: [orderId], references: [id])
+  shift          CashShift?    @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  refunds        Refund[]
 
   @@index([orderId])
   @@index([shiftId, status])
   @@map("payments")
+}
+
+model Refund {
+  id             String     @id @default(uuid()) @map("refund_id") @db.Uuid
+  paymentId      String     @map("payment_id") @db.Uuid
+  amountVnd      Int        @map("amount_vnd")
+  reason         String
+  approvedById   String     @map("approved_by_id") @db.Uuid
+  shiftId        String?    @map("shift_id") @db.Uuid
+  idempotencyKey String     @unique @map("idempotency_key")
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  payment        Payment    @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  approvedBy     User       @relation(fields: [approvedById], references: [id], onDelete: Restrict)
+  shift          CashShift? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId])
+  @@index([shiftId])
+  @@map("refunds")
 }
 
 // Owned by the promotion/loyalty module (PM); created early with minimal columns.
