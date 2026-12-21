@@ -8,10 +8,13 @@ import {
   type UpdateItemInput,
 } from "../domain/inventory.js";
 import type { InventoryUnitOfWork } from "./ports/inventory.repository.js";
+import { createStockService } from "./stock.service.js";
+import { createWorkflowService } from "./workflow.service.js";
 
 export function createInventoryService(deps: {
   identity: { me(context: AuthContext): Promise<Principal> };
   unitOfWork: InventoryUnitOfWork;
+  clock?: { now(): Date };
 }) {
   async function staff(context: AuthContext, write = false) {
     const principal = await deps.identity.me(context);
@@ -27,6 +30,8 @@ export function createInventoryService(deps: {
   }
 
   return {
+    ...createStockService(deps),
+    ...createWorkflowService(deps),
     async listUnits(context: AuthContext) {
       await staff(context);
       return deps.unitOfWork.run((repo) => repo.listUnits());

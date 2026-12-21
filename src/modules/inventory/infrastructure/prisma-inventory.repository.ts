@@ -5,6 +5,8 @@ import type {
   InventoryUnitOfWork,
 } from "../application/ports/inventory.repository.js";
 import { inventoryNameKey, type InventoryItem } from "../domain/inventory.js";
+import { createPrismaStockRepository } from "./prisma-stock.repository.js";
+import { createPrismaWorkflowRepository } from "./prisma-workflow.repository.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
 const unitSelect = { id: true, code: true, name: true, dimension: true } as const;
@@ -45,6 +47,8 @@ const auditView = (item: InventoryItem) => ({
 
 export function createPrismaInventoryRepository(db: Database): InventoryRepository {
   return {
+    ...createPrismaStockRepository(db),
+    ...createPrismaWorkflowRepository(db),
     listUnits: () =>
       db.unit.findMany({ select: unitSelect, orderBy: [{ code: "asc" }, { id: "asc" }] }),
     findUnit: (id) => db.unit.findUnique({ where: { id }, select: unitSelect }),
@@ -126,6 +130,8 @@ export function createPrismaInventoryUnitOfWork(prisma: PrismaClient): Inventory
         try {
           return await prisma.$transaction((tx) => work(createPrismaInventoryRepository(tx)), {
             isolationLevel: "Serializable",
+            maxWait: 10_000,
+            timeout: 30_000,
           });
         } catch (error) {
           if (error instanceof Prisma.PrismaClientKnownRequestError) {
@@ -137,7 +143,13 @@ export function createPrismaInventoryUnitOfWork(prisma: PrismaClient): Inventory
                 "Dữ liệu đang được cập nhật. Vui lòng thử lại.",
               );
             if (error.code === "P2002")
-              throw new AppError(409, "IN_ITEM_CONFLICT", "Mã hoặc tên nguyên liệu đã tồn tại.");
+              throw new AppError(
+                409,
+                error.meta?.modelName === "InventoryItem"
+                  ? "IN_ITEM_CONFLICT"
+                  : "IN_RESOURCE_CONFLICT",
+                "Mã hoặc tên đã tồn tại. Kiểm tra phiếu để tránh ghi trùng.",
+              );
             if (error.code === "P2003")
               throw new AppError(422, "IN_INVALID_REFERENCE", "Dữ liệu tham chiếu không hợp lệ.");
           }

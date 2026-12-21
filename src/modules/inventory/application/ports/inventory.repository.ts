@@ -1,3 +1,5 @@
+import type { StockRepository } from "./stock.repository.js";
+import type { WorkflowRepository } from "../../domain/workflows.js";
 import type {
   CreateItemInput,
   InventoryItem,
@@ -7,7 +9,7 @@ import type {
   UpdateItemInput,
 } from "../../domain/inventory.js";
 
-export interface InventoryRepository {
+export interface InventoryRepository extends StockRepository, WorkflowRepository {
   listUnits(): Promise<InventoryUnit[]>;
   findUnit(id: string): Promise<InventoryUnit | null>;
   listItems(input: ItemListInput): Promise<{ items: InventoryItem[]; total: number }>;

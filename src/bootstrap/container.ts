@@ -143,6 +143,7 @@ export async function createContainer(
   const inventoryService = createInventoryService({
     identity: service,
     unitOfWork: createPrismaInventoryUnitOfWork(prisma),
+    clock: { now: overrides.clock ?? (() => new Date()) },
   });
   return {
     service,
