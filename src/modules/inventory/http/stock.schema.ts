@@ -197,6 +197,8 @@ export const receiptView = z.object({
       quantity: z.string(),
       note: z.string(),
       purchaseLineId: idSchema.nullable(),
+      id: idSchema,
+      qualityAtReceipt: z.enum(["PASS", "QUARANTINE"]).nullable(),
       lot: lotView.nullable(),
     }),
   ),

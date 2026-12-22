@@ -10,6 +10,7 @@ import {
 import type { InventoryUnitOfWork } from "./ports/inventory.repository.js";
 import { createStockService } from "./stock.service.js";
 import { createWorkflowService } from "./workflow.service.js";
+import { createInventoryP1Service } from "./inventory-p1.service.js";
 
 export function createInventoryService(deps: {
   identity: { me(context: AuthContext): Promise<Principal> };
@@ -32,6 +33,7 @@ export function createInventoryService(deps: {
   return {
     ...createStockService(deps),
     ...createWorkflowService(deps),
+    ...createInventoryP1Service(deps),
     async listUnits(context: AuthContext) {
       await staff(context);
       return deps.unitOfWork.run((repo) => repo.listUnits());

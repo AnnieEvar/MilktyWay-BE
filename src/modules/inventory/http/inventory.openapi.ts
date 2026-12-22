@@ -3,6 +3,7 @@ import { dataResponse, jsonSchema, operation, schemaRef } from "../../../shared/
 import * as schemas from "./inventory.schema.js";
 import { endpointOpenApi, stockEndpoints } from "./stock.endpoints.js";
 import { workflowEndpoints } from "./workflow.endpoints.js";
+import { inventoryP1Endpoints } from "./inventory-p1.endpoints.js";
 
 const unit = z.object({
   id: z.uuid(),
@@ -32,7 +33,7 @@ const itemData = dataResponse(schemaRef("InventoryItem"));
 export const inventoryOpenApi = {
   schemas: { InventoryUnit: jsonSchema(unit), InventoryItem: jsonSchema(item) },
   paths: {
-    ...endpointOpenApi([...stockEndpoints, ...workflowEndpoints]),
+    ...endpointOpenApi([...stockEndpoints, ...workflowEndpoints, ...inventoryP1Endpoints]),
     "/api/v1/inventory/units": {
       get: op("listInventoryUnits", "List base units (inventory readers)", {
         response: dataResponse({ type: "array", items: schemaRef("InventoryUnit") }),

@@ -253,6 +253,8 @@ export type Purchase = Omit<PurchaseInput, "lines"> & {
   createdAt: Date;
   subtotal: string;
   total: string;
+  creditVnd: string;
+  refundedVnd: string;
   lines: Array<PurchaseInput["lines"][number] & { id: string; receivedQuantity: string }>;
 };
 export type BatchInput = z.infer<typeof batchCreate>;

@@ -7,6 +7,7 @@ import type {
 import { inventoryNameKey, type InventoryItem } from "../domain/inventory.js";
 import { createPrismaStockRepository } from "./prisma-stock.repository.js";
 import { createPrismaWorkflowRepository } from "./prisma-workflow.repository.js";
+import { createPrismaP1Repository } from "./prisma-p1.repository.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
 const unitSelect = { id: true, code: true, name: true, dimension: true } as const;
@@ -49,6 +50,7 @@ export function createPrismaInventoryRepository(db: Database): InventoryReposito
   return {
     ...createPrismaStockRepository(db),
     ...createPrismaWorkflowRepository(db),
+    ...createPrismaP1Repository(db),
     listUnits: () =>
       db.unit.findMany({ select: unitSelect, orderBy: [{ code: "asc" }, { id: "asc" }] }),
     findUnit: (id) => db.unit.findUnique({ where: { id }, select: unitSelect }),

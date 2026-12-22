@@ -6,6 +6,7 @@ import type { InventoryService } from "../application/inventory.service.js";
 import { createInventoryController } from "./inventory.controller.js";
 import { stockEndpoints } from "./stock.endpoints.js";
 import { workflowEndpoints } from "./workflow.endpoints.js";
+import { inventoryP1Endpoints } from "./inventory-p1.endpoints.js";
 
 export function createInventoryRouter(
   service: InventoryService,
@@ -35,7 +36,7 @@ export function createInventoryRouter(
   router.get("/inventory/items/:id", protect, c.get);
   router.post("/inventory/items", browserBoundary, protect, c.create);
   router.patch("/inventory/items/:id", browserBoundary, protect, c.update);
-  for (const endpoint of [...stockEndpoints, ...workflowEndpoints]) {
+  for (const endpoint of [...stockEndpoints, ...workflowEndpoints, ...inventoryP1Endpoints]) {
     const handler: RequestHandler = async (req, res) => {
       if (!res.locals.auth) throw unauthorized();
       res.status(endpoint.status ?? 200).json(await endpoint.run(service, res.locals.auth, req));

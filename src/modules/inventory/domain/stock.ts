@@ -92,10 +92,12 @@ export interface StockReceipt {
   receivedBy: string;
   receivedAt: Date;
   lines: Array<{
+    id: string;
     quantity: string;
     note: string;
     lot: StockLot | null;
     purchaseLineId: string | null;
+    qualityAtReceipt: "PASS" | "QUARANTINE" | null;
   }>;
 }
 export interface CountInput {

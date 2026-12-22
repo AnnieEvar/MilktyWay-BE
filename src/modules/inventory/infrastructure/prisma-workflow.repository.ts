@@ -6,6 +6,7 @@ import { settingsValue, type WorkflowRepository, type PrepRecipe } from "../doma
 import type { WorkflowQuery } from "../domain/workflows.js";
 import { lotInclude, lotView, receiptInclude, receiptView } from "./prisma-stock.repository.js";
 import { z } from "zod";
+import { purchaseBalance } from "../domain/p1.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
 const date = (value: string) => new Date(`${value}T00:00:00.000Z`);
@@ -56,6 +57,14 @@ const purchaseView = (
   paid: row.paid.toFixed(2),
   subtotal: row.subtotal.toFixed(2),
   total: row.total.toFixed(2),
+  creditVnd: row.creditVnd.toFixed(2),
+  refundedVnd: row.refundedVnd.toFixed(2),
+  ...purchaseBalance({
+    total: row.total.toFixed(2),
+    paid: row.paid.toFixed(2),
+    creditVnd: row.creditVnd.toFixed(2),
+    refundedVnd: row.refundedVnd.toFixed(2),
+  }),
   lines: row.lines.map((line) => ({
     ...line,
     orderedQuantity: line.orderedQuantity.toFixed(3),
@@ -276,6 +285,7 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
             purchaseLineId: orderLine.id,
             quantity: line.receivedQuantity,
             note: line.note || input.note,
+            qualityAtReceipt: line.quality,
           },
         });
         if (line.quality === "PASS")
@@ -789,32 +799,74 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
           : {}),
         ...(input.supplierId ? { supplierId: input.supplierId } : {}),
       };
-      const rows = await db.inventoryPurchaseOrder.groupBy({
-        by: ["supplierId"],
+      const rows = await db.inventoryPurchaseOrder.findMany({
         where,
-        _count: true,
-        _sum: { total: true, paid: true },
+        select: { supplierId: true, total: true, paid: true, creditVnd: true, refundedVnd: true },
       });
-      const suppliers = rows.map((row) => ({
-        supplierId: row.supplierId,
-        orderCount: row._count,
-        total: row._sum.total?.toFixed(2) ?? "0.00",
-        debt: decimal(
-          scaled(row._sum.total?.toFixed(2) ?? "0", 2) -
-            scaled(row._sum.paid?.toFixed(2) ?? "0", 2),
+      const groups = new Map<
+        string,
+        {
+          orderCount: number;
+          total: bigint;
+          paid: bigint;
+          debt: bigint;
+          credit: bigint;
+          refunded: bigint;
+          refundDue: bigint;
+        }
+      >();
+      for (const row of rows) {
+        const balance = purchaseBalance({
+          total: row.total.toFixed(2),
+          paid: row.paid.toFixed(2),
+          creditVnd: row.creditVnd.toFixed(2),
+          refundedVnd: row.refundedVnd.toFixed(2),
+        });
+        const group = groups.get(row.supplierId) ?? {
+          orderCount: 0,
+          total: 0n,
+          paid: 0n,
+          debt: 0n,
+          credit: 0n,
+          refunded: 0n,
+          refundDue: 0n,
+        };
+        group.orderCount += 1;
+        group.total += scaled(balance.netTotalVnd, 2);
+        group.paid += scaled(balance.netPaidVnd, 2);
+        group.debt += scaled(balance.debtVnd, 2);
+        group.refundDue += scaled(balance.refundDueVnd, 2);
+        group.credit += scaled(row.creditVnd.toFixed(2), 2);
+        group.refunded += scaled(row.refundedVnd.toFixed(2), 2);
+        groups.set(row.supplierId, group);
+      }
+      const suppliers = [...groups]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([supplierId, row]) => ({
+          supplierId,
+          orderCount: row.orderCount,
+          total: decimal(row.total, 2),
+          paid: decimal(row.paid, 2),
+          debt: decimal(row.debt, 2),
+          creditVnd: decimal(row.credit, 2),
+          refundedVnd: decimal(row.refunded, 2),
+          refundDueVnd: decimal(row.refundDue, 2),
+        }));
+      const total = (
+        field: "total" | "paid" | "debt" | "creditVnd" | "refundedVnd" | "refundDueVnd",
+      ) =>
+        decimal(
+          suppliers.reduce((sum, row) => sum + scaled(row[field], 2), 0n),
           2,
-        ),
-      }));
-      const total = rows.reduce(
-        (sum, row) => sum + scaled(row._sum.total?.toFixed(2) ?? "0", 2),
-        0n,
-      );
-      const paid = rows.reduce((sum, row) => sum + scaled(row._sum.paid?.toFixed(2) ?? "0", 2), 0n);
+        );
       return {
-        orderCount: rows.reduce((sum, row) => sum + row._count, 0),
-        total: decimal(total, 2),
-        paid: decimal(paid, 2),
-        debt: decimal(total - paid, 2),
+        orderCount: rows.length,
+        total: total("total"),
+        paid: total("paid"),
+        debt: total("debt"),
+        creditVnd: total("creditVnd"),
+        refundedVnd: total("refundedVnd"),
+        refundDueVnd: total("refundDueVnd"),
         suppliers,
       };
     },

@@ -65,6 +65,8 @@ export const receiptView = (
     quantity: line.quantity.toFixed(3),
     note: line.note,
     purchaseLineId: line.purchaseLineId,
+    id: line.id,
+    qualityAtReceipt: line.qualityAtReceipt,
     lot: line.lot ? lotView(line.lot) : null,
   })),
 });
@@ -430,7 +432,13 @@ export function createPrismaStockRepository(db: Database): StockRepository {
           },
         });
         await db.inventoryReceiptLine.create({
-          data: { receiptId: receipt.id, lotId: lot.id, quantity: line.quantity, note: line.note },
+          data: {
+            receiptId: receipt.id,
+            lotId: lot.id,
+            quantity: line.quantity,
+            note: line.note,
+            qualityAtReceipt: line.quality,
+          },
         });
         await db.inventoryMovement.create({
           data: {

@@ -1177,7 +1177,8 @@ export function createWorkflowService(deps: Deps) {
         if (!before) throw forbidden();
         if (
           scaled(input.paid, 2) < scaled(before.paid, 2) ||
-          scaled(input.paid, 2) > scaled(before.total, 2)
+          scaled(input.paid, 2) - scaled(before.refundedVnd, 2) >
+            scaled(before.total, 2) - scaled(before.creditVnd, 2)
         )
           throw new AppError(
             422,

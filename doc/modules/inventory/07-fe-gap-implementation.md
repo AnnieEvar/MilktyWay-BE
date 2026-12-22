@@ -1,5 +1,8 @@
 # Inventory — đối chiếu FE và triển khai BE
 
+> Bổ sung 22/12/2026: xem [P1 — báo thiếu, trả NCC và báo cáo](08-p1-shortages-returns-reports.md)
+> cho các API và số liệu mới hơn phần mô tả bên dưới.
+
 Ngày: 21/12/2026. Nhánh: `feat/inventory`, tạo từ `origin/main` (`233b8d3`).
 Đối chiếu cả FE local `2c251c9` và FE remote `36aeb80`, đặc biệt các màn còn
 `useDemoState` và các ô thông báo thiếu API trên màn nguyên liệu.

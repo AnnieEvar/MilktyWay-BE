@@ -1,5 +1,7 @@
 # Inventory (IN) — triển khai theo FE
 
+> Cập nhật 22/12/2026: bổ sung [P1 — báo thiếu, trả NCC và báo cáo](08-p1-shortages-returns-reports.md).
+
 > Cập nhật 21/12/2026: phần bên dưới giữ lại đặc tả lát danh mục ban đầu.
 > Các luồng kho được bổ sung trên nhánh `feat/inventory` được mô tả tại
 > [Đối chiếu FE và triển khai nghiệp vụ kho](07-fe-gap-implementation.md).
