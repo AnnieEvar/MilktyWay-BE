@@ -55,6 +55,7 @@ export function productSummary(ctx: CatalogContext, product: ProductRecord) {
     featuredRank: product.featuredRank,
     sortOrder: product.sortOrder,
     lockVersion: product.lockVersion,
+    createdAt: product.createdAt,
     updatedAt: product.updatedAt,
     priceFromVnd: prices.length ? Math.min(...prices) : null,
     variants,

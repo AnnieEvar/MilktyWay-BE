@@ -25,12 +25,16 @@ import type {
   UsageSummary,
 } from "./ports/promotion.repository.js";
 import { adminPromotionView, availablePromotionView, branchPromotionView } from "./views.js";
+import { createMemberService } from "./member.service.js";
+import type { MemberRepository } from "./ports/member.repository.js";
 
 export interface PromotionDeps {
   repository: PromotionRepository;
   unitOfWork: PromotionUnitOfWork;
   identity: { me(context: AuthContext): Promise<Principal> };
   clock: () => Date;
+  /** PM-2 members and loyalty points. */
+  members: MemberRepository;
 }
 
 type StaffPrincipal = Extract<Principal, { kind: "STAFF" }>;
@@ -210,6 +214,8 @@ export function createPromotionService(deps: PromotionDeps) {
     });
 
   return {
+    ...createMemberService(deps),
+
     // --- P1, P2 -----------------------------------------------------------
     async listPromotions(context: AuthContext, query: PromotionListQuery) {
       const principal = await staff(context);

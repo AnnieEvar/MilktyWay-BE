@@ -61,5 +61,18 @@ export function createPromotionRouter(
   router.post("/promotions/:promotionId/activate", ...write, c.activate);
   router.post("/promotions/:promotionId/end", ...write, c.end);
   router.get("/promotions/:promotionId/redemptions", protect, c.redemptions);
+
+  // PM-2 members. GET/PATCH /customers/me stay in the auth router; fixed paths come first.
+  router.use(["/customers", "/customers/me/loyalty"], (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  router.get("/customers/me/loyalty", protect, c.myLoyalty);
+  router.get("/customers/me/loyalty/transactions", protect, c.myLoyaltyTransactions);
+  router.get("/customers/lookup", protect, c.lookupMember);
+  router.get("/customers", protect, c.listMembers);
+  router.post("/customers", ...write, c.enrollMember);
+  router.get("/customers/:customerId", protect, c.getMember);
+  router.get("/customers/:customerId/loyalty-transactions", protect, c.memberTransactions);
   return router;
 }

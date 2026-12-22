@@ -17,6 +17,12 @@ export interface RawSales {
   gross: number;
   memberDiscount: number;
   promotionDiscount: number;
+  /** Refunds (PA) on the group's completed orders, attributed to the order's business date. */
+  refunded: number;
+  /** Σ real cost of goods (OR-3) of the orders that have one. */
+  actualCogs: number;
+  /** Gross sales of those orders; the rest of the gross is costed at COGS%. */
+  costedGross: number;
   shipping: number;
   collected: number;
   items: number;
@@ -30,6 +36,9 @@ export const ZERO_SALES: RawSales = {
   gross: 0,
   memberDiscount: 0,
   promotionDiscount: 0,
+  refunded: 0,
+  actualCogs: 0,
+  costedGross: 0,
   shipping: 0,
   collected: 0,
   items: 0,
@@ -45,7 +54,8 @@ export function addSales(a: RawSales, b: Partial<RawSales>): RawSales {
 }
 
 export interface Estimates {
-  cogsSource: "ESTIMATED_PERCENT";
+  /** Real cost where the order has one (stock issued at completion), COGS% otherwise. */
+  cogsSource: "ACTUAL_OR_ESTIMATED";
   cogsPercent: number;
   taxPercent: number;
 }
@@ -54,10 +64,18 @@ export interface Estimates {
 export const estimatedCogs = (gross: number, cogsPercent: number) =>
   Math.round((gross * cogsPercent) / 100);
 
+/** D-R4 with OR-3: real cost of the costed orders + COGS% of the remaining gross. */
+export const costOfGoods = (
+  gross: number,
+  actualCogs: number,
+  costedGross: number,
+  cogsPercent: number,
+) => actualCogs + estimatedCogs(gross - costedGross, cogsPercent);
+
 export function salesTotals(raw: RawSales, days: number, estimates: Estimates) {
   const discount = raw.memberDiscount + raw.promotionDiscount;
-  const net = raw.gross - discount;
-  const cogs = estimatedCogs(raw.gross, estimates.cogsPercent);
+  const net = raw.gross - discount - raw.refunded;
+  const cogs = costOfGoods(raw.gross, raw.actualCogs, raw.costedGross, estimates.cogsPercent);
   return {
     orderCount: raw.orderCount,
     itemCount: raw.items,
@@ -70,11 +88,12 @@ export function salesTotals(raw: RawSales, days: number, estimates: Estimates) {
     discountVnd: discount,
     discountRatePercent: percentOf(discount, raw.gross),
     netSalesVnd: net,
-    refundedVnd: 0,
+    refundedVnd: raw.refunded,
     shippingFeeVnd: raw.shipping,
     collectedVnd: raw.collected,
     averageOrderVnd: raw.orderCount > 0 ? Math.round(net / raw.orderCount) : 0,
     estimatedCogsVnd: cogs,
+    actualCogsVnd: raw.actualCogs,
     grossProfitVnd: net - cogs,
     cancelledCount: raw.cancelledCount,
     cancelledValueVnd: raw.cancelledValue,

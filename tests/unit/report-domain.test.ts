@@ -19,7 +19,7 @@ import {
   type PlCell,
 } from "../../src/modules/report/domain/profit-loss.js";
 
-const estimates = { cogsSource: "ESTIMATED_PERCENT" as const, cogsPercent: 40, taxPercent: 20 };
+const estimates = { cogsSource: "ACTUAL_OR_ESTIMATED" as const, cogsPercent: 40, taxPercent: 20 };
 const code = (fn: () => unknown) => {
   try {
     fn();
@@ -105,6 +105,14 @@ describe("report figures", () => {
       drinksPerDay: 3.5,
       drinksPerOrder: 1.8,
       cancelRatePercent: 20,
+      refundedVnd: 0,
+    });
+    // A refund on a completed order lowers net sales, the average order and gross profit.
+    expect(salesTotals({ ...raw, refunded: 20500 }, 2, estimates)).toMatchObject({
+      refundedVnd: 20500,
+      netSalesVnd: 220000,
+      averageOrderVnd: 55000,
+      grossProfitVnd: 114000,
     });
   });
 
@@ -129,6 +137,7 @@ describe("report figures", () => {
       orderCount: 3,
       gross: 226000,
       discount: 20600,
+      refunded: 0,
       expenses: { RENT: 1_000_000, PAYROLL: 400_000, UTILITIES: 100_000 },
     };
     const rpb: PlCell = {
@@ -137,6 +146,7 @@ describe("report figures", () => {
       orderCount: 2,
       gross: 74000,
       discount: 7400,
+      refunded: 0,
       expenses: {},
     };
     expect(plFigures([rpa], estimates)).toMatchObject({
@@ -170,6 +180,14 @@ describe("report figures", () => {
       estimatedTaxVnd: 7400,
       afterTaxProfitVnd: -1_355_400,
     });
+    // Refunds on completed orders are a cost of the cell and lower its estimated tax.
+    expect(plFigures([{ ...rpb, refunded: 12000 }], estimates)).toMatchObject({
+      refundedVnd: 12000,
+      totalCostVnd: 29600 + 7400 + 12000,
+      preTaxProfitVnd: 25000,
+      estimatedTaxVnd: 5000,
+      afterTaxProfitVnd: 20000,
+    });
   });
 
   it("AT-RP-28 flags branches", () => {
@@ -179,6 +197,7 @@ describe("report figures", () => {
       orderCount: 10,
       gross: 100_000,
       discount: 0,
+      refunded: 0,
       expenses: { RENT: 1_000_000 },
     });
     const flagsOf = (cells: PlCell[], rangeMonths: string[], today = "2026-12-19") =>

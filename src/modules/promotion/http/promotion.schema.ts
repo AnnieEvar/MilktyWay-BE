@@ -128,3 +128,31 @@ export const redemptionsQuerySchema = z
   })
   .strict();
 export const availableQuerySchema = z.object({ branchId: z.uuid(), channel }).strict();
+
+// --- PM-2 members (doc/modules/promotion/07-members.md §3) -------------------------
+
+const phone = z
+  .string()
+  .trim()
+  .regex(/^0[0-9]{9}$/);
+export const memberIdSchema = z.uuid();
+export const memberListQuerySchema = z.object({
+  q: z.string().trim().max(100).optional(),
+  tier: z.enum(["BRONZE", "SILVER", "GOLD", "VIP"]).optional(),
+  sort: z.enum(["-lastOrderAt", "-points", "-joinedAt", "name"]).default("-lastOrderAt"),
+  ...page,
+});
+export const memberLookupQuerySchema = z.object({ phone });
+export const loyaltyPageQuerySchema = z.object(page);
+export const enrollMemberSchema = z.object({
+  phone,
+  fullName: z.string().trim().min(1).max(120),
+  email: z
+    .string()
+    .trim()
+    .max(254)
+    .pipe(z.email())
+    .nullish()
+    .transform((value) => value ?? null),
+  consent: z.literal(true),
+});

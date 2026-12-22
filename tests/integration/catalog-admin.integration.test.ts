@@ -238,6 +238,14 @@ describe("catalog permissions", () => {
       .expect(200);
     expect(list.body.meta).toMatchObject({ page: 1, pageSize: 5 });
     expect(list.body.data).toHaveLength(5);
+    // The list carries the creation date so the admin screen can filter "new in 30 days".
+    const newest = await request(app)
+      .get(api("/products?pageSize=50&sort=createdAt"))
+      .set(as.pos)
+      .expect(200);
+    const created = (newest.body.data as { createdAt: string }[]).map((p) => p.createdAt);
+    expect(created.every((value) => typeof value === "string")).toBe(true);
+    expect([...created].sort().reverse()).toEqual(created);
     await request(app).get(api("/products")).expect(401);
     // Writes also require the browser boundary headers.
     await request(app)

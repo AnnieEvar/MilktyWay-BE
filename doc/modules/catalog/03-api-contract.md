@@ -26,7 +26,7 @@ Thuộc [đặc tả Catalog](README.md). Đường dẫn gốc `/api/v1`. Mọi
 | C2 | POST | `/catalog/categories` | `catalog.manage` | Thêm |
 | C3 | PATCH | `/catalog/categories/{categoryId}` | `catalog.manage` | Sửa name, description, sortOrder, isActive |
 | **Món** | | | | |
-| R1 | GET | `/catalog/products?q=&categoryId=&type=&status=&page=&pageSize=&sort=` | `catalog.read` | Danh sách quản trị; `sort` ∈ `sortOrder`, `code`, `name`, `updatedAt` |
+| R1 | GET | `/catalog/products?q=&categoryId=&type=&status=&page=&pageSize=&sort=` | `catalog.read` | Danh sách quản trị; `sort` ∈ `sortOrder`, `code`, `name`, `updatedAt`, `createdAt` (hai khóa ngày xếp mới nhất trước). Mỗi món có `createdAt` và `updatedAt` |
 | R2 | GET | `/catalog/products/{productId}` | `catalog.read` | Chi tiết quản trị: size, tùy chọn, combo, giá hiện tại, trạng thái công thức, readiness |
 | R3 | POST | `/catalog/products` | `catalog.manage` | Tạo món `DRAFT`, có thể kèm bảng giá và công thức ban đầu |
 | R4 | PATCH | `/catalog/products/{productId}` | `catalog.manage` | Sửa thông tin |

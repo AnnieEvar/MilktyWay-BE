@@ -47,7 +47,7 @@ export function scopeBranchIds(principal: StaffPrincipal, requested?: string): s
 }
 
 export const estimatesOf = (settings: ReportSettings): Estimates => ({
-  cogsSource: "ESTIMATED_PERCENT",
+  cogsSource: "ACTUAL_OR_ESTIMATED",
   cogsPercent: settings.cogsPercent,
   taxPercent: settings.taxPercent,
 });

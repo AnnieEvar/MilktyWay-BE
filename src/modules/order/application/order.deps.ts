@@ -3,6 +3,7 @@ import type { AuthContext } from "../../../shared/application/auth-context.js";
 import { hasPermission, type Permission, type Principal } from "../../auth-users/index.js";
 import type { ShippingPolicy } from "../domain/totals.js";
 import type { OrderRepository, OrderUnitOfWork } from "./ports/order.repository.js";
+import type { InvoiceRepository } from "./ports/invoice.repository.js";
 import type { SalesPolicyReader } from "../../auth-users/index.js";
 
 export interface OrderSettings {
@@ -20,6 +21,8 @@ export interface OrderDeps {
   settings: OrderSettings;
   paymentAccess: { issue(kind: "order", id: string): string };
   salesPolicies?: SalesPolicyReader;
+  /** OR-3 invoices. */
+  invoices: InvoiceRepository;
 }
 
 export type StaffPrincipal = Extract<Principal, { kind: "STAFF" }>;

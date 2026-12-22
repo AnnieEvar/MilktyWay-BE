@@ -264,6 +264,25 @@ export interface CancelRequestSummaryRecord extends CancelRequestRecord {
   order: { id: string; code: string; status: OrderStatus; totalVnd: number; branchId: string };
 }
 
+/** FR-20 stock issue of a completed order (implemented by the inventory module). */
+export interface OrderConsumptionInput {
+  orderId: string;
+  orderCode: string;
+  branchId: string;
+  /** Business date of the order (YYYY-MM-DD): lots expiring on or before it are skipped. */
+  businessDate: string;
+  actorId: string;
+  /** Quantities in each item's base unit, at most 3 decimals. */
+  requirements: { inventoryItemId: string; quantity: string }[];
+}
+
+export interface OrderConsumptionResult {
+  issued: { inventoryItemId: string; lotId: string; quantity: string; unitCost: string }[];
+  shortages: { inventoryItemId: string; missing: string }[];
+  /** Σ quantity × unit cost of the issued lots, rounded to VND. */
+  costVnd: number;
+}
+
 export interface OrderRepository extends PromotionPricingRepository {
   findBranch(branchId: string): Promise<BranchRef | null>;
   findTerminal(terminalId: string): Promise<TerminalRef | null>;
@@ -316,6 +335,10 @@ export interface OrderRepository extends PromotionPricingRepository {
     at?: Date;
   }): Promise<void>;
   revokeEarnedPoints(orderId: string, at: Date): Promise<void>;
+  /** FR-20: issue the ingredients of a completed order from its branch stock (FEFO). */
+  consumeStock(input: OrderConsumptionInput): Promise<OrderConsumptionResult>;
+  /** Real cost of goods of a completed order, when every ingredient was issued. */
+  setCostOfGoods(orderId: string, costVnd: number): Promise<void>;
   cancelPendingPayments(orderId: string, at: Date): Promise<void>;
   /** Pending cancel requests of an order become REJECTED with a system note. */
   closePendingCancelRequests(orderId: string, note: string, at: Date): Promise<void>;

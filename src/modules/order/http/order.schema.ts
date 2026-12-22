@@ -205,3 +205,46 @@ export const progressSchema = z
     expectedStatus: status,
   })
   .strict();
+
+// --- OR-3 invoices (doc/modules/order/07-stock-and-invoices.md §4) ----------------------
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullish()
+    .transform((value) => (value ? value : null));
+export const issueInvoiceSchema = z
+  .object({
+    buyer: z
+      .object({
+        name: optionalText(200),
+        taxCode: z
+          .string()
+          .trim()
+          .regex(/^[0-9]{10}([0-9]{3})?$/)
+          .nullish()
+          .transform((value) => value ?? null),
+        address: optionalText(300),
+        email: z
+          .string()
+          .trim()
+          .max(254)
+          .pipe(z.email())
+          .nullish()
+          .transform((value) => value ?? null),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export const invoiceListQuerySchema = z
+  .object({
+    branchId: z.uuid().optional(),
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+    q: z.string().trim().max(60).optional(),
+    ...page,
+  })
+  .strict();

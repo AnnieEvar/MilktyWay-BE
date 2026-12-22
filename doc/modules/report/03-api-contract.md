@@ -21,7 +21,7 @@ Giống [OR §1](../order/03-api-contract.md):
   "cancelledCount": 6, "cancelledValueVnd": 270000, "cancelRatePercent": 4.5 }
 ```
 
-**`Estimates`**: `{ "cogsSource": "ESTIMATED_PERCENT", "cogsPercent": 40, "taxPercent": 20 }` (BR-R10).
+**`Estimates`**: `{ "cogsSource": "ACTUAL_OR_ESTIMATED", "cogsPercent": 40, "taxPercent": 20 }` (BR-R10).
 
 ## 2. Danh sách endpoint
 

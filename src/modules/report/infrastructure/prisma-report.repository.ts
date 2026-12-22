@@ -117,14 +117,17 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
       const key = KEY[group];
       const branch = splitByBranch ? Prisma.sql`o.branch_id::text` : Prisma.sql`NULL::text`;
       const shiftOnly = group === "shift" ? Prisma.sql`AND o.shift_id IS NOT NULL` : undefined;
-      const [completed, items, cancelled] = await Promise.all([
+      const [completed, items, cancelled, refunds] = await Promise.all([
         db.$queryRaw<Record<string, unknown>[]>`
           SELECT ${key} AS key, ${branch} AS branch_id, count(*)::int AS order_count,
                  sum(o.subtotal_vnd)::bigint AS gross,
                  sum(o.member_discount_vnd)::bigint AS member_discount,
                  sum(o.promotion_discount_vnd)::bigint AS promotion_discount,
                  sum(o.shipping_fee_vnd)::bigint AS shipping,
-                 sum(o.total_vnd)::bigint AS collected
+                 sum(o.total_vnd)::bigint AS collected,
+                 coalesce(sum(o.cost_of_goods_vnd), 0)::bigint AS actual_cogs,
+                 sum(CASE WHEN o.cost_of_goods_vnd IS NULL THEN 0 ELSE o.subtotal_vnd END)::bigint
+                   AS costed_gross
           FROM orders o WHERE ${orderScope(filter, "COMPLETED", shiftOnly)}
           GROUP BY 1, 2`,
         db.$queryRaw<Record<string, unknown>[]>`
@@ -139,6 +142,13 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
                  sum(o.subtotal_vnd)::bigint AS cancelled_value
           FROM orders o WHERE ${orderScope(filter, "CANCELLED", shiftOnly)}
           GROUP BY 1, 2`,
+        db.$queryRaw<Record<string, unknown>[]>`
+          SELECT ${key} AS key, ${branch} AS branch_id, sum(r.amount_vnd)::bigint AS refunded
+          FROM refunds r
+          JOIN payments p ON p.payment_id = r.payment_id
+          JOIN orders o ON o.order_id = p.order_id
+          WHERE ${orderScope(filter, "COMPLETED", shiftOnly)}
+          GROUP BY 1, 2`,
       ]);
       const rows = new Map<string, SalesRow>();
       const row = (r: Record<string, unknown>) => {
@@ -152,6 +162,9 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
             gross: 0,
             memberDiscount: 0,
             promotionDiscount: 0,
+            refunded: 0,
+            actualCogs: 0,
+            costedGross: 0,
             shipping: 0,
             collected: 0,
             items: 0,
@@ -171,6 +184,8 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
           promotionDiscount: num(r.promotion_discount),
           shipping: num(r.shipping),
           collected: num(r.collected),
+          actualCogs: num(r.actual_cogs),
+          costedGross: num(r.costed_gross),
         });
       for (const r of items) Object.assign(row(r), { items: num(r.items), drinks: num(r.drinks) });
       for (const r of cancelled)
@@ -178,6 +193,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
           cancelledCount: num(r.cancelled_count),
           cancelledValue: num(r.cancelled_value),
         });
+      for (const r of refunds) row(r).refunded = num(r.refunded);
       return [...rows.values()];
     },
     async cancelReasons(filter) {
@@ -378,11 +394,14 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
       const to = lastDayOfMonth(months[months.length - 1] as string);
       const branchSql = (column: Prisma.Sql) =>
         branchIds ? Prisma.sql`AND ${column} = ANY(${branchIds}::uuid[])` : Prisma.empty;
-      const [sales, expenses] = await Promise.all([
+      const [sales, expenses, refunds] = await Promise.all([
         db.$queryRaw<Record<string, unknown>[]>`
           SELECT o.branch_id::text AS branch_id, to_char(o.business_date, 'YYYY-MM') AS month,
                  count(*)::int AS n, sum(o.subtotal_vnd)::bigint AS gross,
-                 sum(o.member_discount_vnd + o.promotion_discount_vnd)::bigint AS discount
+                 sum(o.member_discount_vnd + o.promotion_discount_vnd)::bigint AS discount,
+                 coalesce(sum(o.cost_of_goods_vnd), 0)::bigint AS actual_cogs,
+                 sum(CASE WHEN o.cost_of_goods_vnd IS NULL THEN 0 ELSE o.subtotal_vnd END)::bigint
+                   AS costed_gross
           FROM orders o
           WHERE o.status = 'COMPLETED' AND o.business_date BETWEEN ${from}::date AND ${to}::date
             ${branchSql(Prisma.sql`o.branch_id`)}
@@ -394,13 +413,30 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
           WHERE e.status = 'APPROVED' AND e.expense_date BETWEEN ${from}::date AND ${to}::date
             ${branchSql(Prisma.sql`e.branch_id`)}
           GROUP BY 1, 2, 3`,
+        db.$queryRaw<Record<string, unknown>[]>`
+          SELECT o.branch_id::text AS branch_id, to_char(o.business_date, 'YYYY-MM') AS month,
+                 sum(r.amount_vnd)::bigint AS refunded
+          FROM refunds r
+          JOIN payments p ON p.payment_id = r.payment_id
+          JOIN orders o ON o.order_id = p.order_id
+          WHERE o.status = 'COMPLETED' AND o.business_date BETWEEN ${from}::date AND ${to}::date
+            ${branchSql(Prisma.sql`o.branch_id`)}
+          GROUP BY 1, 2`,
       ]);
       const cells = new Map<string, PlCell>();
       const cell = (branchId: string, month: string) => {
         const id = `${branchId}|${month}`;
         let current = cells.get(id);
         if (!current) {
-          current = { branchId, month, orderCount: 0, gross: 0, discount: 0, expenses: {} };
+          current = {
+            branchId,
+            month,
+            orderCount: 0,
+            gross: 0,
+            discount: 0,
+            refunded: 0,
+            expenses: {},
+          };
           cells.set(id, current);
         }
         return current;
@@ -410,11 +446,15 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
           orderCount: num(r.n),
           gross: num(r.gross),
           discount: num(r.discount),
+          actualCogs: num(r.actual_cogs),
+          costedGross: num(r.costed_gross),
         });
       for (const r of expenses)
         cell(String(r.branch_id), String(r.month)).expenses[r.category as ExpenseCategory] = num(
           r.amount,
         );
+      for (const r of refunds)
+        cell(String(r.branch_id), String(r.month)).refunded = num(r.refunded);
       return [...cells.values()];
     },
 

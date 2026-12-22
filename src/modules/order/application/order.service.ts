@@ -43,7 +43,8 @@ import {
   type StaffPrincipal,
 } from "./order.deps.js";
 import { redemptionDrafts } from "../../promotion/application/promotion-pricing.js";
-import { kitchenGuides } from "./kitchen-guide.js";
+import { kitchenGuides, orderRequirements } from "./kitchen-guide.js";
+import { createInvoiceService } from "./invoice.service.js";
 import {
   assertOrderable,
   memberOf,
@@ -389,6 +390,8 @@ export function createOrderService(deps: OrderDeps) {
   }
 
   return {
+    ...createInvoiceService(deps),
+
     // --- Q1 ---------------------------------------------------------------
     async quote(context: AuthContext | undefined, input: QuoteInput) {
       const principal = context ? await deps.identity.me(context) : null;
@@ -815,6 +818,20 @@ export function createOrderService(deps: OrderDeps) {
                 at: now,
                 ...(policy ? { expiresAt: loyaltyExpiresAt(now, policy.loyaltyRetention) } : {}),
               });
+          }
+          // FR-20: issue the ingredients from the branch stock in the same transaction.
+          if (target === "COMPLETED") {
+            const needs = await orderRequirements(repo, order, now);
+            const stock = await repo.consumeStock({
+              orderId: order.id,
+              orderCode: order.code,
+              branchId: order.branchId,
+              businessDate: businessDate(now),
+              actorId: principal.user.id,
+              requirements: needs.totals,
+            });
+            if (needs.complete && stock.issued.length > 0 && stock.shortages.length === 0)
+              await repo.setCostOfGoods(order.id, stock.costVnd);
           }
         },
       );
