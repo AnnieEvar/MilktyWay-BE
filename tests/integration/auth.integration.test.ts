@@ -17,7 +17,8 @@ const runtime = createPrismaClient(runtimeUrl, 10);
 const admin = createPrismaClient(adminUrl);
 const origin = "http://localhost:1800";
 const headers = { Origin: origin, "X-Requested-With": "MilktyWay" };
-const config = loadConfig({ NODE_ENV: "test", DATABASE_URL: runtimeUrl, ACCESS_TOKEN_SECRET: "a".repeat(64), OTP_HMAC_SECRET: "b".repeat(64), OTP_PROVIDER: "development" });
+const environment = { NODE_ENV: "test", DATABASE_URL: runtimeUrl, ACCESS_TOKEN_SECRET: "a".repeat(64), OTP_HMAC_SECRET: "b".repeat(64), OTP_PROVIDER: "development" };
+const config = loadConfig({ ...environment, OTP_FIXED_ENABLED: "false" });
 let now = new Date();
 const mailbox = new Map<string, { code: string; phone: string }>();
 let container: Awaited<ReturnType<typeof createContainer>>;
@@ -196,6 +197,66 @@ describe("authorization and atomic staff management", () => {
 });
 
 describe("customer OTP and membership", () => {
+  it("accepts a configured fixed OTP without SMS delivery and consumes its challenge", async () => {
+    const fixedConfig = loadConfig({ ...environment, OTP_PROVIDER: "webhook", OTP_FIXED_CODE: "012345" });
+    const fixedContainer = await createContainer(fixedConfig, runtime, { clock: () => now });
+    const fixedApp = createApp({
+      ...fixedContainer,
+      config: fixedConfig,
+      logger: pino({ enabled: false }),
+      ready: async () => undefined,
+    });
+
+    const response = await request(fixedApp)
+      .post("/api/v1/customers/otp/request").set(headers).send({ phone: "0900000041" }).expect(202);
+    expect(Object.keys(response.body.data).sort()).toEqual(["challengeId", "expiresIn"]);
+    const challengeId = String(response.body.data.challengeId);
+    await request(fixedApp).post("/api/v1/customers/otp/verify").set(headers)
+      .send({ challengeId, code: "999999" }).expect(401);
+    const verified = await request(fixedApp).post("/api/v1/customers/otp/verify").set(headers)
+      .send({ challengeId, code: "012345" }).expect(200);
+    expect(credentials(verified).sessionKind).toBe("CUSTOMER");
+    await request(fixedApp).post("/api/v1/customers/otp/verify").set(headers)
+      .send({ challengeId, code: "012345" }).expect(401);
+  });
+  it("allows unlimited OTP requests and verification attempts when configured", async () => {
+    const unlimitedConfig = loadConfig({
+      ...environment,
+      OTP_FIXED_CODE: "012345",
+      ALLOW_OTP_RATE_LIMITER: "true",
+    });
+    const unlimitedContainer = await createContainer(unlimitedConfig, runtime, { clock: () => now });
+    const unlimitedApp = createApp({
+      ...unlimitedContainer,
+      config: unlimitedConfig,
+      logger: pino({ enabled: false }),
+      ready: async () => undefined,
+    });
+
+    let challengeId = "";
+    for (let i = 0; i < 31; i += 1) {
+      const response = await request(unlimitedApp).post("/api/v1/customers/otp/request").set(headers)
+        .send({ phone: "0900000042" }).expect(202);
+      challengeId = String(response.body.data.challengeId);
+    }
+    // An already exhausted challenge remains verifiable while rate limiting is bypassed.
+    await admin.otpChallenge.update({ where: { id: challengeId }, data: { attempts: 5 } });
+    for (let i = 0; i < 31; i += 1) {
+      await request(unlimitedApp).post("/api/v1/customers/otp/verify").set(headers)
+        .send({ challengeId, code: "999999" }).expect(401);
+    }
+    await request(unlimitedApp).post("/api/v1/customers/otp/verify").set(headers)
+      .send({ challengeId, code: "012345" }).expect(200);
+    await request(unlimitedApp).post("/api/v1/customers/otp/verify").set(headers)
+      .send({ challengeId, code: "012345" }).expect(401);
+    expect(await admin.rateLimitBucket.count()).toBe(0);
+
+    const expiring = await request(unlimitedApp).post("/api/v1/customers/otp/request").set(headers)
+      .send({ phone: "0900000043" }).expect(202);
+    now = new Date(now.getTime() + 301_000);
+    await request(unlimitedApp).post("/api/v1/customers/otp/verify").set(headers)
+      .send({ challengeId: expiring.body.data.challengeId, code: "012345" }).expect(401);
+  });
   it("enforces one-time OTP, session-kind separation, and verified membership enrollment", async () => {
     const auth = await otpSession();
     await request(app).post("/api/v1/customers/otp/verify").set(headers).send({ challengeId: auth.challengeId, code: auth.code }).expect(401);

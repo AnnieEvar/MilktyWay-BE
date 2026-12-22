@@ -177,11 +177,16 @@ export function createPrismaAuthRepository(db: Database): AuthRepository {
     async failOtp(id) {
       await db.otpChallenge.update({ where: { id }, data: { attempts: { increment: 1 } } });
     },
-    async consumeOtp(id, now) {
+    async consumeOtp(id, now, enforceAttemptLimit = true) {
       return (
         (
           await db.otpChallenge.updateMany({
-            where: { id, consumedAt: null, expiresAt: { gt: now }, attempts: { lt: 5 } },
+            where: {
+              id,
+              consumedAt: null,
+              expiresAt: { gt: now },
+              ...(enforceAttemptLimit ? { attempts: { lt: 5 } } : {}),
+            },
             data: { consumedAt: now },
           })
         ).count === 1

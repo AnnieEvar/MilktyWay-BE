@@ -36,6 +36,7 @@ export function createAuthService(dependencies: {
   clock: () => Date;
 }) {
   const { repository, unitOfWork, passwords, tokens, otp, settings, clock } = dependencies;
+  const enforceOtpRateLimit = !settings.bypassOtpRateLimit;
   const after = (now: Date, seconds: number) => new Date(now.getTime() + seconds * 1000);
 
   async function limit(key: string, maximum: number, seconds: number) {
@@ -347,8 +348,10 @@ export function createAuthService(dependencies: {
       });
     },
     async requestOtp(phone: string) {
-      await limit(`otp-send-cooldown:${phone}`, 1, 60);
-      await limit(`otp-send-hour:${phone}`, 5, 3600);
+      if (enforceOtpRateLimit) {
+        await limit(`otp-send-cooldown:${phone}`, 1, 60);
+        await limit(`otp-send-hour:${phone}`, 5, 3600);
+      }
       const now = clock();
       const id = randomUUID();
       const code = tokens.otpCode();
@@ -370,7 +373,7 @@ export function createAuthService(dependencies: {
       try {
         await otp.deliver({ challengeId: id, phone, code, expiresAt });
       } catch {
-        await unitOfWork.run((repo) => repo.consumeOtp(id, clock()));
+        await unitOfWork.run((repo) => repo.consumeOtp(id, clock(), enforceOtpRateLimit));
         throw new AppError(
           503,
           "AUTH_OTP_DELIVERY_FAILED",
@@ -387,15 +390,15 @@ export function createAuthService(dependencies: {
           !challenge ||
           challenge.consumedAt ||
           challenge.expiresAt <= now ||
-          challenge.attempts >= 5 ||
+          (enforceOtpRateLimit && challenge.attempts >= 5) ||
           challenge.purpose !== "CUSTOMER_LOGIN"
         )
           return null;
         if (!tokens.equal(challenge.codeHash, tokens.hashOtp(challenge.id, input.code))) {
-          await repo.failOtp(challenge.id);
+          if (enforceOtpRateLimit) await repo.failOtp(challenge.id);
           return null;
         }
-        if (!(await repo.consumeOtp(challenge.id, now))) return null;
+        if (!(await repo.consumeOtp(challenge.id, now, enforceOtpRateLimit))) return null;
         const customer = await repo.verifyCustomerPhone(challenge.phone, now);
         return newSession(
           repo,

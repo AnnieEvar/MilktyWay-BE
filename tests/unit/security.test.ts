@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { SignJWT } from "jose";
 import { createPasswordHasher, createTokenGateway } from "../../src/modules/auth-users/infrastructure/security.js";
 import { loadConfig } from "../../src/config/env.js";
+import { createOtpGateway } from "../../src/modules/auth-users/infrastructure/otp.gateway.js";
 
 const accessSecret = "a".repeat(64);
 const tokens = createTokenGateway({ accessSecret, otpSecret: "b".repeat(64), issuer: "test-api" });
@@ -25,6 +26,50 @@ describe("token and credential adapters", () => {
     expect(await hasher.verify(hash, "A-real-password-123!")).toBe(true);
     expect(await hasher.verify(hash, "wrong")).toBe(false);
     expect(tokens.hashOtp("one", "123456")).not.toBe(tokens.hashOtp("two", "123456"));
+  });
+  it("defaults to fixed OTP, validates six-digit codes, and skips delivery", async () => {
+    const environment = {
+      DATABASE_URL: "postgresql://localhost/test",
+      ACCESS_TOKEN_SECRET: accessSecret,
+      OTP_HMAC_SECRET: "b".repeat(64),
+      OTP_PROVIDER: "webhook",
+    };
+    const config = loadConfig(environment);
+    expect(config.OTP_FIXED_ENABLED).toBe(true);
+    expect(config.ALLOW_OTP_RATE_LIMITER).toBe(false);
+    expect(loadConfig({ ...environment, ALLOW_OTP_RATE_LIMITER: "true" }).ALLOW_OTP_RATE_LIMITER).toBe(true);
+    expect(config.OTP_FIXED_CODE).toBe("123456");
+
+    const custom = loadConfig({ ...environment, OTP_FIXED_CODE: "012345" });
+    const fixedTokens = createTokenGateway({
+      accessSecret,
+      otpSecret: custom.OTP_HMAC_SECRET,
+      issuer: custom.JWT_ISSUER,
+      fixedOtpCode: custom.OTP_FIXED_CODE,
+    });
+    expect(fixedTokens.otpCode()).toBe("012345");
+    expect(fixedTokens.otpCode()).toBe("012345");
+    await expect(createOtpGateway(custom).deliver({
+      challengeId: randomUUID(),
+      phone: "0900000000",
+      code: fixedTokens.otpCode(),
+      expiresAt: new Date(),
+    })).resolves.toBeUndefined();
+
+    expect(() => loadConfig({ ...environment, OTP_FIXED_CODE: "12345" })).toThrow();
+    expect(() => loadConfig({ ...environment, OTP_FIXED_CODE: "12345x" })).toThrow();
+    expect(() => loadConfig({ ...environment, OTP_FIXED_ENABLED: "false" })).toThrow();
+    const production = {
+      ...environment,
+      NODE_ENV: "production",
+      COOKIE_SECURE: "true",
+      CORS_ORIGINS: "https://example.test",
+      OTP_WEBHOOK_URL: "https://sms.example.test",
+      OTP_WEBHOOK_TOKEN: "a".repeat(16),
+    };
+    expect(() => loadConfig(production)).toThrow();
+    expect(loadConfig({ ...production, OTP_FIXED_ENABLED: "false" }).OTP_FIXED_ENABLED).toBe(false);
+    expect(() => loadConfig({ ...production, OTP_FIXED_ENABLED: "false", ALLOW_OTP_RATE_LIMITER: "true" })).toThrow();
   });
   it("rejects unsafe production configuration and placeholder secrets", () => {
     const environment = { DATABASE_URL: "postgresql://localhost/test", ACCESS_TOKEN_SECRET: accessSecret, OTP_HMAC_SECRET: "b".repeat(64), OTP_PROVIDER: "development" };

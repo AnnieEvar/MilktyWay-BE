@@ -172,7 +172,7 @@ export const authOpenApi = {
           jsonSchema(z.object({ challengeId: uuid, expiresIn: z.number().int() })),
         ),
         description:
-          "OTP delivery uses the configured gateway. Development OTPs are written to the local mailbox; the API does not return the code.",
+          "Fixed OTP mode uses the code configured on the server without sending an SMS. Otherwise, OTP delivery uses the configured gateway (local mailbox or SMS webhook). The API does not return the code.",
       }),
     },
     "/api/v1/customers/otp/verify": {

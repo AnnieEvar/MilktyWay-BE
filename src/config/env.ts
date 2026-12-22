@@ -20,7 +20,10 @@ const schema = z.object({
   SESSION_IDLE_TTL_SECONDS: z.coerce.number().int().min(300).default(86400),
   COOKIE_SECURE: boolean.default(false),
   COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
-  OTP_PROVIDER: z.enum(["development", "webhook"]),
+  OTP_FIXED_ENABLED: boolean.default(true),
+  ALLOW_OTP_RATE_LIMITER: boolean.default(false),
+  OTP_FIXED_CODE: z.string().length(6).regex(/^[0-9]{6}$/).default("123456"),
+  OTP_PROVIDER: z.enum(["development", "webhook"]).default("development"),
   OTP_MAILBOX_DIR: z.string().default(".data/otp"),
   OTP_WEBHOOK_URL: z.string().default(""),
   OTP_WEBHOOK_TOKEN: z.string().default(""),
@@ -86,14 +89,18 @@ export function loadConfig(environment: NodeJS.ProcessEnv) {
     throw new Error("Configure independent random authentication secrets.");
   if (config.COOKIE_SAME_SITE === "none" && !config.COOKIE_SECURE)
     throw new Error("SameSite=None requires secure cookies.");
+  if (config.NODE_ENV === "production" && config.ALLOW_OTP_RATE_LIMITER)
+    throw new Error("ALLOW_OTP_RATE_LIMITER must be false in production.");
   if (
     config.NODE_ENV === "production" &&
     (!config.COOKIE_SECURE ||
+      config.OTP_FIXED_ENABLED ||
       config.OTP_PROVIDER !== "webhook" ||
       origins.some((o) => !o.startsWith("https://")))
   )
     throw new Error("Production requires HTTPS origins/cookies and real OTP delivery.");
   if (
+    !config.OTP_FIXED_ENABLED &&
     config.OTP_PROVIDER === "webhook" &&
     (!config.OTP_WEBHOOK_URL.startsWith("https://") || config.OTP_WEBHOOK_TOKEN.length < 16)
   )

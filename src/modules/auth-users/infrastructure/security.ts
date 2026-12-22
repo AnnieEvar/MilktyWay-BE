@@ -15,7 +15,12 @@ export async function createPasswordHasher(): Promise<PasswordHasher> {
   };
 }
 
-export function createTokenGateway(config: { accessSecret: string; otpSecret: string; issuer: string }): TokenGateway {
+export function createTokenGateway(config: {
+  accessSecret: string;
+  otpSecret: string;
+  issuer: string;
+  fixedOtpCode?: string | null;
+}): TokenGateway {
   const key = new TextEncoder().encode(config.accessSecret);
   return {
     async sign(context, now, ttlSeconds) {
@@ -38,7 +43,7 @@ export function createTokenGateway(config: { accessSecret: string; otpSecret: st
     },
     randomToken: () => randomBytes(32).toString("base64url"),
     hashToken: (token) => createHash("sha256").update(token).digest("hex"),
-    otpCode: () => String(randomInt(0, 1_000_000)).padStart(6, "0"),
+    otpCode: () => config.fixedOtpCode ?? String(randomInt(0, 1_000_000)).padStart(6, "0"),
     hashOtp: (id, code) => createHmac("sha256", config.otpSecret).update(`${id}:${code}`).digest("hex"),
     equal(left, right) {
       const a = Buffer.from(left); const b = Buffer.from(right);

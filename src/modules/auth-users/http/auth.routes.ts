@@ -23,6 +23,7 @@ export function createAuthRouter(service: AuthService, config: Config) {
     await service.limit(`http:${req.ip ?? "unknown"}:${req.path}`, 30, 60);
     next();
   };
+  const otpLimit = config.ALLOW_OTP_RATE_LIMITER ? [] : [publicLimit];
   router.use((_req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
@@ -37,8 +38,8 @@ export function createAuthRouter(service: AuthService, config: Config) {
   router.get("/users/creation-options", protect, controller.staffCreationOptions);
   router.patch("/users/:id/access", browserBoundary, protect, controller.access);
   router.post("/staff-assignments", browserBoundary, protect, controller.assignment);
-  router.post("/customers/otp/request", browserBoundary, publicLimit, controller.requestOtp);
-  router.post("/customers/otp/verify", browserBoundary, publicLimit, controller.verifyOtp);
+  router.post("/customers/otp/request", browserBoundary, ...otpLimit, controller.requestOtp);
+  router.post("/customers/otp/verify", browserBoundary, ...otpLimit, controller.verifyOtp);
   router.post("/customers/membership", browserBoundary, protect, controller.enroll);
   router.get("/customers/me", protect, controller.profile);
   router.patch("/customers/me", browserBoundary, protect, controller.updateProfile);
