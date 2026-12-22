@@ -32,6 +32,7 @@ import {
   type SalesChannel,
 } from "../domain/order.js";
 import { pointsEarned } from "../domain/totals.js";
+import { loyaltyExpiresAt } from "../../auth-users/index.js";
 import {
   assertOrderInScope,
   requireCustomer,
@@ -401,9 +402,10 @@ export function createOrderService(deps: OrderDeps) {
         member = await memberOf(
           repository,
           await repository.findCustomerByPhone(input.customerPhone),
+          now,
         );
       } else if (principal?.kind === "CUSTOMER" && input.channel === "ONLINE") {
-        member = await memberOf(repository, principal.customer);
+        member = await memberOf(repository, principal.customer, now);
       }
       return quoteView(
         await priceOrder(repository, {
@@ -444,7 +446,7 @@ export function createOrderService(deps: OrderDeps) {
           const customer = input.customerPhone
             ? await repo.findCustomerByPhone(input.customerPhone)
             : null;
-          const member = await memberOf(repo, customer);
+          const member = await memberOf(repo, customer, now);
           const quote = await priceOrder(repo, {
             branchId: branch.id,
             channel: input.channel,
@@ -555,7 +557,7 @@ export function createOrderService(deps: OrderDeps) {
               "Chi nhánh đang quá tải đơn online. Vui lòng chọn chi nhánh khác hoặc thử lại sau.",
             );
           const now = clock();
-          const member = await memberOf(repo, customer);
+          const member = await memberOf(repo, customer, now);
           const quote = await priceOrder(repo, {
             branchId: branch.id,
             channel: "ONLINE",
@@ -567,11 +569,17 @@ export function createOrderService(deps: OrderDeps) {
           });
           assertOrderable(quote, input.expectedTotalVnd);
           const prepaid = input.paymentMethod !== "COD" && quote.totals.totalVnd > 0;
+          const policy = await deps.salesPolicies?.sales();
+          const autoAccept = policy?.onlineAcceptance === "auto" && !prepaid;
           return repo.createOrder({
             ...(await nextCode(repo, branch, now)),
             branchId: branch.id,
             channel: "ONLINE",
-            status: prepaid ? "AWAITING_PAYMENT" : "PENDING_CONFIRMATION",
+            status: prepaid
+              ? "AWAITING_PAYMENT"
+              : autoAccept
+                ? "CONFIRMED"
+                : "PENDING_CONFIRMATION",
             paymentMethod: input.paymentMethod,
             paymentStatus: quote.totals.totalVnd === 0 ? "PAID" : "UNPAID",
             customerId: customer?.id ?? null,
@@ -592,13 +600,18 @@ export function createOrderService(deps: OrderDeps) {
             createdById: null,
             idempotencyKey,
             requestHash: hash,
-            confirmDueAt: prepaid
-              ? null
-              : new Date(now.getTime() + settings.confirmTimeoutMinutes * 60_000),
+            confirmDueAt:
+              prepaid || autoAccept
+                ? null
+                : new Date(
+                    now.getTime() +
+                      (policy?.confirmationTimeoutMinutes ?? settings.confirmTimeoutMinutes) *
+                        60_000,
+                  ),
             paymentDueAt: prepaid
               ? new Date(now.getTime() + settings.paymentTimeoutMinutes * 60_000)
               : null,
-            confirmedAt: null,
+            confirmedAt: autoAccept ? now : null,
             createdAt: now,
             items: itemsOf(quote, input.lines),
             event: {
@@ -790,9 +803,18 @@ export function createOrderService(deps: OrderDeps) {
           const paid = collectCod || order.paymentStatus === "PAID";
           if (target === "COMPLETED" && paid && order.customerId) {
             const customer = await repo.findCustomer(order.customerId);
-            const points = pointsEarned(order.totalVnd);
+            const policy = await deps.salesPolicies?.sales();
+            const points = policy
+              ? Math.floor(order.totalVnd / policy.loyaltySpendPerPointVnd)
+              : pointsEarned(order.totalVnd);
             if (customer?.joinedAt && points > 0)
-              await repo.earnPoints({ customerId: customer.id, orderId: order.id, points });
+              await repo.earnPoints({
+                customerId: customer.id,
+                orderId: order.id,
+                points,
+                at: now,
+                ...(policy ? { expiresAt: loyaltyExpiresAt(now, policy.loyaltyRetention) } : {}),
+              });
           }
         },
       );

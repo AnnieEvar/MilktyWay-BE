@@ -1,6 +1,10 @@
 import type { Config } from "../config/env.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
-import { createAuthService } from "../modules/auth-users/index.js";
+import { createAuthService, createOperationsService } from "../modules/auth-users/index.js";
+import { createPrismaOperationsUnitOfWork } from "../modules/auth-users/staff-operations/infrastructure/prisma-operations.repository.js";
+import { createPrismaSalesPolicyReader } from "../modules/auth-users/staff-operations/infrastructure/prisma-sales-policy.js";
+import { inventoryAlertCandidates } from "../modules/inventory/infrastructure/prisma-inventory-alerts.js";
+import { orderAlertCandidates } from "../modules/order/infrastructure/prisma-order-alerts.js";
 import {
   createPrismaAuthRepository,
   createPrismaAuthUnitOfWork,
@@ -71,7 +75,10 @@ export async function createContainer(
       idleTtlSeconds: config.SESSION_IDLE_TTL_SECONDS,
     },
   });
+  const salesDefaults = { confirmationTimeoutMinutes: config.ORDER_CONFIRM_TIMEOUT_MINUTES };
+  const salesPolicies = createPrismaSalesPolicyReader(prisma, salesDefaults);
   const branchService = createBranchService({
+    salesPolicies,
     repository: createPrismaBranchRepository(prisma),
     unitOfWork: createPrismaBranchUnitOfWork(prisma),
     identity: service,
@@ -96,6 +103,7 @@ export async function createContainer(
   });
   const paymentTokens = createPaymentTokens(config.ACCESS_TOKEN_SECRET);
   const paymentService = createPaymentService({
+    salesPolicies,
     unitOfWork: createPrismaPaymentUnitOfWork(prisma, createPrismaOrderRepository),
     identity: service,
     tokens: paymentTokens,
@@ -108,6 +116,7 @@ export async function createContainer(
     },
   });
   const orderService = createOrderService({
+    salesPolicies,
     repository: createPrismaOrderRepository(prisma),
     unitOfWork: createPrismaOrderUnitOfWork(prisma),
     identity: service,
@@ -145,7 +154,19 @@ export async function createContainer(
     unitOfWork: createPrismaInventoryUnitOfWork(prisma),
     clock: { now: overrides.clock ?? (() => new Date()) },
   });
+  const operationsService = createOperationsService({
+    identity: service,
+    unitOfWork: createPrismaOperationsUnitOfWork(prisma, { sales: salesDefaults }),
+    passwords,
+    clock: overrides.clock ?? (() => new Date()),
+    financialAlerts: () => reportServices.reports.breakEvenAlerts(),
+    alertCandidates: async (now) => [
+      ...(await inventoryAlertCandidates(prisma, now)),
+      ...(await orderAlertCandidates(prisma, now)),
+    ],
+  });
   return {
+    operationsService,
     service,
     branchService,
     catalogService,

@@ -163,7 +163,7 @@ beforeAll(async () => {
     catalogService,
     orderService: container.orderService,
     promotionService: container.promotionService, reportServices: container.reportServices,
-    inventoryService: container.inventoryService, paymentService: container.paymentService,
+    operationsService: container.operationsService, inventoryService: container.inventoryService, paymentService: container.paymentService,
     logger: pino({ enabled: false }),
     ready: async () => {},
   });
@@ -171,7 +171,7 @@ beforeAll(async () => {
     config,
     service: container.service,
     branchService: container.branchService,
-    inventoryService: container.inventoryService, paymentService: container.paymentService,
+    operationsService: container.operationsService, inventoryService: container.inventoryService, paymentService: container.paymentService,
     catalogService: createCatalogService({
       repository: createPrismaCatalogRepository(runtime),
       unitOfWork: createPrismaCatalogUnitOfWork(runtime),

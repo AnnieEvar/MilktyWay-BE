@@ -6,7 +6,12 @@ import helmet from "helmet";
 import { ZodError } from "zod";
 import type { Logger } from "pino";
 import type { Config } from "./config/env.js";
-import { createAuthRouter, type AuthService } from "./modules/auth-users/index.js";
+import {
+  createAuthRouter,
+  type AuthService,
+  createOperationsRouter,
+  type OperationsService,
+} from "./modules/auth-users/index.js";
 import { AppError } from "./shared/application/errors.js";
 import { createBranchRouter, type BranchService } from "./modules/branch/index.js";
 import { createCatalogRouter, type CatalogService } from "./modules/catalog/index.js";
@@ -30,6 +35,7 @@ export function createApp(deps: {
   promotionService: PromotionService;
   reportServices: ReportServices;
   inventoryService: InventoryService;
+  operationsService: OperationsService;
   paymentService: PaymentService;
   logger: Logger;
   ready: () => Promise<void>;
@@ -92,6 +98,7 @@ export function createApp(deps: {
   app.use("/api/v1", createPromotionRouter(deps.promotionService, service, config));
   app.use("/api/v1", createReportRouter(deps.reportServices, service, config));
   app.use("/api/v1", createInventoryRouter(deps.inventoryService, service, config));
+  app.use("/api/v1", createOperationsRouter(deps.operationsService, service, config));
   app.use("/api/v1", createPaymentRouter(deps.paymentService, service, config));
   app.use((_req, _res, next) => next(new AppError(404, "ROUTE_NOT_FOUND", "Route not found.")));
   const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, next) => {

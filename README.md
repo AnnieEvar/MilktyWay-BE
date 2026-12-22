@@ -10,6 +10,10 @@ Earlier business analysis documents are in `doc/`. Personal notes and progress t
 
 ADMIN accounts are provisioned internally. ADMIN can create branch managers, and assigned managers can create POS/inventory staff through `POST /api/v1/users`, atomically including their initial assignment. See [the AU creation guide](doc/modules/auth-users/README.md) for the role/scope rules and frontend integration details.
 
+## Staff operations and settings (P2.2)
+
+AU now provides editable staff profiles, password/session management, roster and approved shift replacement, persistent scoped notifications, and versioned general/sales/notification settings. Sales acceptance, loyalty and alert policies use the saved configuration. See [the P2.2 API and integration guide](doc/modules/auth-users/05-p2-2-staff-operations.md) for endpoints, permissions, runtime effects and frontend integration.
+
 ## Inventory module
 
 Inventory reference APIs (ingredients, default thresholds, and base-unit lookup) are documented in [doc/modules/inventory](doc/modules/inventory/README.md). The implementation follows the management FE forms; lot balances and stock workflows come in subsequent slices.

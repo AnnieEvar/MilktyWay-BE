@@ -163,9 +163,9 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
         where: { id: customerId },
         select: { id: true, phone: true, fullName: true, joinedAt: true },
       }),
-    async pointsBalance(customerId) {
+    async pointsBalance(customerId, now = new Date()) {
       const result = await db.loyaltyTransaction.aggregate({
-        where: { customerId },
+        where: { customerId, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
         _sum: { points: true },
       });
       return result._sum.points ?? 0;
@@ -339,9 +339,16 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
         },
       });
     },
-    async earnPoints({ customerId, orderId, points }) {
+    async earnPoints({ customerId, orderId, points, expiresAt, at }) {
       await db.loyaltyTransaction.create({
-        data: { customerId, orderId, type: "EARN", points },
+        data: {
+          customerId,
+          orderId,
+          type: "EARN",
+          points,
+          ...(expiresAt ? { expiresAt } : {}),
+          ...(at ? { createdAt: at } : {}),
+        },
       });
     },
     async revokeEarnedPoints(orderId, at) {
@@ -355,6 +362,7 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
             orderId,
             type: "REVOKE",
             points: -earned.points,
+            expiresAt: earned.expiresAt,
             note: "Full simulated refund",
             createdAt: at,
           },

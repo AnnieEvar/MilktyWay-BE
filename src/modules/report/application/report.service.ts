@@ -174,6 +174,33 @@ export function createReportService(deps: ReportDeps) {
   const service = {
     estimates,
 
+    // Internal projection for the notification worker; never registered as a public route.
+    async breakEvenAlerts() {
+      const today = todayOf(deps);
+      const month = monthOf(today);
+      const byBranch = await plCellsByBranch([month], null, today);
+      const branches = await repository.branches(null);
+      return branches
+        .filter(
+          (branch) =>
+            branch.isActive &&
+            branchFlags({
+              branchId: branch.id,
+              cells: byBranch.get(branch.id) ?? new Map(),
+              rangeMonths: [month],
+              today,
+              lowMarginMonths: deps.settings.lowMarginMonths,
+              estimates,
+            }).includes("LOW_MARGIN"),
+        )
+        .map((branch) => ({
+          branchId: branch.id,
+          code: branch.code,
+          month,
+          months: deps.settings.lowMarginMonths,
+        }));
+    },
+
     // --- R1 ---------------------------------------------------------------
     async dashboard(
       context: AuthContext,
