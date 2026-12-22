@@ -32,7 +32,7 @@ Chỉ số bán hàng chỉ tính trên **đơn ghi nhận**: `status = COMPLETE
 | Giảm khuyến mãi | `promotionDiscountVnd` | `Σ promotion_discount_vnd` |
 | Tổng giảm giá | `discountVnd` | hội viên + khuyến mãi. FE gọi là "Ưu đãi hội viên & voucher" hoặc "chi phí KM" |
 | Tỷ lệ giảm giá | `discountRatePercent` | `discount / gross × 100` |
-| **Doanh thu thuần** | `netSalesVnd` | `gross − discount` (không gồm phí giao) |
+| **Doanh thu thuần** | `netSalesVnd` | `gross − discount − refunded` (không gồm phí giao) |
 | Phí giao | `shippingFeeVnd` | `Σ shipping_fee_vnd` |
 | Tiền thu | `collectedVnd` | `Σ total_vnd` |
 | Số đơn = lượt khách | `orderCount` | Số đơn ghi nhận (RQ-03) |
@@ -41,11 +41,12 @@ Chỉ số bán hàng chỉ tính trên **đơn ghi nhận**: `status = COMPLETE
 | Ly trung bình / ngày | `drinksPerDay` | `drinkCount / số ngày của kỳ`, 1 chữ số thập phân |
 | Ly trung bình / đơn | `drinksPerOrder` | `drinkCount / orderCount`, 1 chữ số thập phân |
 | **AOV** | `averageOrderVnd` | `round(netSales / orderCount)`; 0 khi không có đơn |
-| Giá vốn ước tính | `estimatedCogsVnd` | `round(gross × COGS% / 100)` (D-R4) |
+| Giá vốn | `estimatedCogsVnd` | Giá vốn thật của đơn có `cost_of_goods_vnd` (OR-3) + `round(gross còn lại × COGS% / 100)` (D-R4) |
+| Phần giá vốn thật | `actualCogsVnd` | `Σ cost_of_goods_vnd` của nhóm |
 | **Lợi nhuận gộp ước tính** | `grossProfitVnd` | `netSales − estimatedCogs` |
 | Đơn hủy | `cancelledCount`, `cancelledValueVnd` | Đơn `CANCELLED` có `business_date` trong kỳ; giá trị = `Σ subtotal_vnd` |
 | Tỷ lệ hủy | `cancelRatePercent` | `cancelled / (orderCount + cancelled) × 100` |
-| Hoàn tiền | `refundedVnd` | Luôn 0 ở RP-1 (BR-R04) |
+| Hoàn tiền | `refundedVnd` | `Σ refunds.amount_vnd` của các đơn `COMPLETED` trong nhóm (BR-R04) |
 | Thay đổi so kỳ trước | `changePercent.{field}` | `(hiện tại − trước) / trước × 100`; `null` khi kỳ trước bằng 0 |
 
 Mọi tỷ lệ và phần trăm làm tròn 1 chữ số thập phân.
@@ -64,7 +65,8 @@ Khớp `BranchPlRow` của `ProfitLossPage`:
 | `opexUtils` | `expenses.utilitiesVnd` | `UTILITIES` |
 | (mới) | `expenses.otherVnd` | `MAINTENANCE` + `WASTE` + `SUPPLIES` |
 | `promoCost` | `promotionCostVnd` | `discountVnd` (hội viên + KM) |
-| `totalCost` | `totalCostVnd` | `cogs + Σ expenses + promotionCost` |
+| `refunded` | `refundedVnd` | Hoàn tiền trên đơn `COMPLETED` của ô (BR-R04) |
+| `totalCost` | `totalCostVnd` | `cogs + Σ expenses + promotionCost + refunded` |
 | `preTaxBalance` | `preTaxProfitVnd` | `gross − totalCost` (= `net − cogs − expenses`) |
 | `taxAmount` | `estimatedTaxVnd` | Tính cho **từng ô (chi nhánh, tháng)**: `round(preTax × TAX% / 100)` khi `preTax > 0`, ngược lại 0; dòng gộp nhiều ô là tổng thuế các ô (nên tab chi nhánh và tab xu hướng khớp nhau) |
 | `afterTaxProfit` | `afterTaxProfitVnd` | `preTax − tax` |
@@ -130,13 +132,13 @@ Chi phí vận hành (phiếu chi) không phân bổ cho từng chương trình.
 | BR-R01 | **Đơn ghi nhận.** Chỉ đơn `COMPLETED`, xếp vào `business_date` (D-R7) kể cả khi hoàn tất sau nửa đêm. Đơn hủy không vào doanh thu. |
 | BR-R02 | **Khoảng ngày.** `from`, `to` là ngày VN, tính cả hai đầu; `from ≤ to`; tối đa 366 ngày (`422 RP_RANGE_TOO_LONG`). Mặc định 30 ngày gần nhất. Dashboard nhận thêm `range`: `today` = hôm nay; `week` = từ thứ Hai tuần này tới hôm nay; `month` = từ ngày 1 tháng này tới hôm nay. |
 | BR-R03 | **Kỳ trước.** Cùng số ngày, kết thúc ngay trước `from`. Riêng `range=week`/`month` so với **cùng số ngày đầu** của tuần/tháng trước (ví dụ 1–18/12 so với 1–18/11); tháng trước không đủ ngày thì lấy tới cuối tháng đó (31/03 so với 01–28/02). |
-| BR-R04 | **Hoàn tiền (khi có PA).** Trừ khỏi doanh thu thuần theo ngày hoàn. RP-1 giữ field `refundedVnd = 0`. |
+| BR-R04 | **Hoàn tiền (PA).** Khoản hoàn của đơn `COMPLETED` trừ khỏi doanh thu thuần, xếp vào **`business_date` của đơn** (không theo ngày hoàn) để mọi cách nhóm — giờ, ca, kênh, chi nhánh — khớp nhau và khớp P&L. Đơn hoàn toàn phần khi chưa hoàn tất đã chuyển `CANCELLED` nên không vào doanh thu. Báo cáo món (R3) không trừ hoàn tiền vì khoản hoàn không gắn với dòng món. |
 | BR-R05 | **Nhóm theo thời gian.** `hour`: 0–23 theo giờ VN của `created_at`, đủ 24 dòng. `day`: mọi ngày trong kỳ. `week`: tuần ISO từ thứ Hai, khóa `2026-W51`. `month`: `2026-12`. `quarter`: `2026-Q4`. Nhóm không có đơn vẫn có dòng với số 0. `shift`: theo ca (chỉ đơn tại quầy/mang đi), kèm mã quầy, giờ mở/đóng. |
 | BR-R06 | **Món.** Gộp theo `product_id` (`product`), `variant_id` (`variant`, kèm size; FE đang hiển thị dạng này) hoặc `category_id` của món (`category`). Tên lấy từ ảnh chụp trên dòng đơn mới nhất trong kỳ. Xu hướng: so cùng khóa ở kỳ trước. |
 | BR-R07 | **Khuyến mãi.** Chỉ lượt `APPLIED` trên đơn ghi nhận; lượt trên đơn chưa kết thúc tính `pendingUses`. Ngân sách đã dùng lấy như PM (mọi lượt `APPLIED`, không lọc theo kỳ). Lọc `branchId` nghĩa là lượt dùng tại chi nhánh đó. |
 | BR-R08 | **Hội viên.** Theo 2.4. Hạng và điểm là giá trị **hiện tại**. Top khách mặc định 20, tối đa 100. |
 | BR-R09 | **Lãi/lỗ.** Kỳ là các tháng trọn `[fromMonth, toMonth]` (≤ 12). Doanh thu theo `business_date` của đơn; chi phí theo `expense_date` của phiếu **đã duyệt**. Tháng hiện tại tính tới hôm nay và có `partial: true`. |
-| BR-R10 | **Nguồn số liệu.** Response lãi/lỗ, hiệu quả KM và báo cáo bán hàng kèm `estimates: { cogsSource: "ESTIMATED_PERCENT", cogsPercent, taxPercent }`. Khi IN có giá vốn thật, `cogsSource` là `"INVENTORY"`. |
+| BR-R10 | **Nguồn số liệu.** Response lãi/lỗ, hiệu quả KM và báo cáo bán hàng kèm `estimates: { cogsSource: "ACTUAL_OR_ESTIMATED", cogsPercent, taxPercent }`: đơn đã trừ kho đủ khi hoàn tất dùng giá vốn thật theo lô, các đơn khác dùng `cogsPercent` (doc/modules/order/07-stock-and-invoices.md §3). |
 | BR-R11 | **Phạm vi chi nhánh.** ADMIN: mọi chi nhánh hoặc một chi nhánh. QLCN: chỉ chi nhánh được phân công; `branchId` khác thì `403`; bỏ trống là mọi chi nhánh của họ. |
 | BR-R12 | **CSV.** UTF-8 có BOM, phân cách dấu phẩy, xuống dòng CRLF; giá trị chứa dấu phẩy, ngoặc kép hoặc xuống dòng thì bọc ngoặc kép; tiền là số nguyên; tên cột tiếng Việt; ô bắt đầu bằng `=`, `+`, `-`, `@` thì thêm `'` (chống chèn công thức). Tên file `{report}_{from}_{to}_{yyyyMMddHHmm}.csv`; tối đa 50.000 dòng (`422 RP_EXPORT_TOO_LARGE`); header `X-Report-Generated-At`. |
 | BR-R13 | **Cờ chi nhánh.** `LOSS`: lợi nhuận sau thuế < 0 trong kỳ. `NO_EXPENSES`: có tháng trong kỳ (kể cả tháng đang chạy) không có phiếu chi đã duyệt; lợi nhuận khi đó bị thổi phồng. `LOW_MARGIN`: lợi nhuận sau thuế âm `REPORT_LOW_MARGIN_MONTHS` (mặc định 3) tháng trọn liên tiếp có phiếu chi, tính lùi từ tháng trước tháng hiện tại. `BELOW_BREAK_EVEN`: tháng hiện tại có mức đạt hòa vốn < tỷ lệ số ngày đã qua trong tháng. |

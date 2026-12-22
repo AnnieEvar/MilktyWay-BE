@@ -127,5 +127,33 @@ export function createOrderController(service: OrderService) {
         data: await service.rejectCancelRequest(context(res), param(req, "requestId"), input),
       });
     },
+    // --- OR-3 invoices ---------------------------------------------------------
+    async issueInvoice(req: Request, res: Response) {
+      const { buyer } = schemas.issueInvoiceSchema.parse(req.body ?? {});
+      const result = await service.issueInvoice(context(res), param(req, "orderId"), {
+        name: buyer?.name ?? null,
+        taxCode: buyer?.taxCode ?? null,
+        address: buyer?.address ?? null,
+        email: buyer?.email ?? null,
+      });
+      res.status(result.created ? 201 : 200).json({ data: result.invoice });
+    },
+    async orderInvoice(req: Request, res: Response) {
+      res.json({ data: await service.orderInvoice(context(res), param(req, "orderId")) });
+    },
+    async listInvoices(req: Request, res: Response) {
+      const query = schemas.invoiceListQuerySchema.parse(req.query);
+      const result = await service.listInvoices(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async getInvoice(req: Request, res: Response) {
+      const idOrCode = String(req.params.invoiceId ?? "").trim();
+      if (!idOrCode || idOrCode.length > 40)
+        throw orError(404, "RESOURCE_NOT_FOUND", "Resource not found.");
+      res.json({ data: await service.getInvoice(context(res), idOrCode) });
+    },
   };
 }

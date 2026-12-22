@@ -21,6 +21,7 @@ Tài liệu viết bằng tiếng Việt. Tên định danh, enum, đường d�
 | 4 | [04-seed-and-acceptance.md](04-seed-and-acceptance.md) | Dữ liệu seed, test nghiệm thu, việc FE phải sửa |
 | 5 | [05-implementation-plan.md](05-implementation-plan.md) | Thứ tự làm, định nghĩa hoàn thành, trạng thái |
 | 6 | [06-kiem-thu.md](06-kiem-thu.md) + [promotion.http](promotion.http) | Chạy test tự động, thử thủ công, kiểm tra cùng FE |
+| 7 | [07-members.md](07-members.md) | PM-2: danh sách hội viên, tra SĐT, đăng ký tại quầy, điểm và hạng của khách |
 
 ## 2. Nguồn đầu vào
 

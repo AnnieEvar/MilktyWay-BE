@@ -41,7 +41,14 @@ export function createOrderRouter(
     };
 
   router.use(
-    ["/orders", "/pos/orders", "/kitchen", "/customers/me/orders", "/order-cancel-requests"],
+    [
+      "/orders",
+      "/pos/orders",
+      "/kitchen",
+      "/customers/me/orders",
+      "/order-cancel-requests",
+      "/invoices",
+    ],
     (_req, res, next) => {
       res.set("Cache-Control", "no-store");
       next();
@@ -69,6 +76,10 @@ export function createOrderRouter(
   router.post("/orders/:orderId/reject", browserBoundary, protect, c.reject);
   router.post("/orders/:orderId/progress", browserBoundary, protect, c.progress);
   router.post("/orders/:orderId/cancel", browserBoundary, protect, c.cancel);
+  router.post("/orders/:orderId/invoice", browserBoundary, protect, c.issueInvoice);
+  router.get("/orders/:orderId/invoice", protect, c.orderInvoice);
+  router.get("/invoices", protect, c.listInvoices);
+  router.get("/invoices/:invoiceId", protect, c.getInvoice);
   router.get("/kitchen/queue", protect, c.kitchen);
   router.get("/order-cancel-requests", protect, c.cancelRequests);
   router.post(

@@ -52,6 +52,7 @@ model User {
   shiftRequests       StaffShiftChange[]  @relation("ShiftRequester")
   replacementRequests StaffShiftChange[]  @relation("ShiftReplacement")
   notifications       StaffNotification[]
+  issuedInvoices      Invoice[]           @relation("InvoiceIssuer")
 
   @@map("users")
 }
@@ -75,6 +76,8 @@ model Branch {
   menuLocks          BranchMenuLock[]
   orders             Order[]
   orderSequences     OrderSequence[]
+  invoices           Invoice[]
+  invoiceSequence    InvoiceSequence?
   promotionScopes    PromotionBranch[]
   orderPromotions    OrderPromotion[]
   expenses           Expense[]
@@ -1376,6 +1379,8 @@ model Order {
   promotionDiscountVnd Int                  @default(0) @map("promotion_discount_vnd")
   shippingFeeVnd       Int                  @default(0) @map("shipping_fee_vnd")
   totalVnd             Int                  @map("total_vnd")
+  /// Real cost of goods from the lots issued at completion (FR-20); null = estimated in reports.
+  costOfGoodsVnd       Int?                 @map("cost_of_goods_vnd")
   terminalId           String?              @map("terminal_id") @db.Uuid
   shiftId              String?              @map("shift_id") @db.Uuid
   createdById          String?              @map("created_by") @db.Uuid
@@ -1400,6 +1405,7 @@ model Order {
   payments             Payment[]
   loyaltyTransactions  LoyaltyTransaction[]
   promotions           OrderPromotion[]
+  invoice              Invoice?
 
   @@index([branchId, status, createdAt])
   @@index([customerId, createdAt])
@@ -1750,4 +1756,36 @@ model ExpenseSequence {
   branch    Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
 
   @@map("expense_sequences")
+}
+
+// OR-3 (doc/modules/order/07-stock-and-invoices.md §4): one invoice per paid order.
+model Invoice {
+  id             String   @id @default(uuid()) @map("invoice_id") @db.Uuid
+  code           String   @unique
+  orderId        String   @unique @map("order_id") @db.Uuid
+  branchId       String   @map("branch_id") @db.Uuid
+  issuedAt       DateTime @map("issued_at") @db.Timestamptz(3)
+  issuedById     String   @map("issued_by") @db.Uuid
+  buyerName      String?  @map("buyer_name")
+  buyerTaxCode   String?  @map("buyer_tax_code")
+  buyerAddress   String?  @map("buyer_address")
+  buyerEmail     String?  @map("buyer_email")
+  subtotalVnd    Int      @map("subtotal_vnd")
+  discountVnd    Int      @map("discount_vnd")
+  shippingFeeVnd Int      @map("shipping_fee_vnd")
+  totalVnd       Int      @map("total_vnd")
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  branch         Branch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  issuedBy       User     @relation("InvoiceIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+
+  @@index([branchId, issuedAt])
+  @@map("invoices")
+}
+
+model InvoiceSequence {
+  branchId  String @id @map("branch_id") @db.Uuid
+  lastValue Int    @map("last_value")
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@map("invoice_sequences")
 }

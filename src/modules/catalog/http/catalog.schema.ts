@@ -177,7 +177,7 @@ export const productListSchema = z
     categoryId: z.uuid().optional(),
     type: productType.optional(),
     status: productStatus.optional(),
-    sort: z.enum(["sortOrder", "code", "name", "updatedAt"]).default("sortOrder"),
+    sort: z.enum(["sortOrder", "code", "name", "updatedAt", "createdAt"]).default("sortOrder"),
   })
   .strict();
 

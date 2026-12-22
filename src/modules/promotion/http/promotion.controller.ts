@@ -56,6 +56,50 @@ export function createPromotionController(service: PromotionService) {
         meta: { page: query.page, pageSize: query.pageSize, total: result.total },
       });
     },
+    // --- PM-2 members ---------------------------------------------------------
+    async listMembers(req: Request, res: Response) {
+      const query = schemas.memberListQuerySchema.parse(req.query);
+      const result = await service.listMembers(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async lookupMember(req: Request, res: Response) {
+      const { phone } = schemas.memberLookupQuerySchema.parse(req.query);
+      res.json({ data: await service.lookupByPhone(context(res), phone) });
+    },
+    async getMember(req: Request, res: Response) {
+      const memberId = schemas.memberIdSchema.parse(req.params.customerId);
+      res.json({ data: await service.getMember(context(res), memberId) });
+    },
+    async memberTransactions(req: Request, res: Response) {
+      const memberId = schemas.memberIdSchema.parse(req.params.customerId);
+      const query = schemas.loyaltyPageQuerySchema.parse(req.query);
+      const result = await service.memberTransactions(context(res), memberId, query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async enrollMember(req: Request, res: Response) {
+      const body = schemas.enrollMemberSchema.parse(req.body);
+      const input = { phone: body.phone, fullName: body.fullName, email: body.email };
+      const result = await service.enrollMember(context(res), input);
+      res.status(result.created ? 201 : 200).json({ data: result.member });
+    },
+    async myLoyalty(_req: Request, res: Response) {
+      res.json({ data: await service.myLoyalty(context(res)) });
+    },
+    async myLoyaltyTransactions(req: Request, res: Response) {
+      const query = schemas.loyaltyPageQuerySchema.parse(req.query);
+      const result = await service.myTransactions(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+
     async available(req: Request, res: Response) {
       const query = schemas.availableQuerySchema.parse(req.query);
       res.json({ data: await service.availablePromotions(res.locals.auth, query) });

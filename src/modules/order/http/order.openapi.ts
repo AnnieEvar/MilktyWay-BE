@@ -272,6 +272,34 @@ const cancelRequest = z.object({
 });
 
 /** Quote lines are the catalog's priced lines (CA PriceQuote.lines). */
+const invoice = z.object({
+  id: uuid,
+  code: z.string().describe("HD-{branch code}-{000001}, numbered per branch."),
+  orderId: uuid,
+  orderCode: z.string(),
+  branch: branchRef.extend({ address: z.string(), phone: z.string().nullable() }),
+  issuedAt: date,
+  issuedBy: z.object({ id: uuid, fullName: z.string() }),
+  buyer: z.object({
+    name: z.string().nullable(),
+    taxCode: z.string().nullable(),
+    address: z.string().nullable(),
+    email: z.string().nullable(),
+  }),
+  customer: z.object({
+    name: z.string().nullable(),
+    phone: z.string().nullable(),
+    tier: tier.nullable(),
+  }),
+  subtotalVnd: vnd,
+  discountVnd: vnd.describe("Member + promotion discounts, as at issue."),
+  shippingFeeVnd: vnd,
+  totalVnd: vnd,
+  refundedVnd: vnd.describe("Live: refunds of the order's payments (PA)."),
+  netTotalVnd: vnd,
+  paymentStatus: orderPaymentStatus,
+});
+
 const orderQuote: ApiSchema = (() => {
   const schema = jsonSchema(
     z.object({
@@ -350,6 +378,8 @@ export const orderOpenApi = {
     KitchenCard: jsonSchema(kitchenCard),
     OrderCounts: jsonSchema(counts),
     OrderCancelRequest: jsonSchema(cancelRequest),
+    Invoice: jsonSchema(invoice),
+    InvoiceDetail: jsonSchema(invoice.extend({ order: staffOrder })),
   },
   paths: {
     // --- Public / customer (Q1, C1–C4) ---------------------------------------------
@@ -492,6 +522,7 @@ export const orderOpenApi = {
         description: [
           "orders.kitchen. START: CONFIRMED→PREPARING; READY: PREPARING→READY; COMPLETE: READY→COMPLETED (counter/takeaway) or DELIVERING→COMPLETED (online); DISPATCH: READY→DELIVERING (online).",
           "Completing a COD order records the cash payment (in the actor's open shift, if any). A completed, paid order of a member earns floor(total/10.000) points once.",
+          "COMPLETE also issues the ingredients of the approved recipes from the branch warehouses, FEFO (OR-3). Missing stock never blocks: it opens an URGENT inventory shortage. The real cost of goods is stored when every ingredient was issued.",
           "409 OR_STATUS_CHANGED, 409 OR_INVALID_TRANSITION.",
         ].join("\n\n"),
       }),
@@ -540,6 +571,47 @@ export const orderOpenApi = {
         response: data("Order"),
         description:
           "orders.cancel. The order becomes CANCELLED with CUSTOMER_REQUEST (payments as in S7). 409 OR_CANCEL_NOT_ALLOWED once preparation started; 409 OR_INVALID_STATE if the request is no longer PENDING.",
+      }),
+    },
+    "/api/v1/orders/{orderId}/invoice": {
+      post: write("issueInvoice", "Issue the invoice of a paid order (I1)", {
+        parameters: ORDER,
+        body: schemas.issueInvoiceSchema,
+        status: 201,
+        response: data("Invoice"),
+        description: [
+          "invoices.issue (ADMIN, BRANCH_MANAGER, POS_STAFF in scope). One invoice per order: a second call returns the same invoice with 200 and ignores the body.",
+          "The order must not be CANCELLED and its payment must be PAID, PARTIALLY_REFUNDED or REFUNDED (409 OR_NOT_INVOICEABLE). buyer is optional (VAT invoice details); taxCode has 10 or 13 digits. Amounts are a snapshot of the order; no VAT is computed.",
+        ].join("\n\n"),
+      }),
+      get: orderOperation("getOrderInvoice", "The invoice of an order (I4)", {
+        parameters: ORDER,
+        response: data("Invoice"),
+        description: "orders.read in scope. 404 when the order has no invoice yet.",
+      }),
+    },
+    "/api/v1/invoices": {
+      get: orderOperation("listInvoices", "List invoices (I2)", {
+        query: schemas.invoiceListQuerySchema,
+        response: page("Invoice"),
+        description:
+          "orders.read; branch staff see their branches. from/to are Vietnam dates of issue. q matches the invoice or order code, buyer name or phone. Newest first.",
+      }),
+    },
+    "/api/v1/invoices/{invoiceId}": {
+      get: orderOperation("getInvoice", "Get an invoice with its order, for printing (I3)", {
+        parameters: [
+          {
+            name: "invoiceId",
+            in: "path",
+            required: true,
+            description: "Invoice id or code (HD-…).",
+            schema: { type: "string" },
+          },
+        ],
+        response: data("InvoiceDetail"),
+        description:
+          "orders.read in scope. Includes the full order (lines, options, payments, timeline) for the K80/K57 bill.",
       }),
     },
     "/api/v1/order-cancel-requests/{requestId}/reject": {

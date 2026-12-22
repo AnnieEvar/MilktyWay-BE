@@ -92,6 +92,53 @@ const available = z.object({
   oncePerMember: z.boolean(),
 });
 
+// --- PM-2 members ---------------------------------------------------------------------
+
+const tier = z.enum(["BRONZE", "SILVER", "GOLD", "VIP"]);
+const benefit = z.object({ flatDiscountVnd: vnd, discountPercent: z.number().int() });
+const member = z.object({
+  id: uuid,
+  phone: z.string(),
+  fullName: z.string().nullable(),
+  email: z.string().nullable(),
+  isMember: z.boolean(),
+  joinedAt: date.nullable(),
+  tier: tier.nullable().describe("From the points balance; null for a non-member."),
+  points: z.number().int().describe("Balance without expired points."),
+  completedOrders: z.number().int(),
+  spending12MonthsVnd: vnd.describe(
+    "Σ totalVnd of COMPLETED orders in the last 365 business days.",
+  ),
+  lastOrderAt: date.nullable(),
+});
+const loyaltyStatus = z.object({
+  points: z.number().int(),
+  tier,
+  nextTier: z
+    .object({ tier, minPoints: z.number().int(), pointsNeeded: z.number().int() })
+    .nullable()
+    .describe("null at VIP."),
+  progressPercent: z.number().int().describe("0–100 through the current tier; 100 at VIP."),
+  benefit,
+});
+const tierRow = z.object({
+  tier,
+  minPoints: z.number().int(),
+  maxPoints: z.number().int().nullable(),
+  flatDiscountVnd: vnd,
+  discountPercent: z.number().int(),
+});
+const loyaltyEntry = z.object({
+  id: uuid,
+  type: z.enum(["EARN", "REVOKE", "REDEEM", "ADJUST"]),
+  points: z.number().int().describe("Negative for REVOKE."),
+  balanceAfter: z.number().int().describe("Running sum up to this entry; expiry not applied."),
+  note: z.string(),
+  expiresAt: date.nullable(),
+  createdAt: date,
+  order: z.object({ id: uuid, code: z.string(), totalVnd: vnd }).nullable(),
+});
+
 // --- Operations ---------------------------------------------------------------------
 
 const pmOperation = operation.bind(undefined, "PM - Promotions");
@@ -102,6 +149,12 @@ const ID = [
   { name: "promotionId", in: "path", required: true, schema: { type: "string", format: "uuid" } },
 ];
 const one = dataResponse(schemaRef("Promotion"));
+const memberOperation = operation.bind(undefined, "PM - Members");
+const memberWrite = (id: string, summary: string, options: Options = {}) =>
+  memberOperation(id, summary, { browser: true, ...options });
+const CUSTOMER = [
+  { name: "customerId", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+];
 const LOCK = "Send the lockVersion read last; 409 PM_VERSION_CONFLICT (details.current) otherwise.";
 
 export const promotionOpenApi = {
@@ -109,6 +162,20 @@ export const promotionOpenApi = {
     Promotion: jsonSchema(promotion),
     PromotionRedemption: jsonSchema(redemption),
     AvailablePromotion: jsonSchema(available),
+    Member: jsonSchema(member),
+    MemberDetail: jsonSchema(member.extend({ loyalty: loyaltyStatus })),
+    MemberLookup: jsonSchema(
+      z.object({
+        id: uuid,
+        phone: z.string(),
+        fullName: z.string().nullable(),
+        tier,
+        points: z.number().int(),
+        benefit,
+      }),
+    ),
+    MyLoyalty: jsonSchema(loyaltyStatus.extend({ tiers: z.array(tierRow), asOf: date })),
+    LoyaltyTransaction: jsonSchema(loyaltyEntry),
   },
   paths: {
     "/api/v1/promotions": {
@@ -188,6 +255,61 @@ export const promotionOpenApi = {
         description:
           "promotions.manage. ACTIVE → ENDED, final. Orders already placed keep their discount. " +
           LOCK,
+      }),
+    },
+    "/api/v1/customers": {
+      get: memberOperation("listMembers", "List members (M1)", {
+        query: schemas.memberListQuerySchema,
+        response: dataResponse(schemaRef("Member"), true),
+        description:
+          "members.read (ADMIN). Enrolled customers only. q matches phone, name or email. tier filters on the points balance (expired points excluded).",
+      }),
+      post: memberWrite("enrollMember", "Enrol a member at the store (M5)", {
+        body: schemas.enrollMemberSchema,
+        status: 201,
+        response: dataResponse(schemaRef("Member")),
+        description: [
+          "members.enroll (ADMIN, BRANCH_MANAGER, POS_STAFF). consent must be true: the staff member confirms the customer agreed in person.",
+          "Creates the customer (201), or enrols an existing non-member customer such as an online guest (200). 409 PM_ALREADY_MEMBER when the phone is already a member. Audited.",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/customers/lookup": {
+      get: memberOperation("lookupMember", "Find a member by phone at the POS (M2)", {
+        query: schemas.memberLookupQuerySchema,
+        response: dataResponse(schemaRef("MemberLookup")),
+        description:
+          "members.lookup (ADMIN, BRANCH_MANAGER, POS_STAFF). 404 PM_MEMBER_NOT_FOUND for an unknown phone or a non-member. The cart discount still comes from POST /orders/quote.",
+      }),
+    },
+    "/api/v1/customers/{customerId}": {
+      get: memberOperation("getMember", "Get a member (M3)", {
+        parameters: CUSTOMER,
+        response: dataResponse(schemaRef("MemberDetail")),
+        description: "members.read (ADMIN). 404 PM_MEMBER_NOT_FOUND for a non-member.",
+      }),
+    },
+    "/api/v1/customers/{customerId}/loyalty-transactions": {
+      get: memberOperation("listMemberLoyaltyTransactions", "Points history of a member (M4)", {
+        parameters: CUSTOMER,
+        query: schemas.loyaltyPageQuerySchema,
+        response: dataResponse(schemaRef("LoyaltyTransaction"), true),
+        description: "members.read (ADMIN). Newest first.",
+      }),
+    },
+    "/api/v1/customers/me/loyalty": {
+      get: memberOperation("getMyLoyalty", "My points and tier (M6)", {
+        response: dataResponse(schemaRef("MyLoyalty")),
+        description:
+          "Customer session of a member; 403 PM_NOT_MEMBER before enrolment. tiers lists every tier from the lowest.",
+      }),
+    },
+    "/api/v1/customers/me/loyalty/transactions": {
+      get: memberOperation("listMyLoyaltyTransactions", "My points history (M7)", {
+        query: schemas.loyaltyPageQuerySchema,
+        response: dataResponse(schemaRef("LoyaltyTransaction"), true),
+        description:
+          "Customer session of a member; 403 PM_NOT_MEMBER before enrolment. Newest first.",
       }),
     },
     "/api/v1/promotions/{promotionId}/redemptions": {

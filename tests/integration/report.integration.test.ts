@@ -742,7 +742,7 @@ describe("RP expenses and profit/loss", () => {
     });
     expect(rpa.rows[0].flags).toContain("LOSS");
     expect(rpa.estimates).toEqual({
-      cogsSource: "ESTIMATED_PERCENT",
+      cogsSource: "ACTUAL_OR_ESTIMATED",
       cogsPercent: 40,
       taxPercent: 20,
     });
@@ -773,6 +773,50 @@ describe("RP expenses and profit/loss", () => {
         afterTaxProfitVnd: 29600,
       }),
     ]);
+  });
+
+  it("AT-RP-29 subtracts refunds on completed orders from net sales and profit", async () => {
+    // October is outside every other fixture range, so this order affects only this test.
+    const orderId = await order({
+      key: "O90",
+      branchId: branch.A,
+      date: "2026-10-20",
+      time: "10:00",
+      channel: "ONLINE",
+      status: "COMPLETED",
+      lines: [{ sku: "TS01-M", quantity: 2, discount: 0 }],
+    });
+    const total = 2 * (variants["TS01-M"]?.price ?? 0);
+    const payment = await db.payment.create({
+      data: { orderId, method: "COD", status: "SUCCEEDED", amountVnd: total },
+    });
+    await db.refund.create({
+      data: {
+        paymentId: payment.id,
+        amountVnd: 10_000,
+        reason: "Khách trả một ly",
+        approvedById: user.mgrA,
+        idempotencyKey: `rp-refund-${randomUUID()}`,
+      },
+    });
+    const range = `from=2026-10-20&to=2026-10-20&branchId=${branch.A}`;
+    const sales = (await get(`/reports/sales?${range}`)).data;
+    expect(sales.totals).toMatchObject({
+      orderCount: 1,
+      grossSalesVnd: total,
+      refundedVnd: 10_000,
+      netSalesVnd: total - 10_000,
+    });
+    const byChannel = (await get(`/reports/sales?${range}&groupBy=channel`)).data.rows;
+    expect(rowOf(byChannel, "ONLINE")).toMatchObject({ refundedVnd: 10_000 });
+    const pl = (
+      await get(`/reports/profit-loss?fromMonth=2026-10&toMonth=2026-10&branchId=${branch.A}`)
+    ).data;
+    expect(pl.rows[0]).toMatchObject({
+      grossSalesVnd: total,
+      refundedVnd: 10_000,
+      preTaxProfitVnd: total - Math.round((total * 40) / 100) - 10_000,
+    });
   });
 
   it("AT-RP-24 drops a voided voucher from profit and loss", async () => {

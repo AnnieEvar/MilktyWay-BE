@@ -1,5 +1,5 @@
 /** Profit and loss by (branch, month) cell, branch flags (01 §2.2, BR-R09, BR-R13). Pure. */
-import { estimatedCogs, round1, type Estimates } from "./metrics.js";
+import { costOfGoods, round1, type Estimates } from "./metrics.js";
 import { dayCount, lastDayOfMonth, monthOf } from "./period.js";
 
 export const expenseCategories = [
@@ -20,6 +20,11 @@ export interface PlCell {
   gross: number;
   /** Member + promotion discounts. */
   discount: number;
+  /** Refunds (PA) on the cell's completed orders. */
+  refunded: number;
+  /** OR-3 real cost of goods and the gross sales it covers (0 when none). */
+  actualCogs?: number;
+  costedGross?: number;
   expenses: Partial<Record<ExpenseCategory, number>>;
 }
 
@@ -29,19 +34,20 @@ export const emptyCell = (branchId: string, month: string): PlCell => ({
   orderCount: 0,
   gross: 0,
   discount: 0,
+  refunded: 0,
   expenses: {},
 });
 
 const expenseTotal = (cell: PlCell) =>
   Object.values(cell.expenses).reduce((sum, value) => sum + (value ?? 0), 0);
 
+const cellCogs = (cell: PlCell, estimates: Estimates) =>
+  costOfGoods(cell.gross, cell.actualCogs ?? 0, cell.costedGross ?? 0, estimates.cogsPercent);
+
 /** Tax is estimated per cell, then summed, so every grouping adds up the same (01 §2.2). */
 function cellTax(cell: PlCell, estimates: Estimates) {
   const preTax =
-    cell.gross -
-    estimatedCogs(cell.gross, estimates.cogsPercent) -
-    expenseTotal(cell) -
-    cell.discount;
+    cell.gross - cellCogs(cell, estimates) - expenseTotal(cell) - cell.discount - cell.refunded;
   return preTax > 0 ? Math.round((preTax * estimates.taxPercent) / 100) : 0;
 }
 
@@ -52,7 +58,7 @@ export function plFigures(cells: readonly PlCell[], estimates: Estimates) {
   const category = (...names: ExpenseCategory[]) =>
     sum((cell) => names.reduce((total, name) => total + (cell.expenses[name] ?? 0), 0));
   const gross = sum((cell) => cell.gross);
-  const cogs = sum((cell) => estimatedCogs(cell.gross, estimates.cogsPercent));
+  const cogs = sum((cell) => cellCogs(cell, estimates));
   const expenses = {
     rentVnd: category("RENT"),
     payrollVnd: category("PAYROLL"),
@@ -61,7 +67,8 @@ export function plFigures(cells: readonly PlCell[], estimates: Estimates) {
     totalVnd: sum(expenseTotal),
   };
   const promotionCost = sum((cell) => cell.discount);
-  const totalCost = cogs + expenses.totalVnd + promotionCost;
+  const refunded = sum((cell) => cell.refunded);
+  const totalCost = cogs + expenses.totalVnd + promotionCost + refunded;
   const preTax = gross - totalCost;
   const tax = sum((cell) => cellTax(cell, estimates));
   const afterTax = preTax - tax;
@@ -76,6 +83,7 @@ export function plFigures(cells: readonly PlCell[], estimates: Estimates) {
     estimatedCogsVnd: cogs,
     expenses,
     promotionCostVnd: promotionCost,
+    refundedVnd: refunded,
     totalCostVnd: totalCost,
     preTaxProfitVnd: preTax,
     estimatedTaxVnd: tax,

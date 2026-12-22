@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { AppError, notFound } from "../../../shared/application/errors.js";
 import { createPrismaCatalogRepository } from "../../catalog/infrastructure/prisma-catalog.repository.js";
 import { createPrismaPromotionRepository } from "../../promotion/infrastructure/prisma-promotion.repository.js";
+import { consumeStockForOrder } from "../../inventory/infrastructure/order-consumption.js";
 import { dateOnly } from "../domain/identity.js";
 import type { OrderStatus } from "../domain/order.js";
 import type {
@@ -350,6 +351,10 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
           ...(at ? { createdAt: at } : {}),
         },
       });
+    },
+    consumeStock: (input) => consumeStockForOrder(db, input),
+    async setCostOfGoods(orderId, costVnd) {
+      await db.order.update({ where: { id: orderId }, data: { costOfGoodsVnd: costVnd } });
     },
     async revokeEarnedPoints(orderId, at) {
       const earned = await db.loyaltyTransaction.findFirst({ where: { orderId, type: "EARN" } });

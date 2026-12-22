@@ -324,7 +324,7 @@ export function createReportService(deps: ReportDeps) {
               .map((r) => ({
                 branchId: r.branchId,
                 orderCount: r.orderCount,
-                netSalesVnd: r.gross - r.memberDiscount - r.promotionDiscount,
+                netSalesVnd: r.gross - r.memberDiscount - r.promotionDiscount - r.refunded,
                 drinkCount: r.drinks,
               }));
           return row;

@@ -98,6 +98,7 @@ const productBase = {
   featuredRank: z.number().int().nullable(),
   sortOrder: z.number().int(),
   lockVersion: z.number().int(),
+  createdAt: date,
   updatedAt: date,
 };
 
@@ -120,7 +121,6 @@ const productDetail = z.object({
   ...productBase,
   description: z.string(),
   imageKey: z.string().nullable(),
-  createdAt: date,
   variants: z.array(
     z.object({
       id: uuid,

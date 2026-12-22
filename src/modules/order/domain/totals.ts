@@ -2,7 +2,7 @@
 import type { MemberTier, SalesChannel } from "./order.js";
 
 /** Tier thresholds on the points balance, highest first (BR-06, D-O5). */
-const TIER_THRESHOLDS: readonly { tier: MemberTier; minPoints: number }[] = [
+export const TIER_THRESHOLDS: readonly { tier: MemberTier; minPoints: number }[] = [
   { tier: "VIP", minPoints: 1000 },
   { tier: "GOLD", minPoints: 500 },
   { tier: "SILVER", minPoints: 200 },

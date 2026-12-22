@@ -25,11 +25,18 @@ describe("Scalar API documentation", () => {
     expect(new Set(operationIds).size).toBe(operationIds.length);
   });
 
-  it("documents the 17 order endpoints with idempotency keys on order creation", () => {
+  it("documents the 21 order endpoints with idempotency keys on order creation", () => {
     const orderOperations = Object.values(openApiDocument.paths).flatMap((path) =>
       Object.values(path).filter((operation) => operation.tags?.includes("OR - Orders")),
     );
-    expect(orderOperations).toHaveLength(17);
+    // 17 order operations + 4 invoice operations (OR-3).
+    expect(orderOperations).toHaveLength(21);
+    expect(openApiDocument.paths["/api/v1/invoices/{invoiceId}"].get.operationId).toBe(
+      "getInvoice",
+    );
+    expect(openApiDocument.paths["/api/v1/customers/me/loyalty"].get.tags).toEqual([
+      "PM - Members",
+    ]);
     for (const path of ["/api/v1/orders", "/api/v1/pos/orders"] as const)
       expect(openApiDocument.paths[path].post.parameters).toContainEqual(
         expect.objectContaining({ name: "Idempotency-Key", in: "header", required: true }),

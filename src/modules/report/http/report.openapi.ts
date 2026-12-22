@@ -21,19 +21,26 @@ const salesTotals = z.object({
   promotionDiscountVnd: vnd,
   discountVnd: vnd,
   discountRatePercent: z.number(),
-  netSalesVnd: vnd.describe("Gross − member − promotion discounts; shipping excluded."),
-  refundedVnd: vnd.describe("Always 0 until refunds exist (module PA)."),
+  netSalesVnd: vnd.describe("Gross − member − promotion discounts − refunds; shipping excluded."),
+  refundedVnd: vnd.describe(
+    "Refunds (module PA) on the completed orders of the group, by the order's business date.",
+  ),
   shippingFeeVnd: vnd,
   collectedVnd: vnd,
   averageOrderVnd: vnd,
-  estimatedCogsVnd: vnd.describe("ESTIMATE: gross × cogsPercent."),
+  estimatedCogsVnd: vnd.describe(
+    "Cost of goods: real cost of orders with stock issued at completion + gross of the others × cogsPercent.",
+  ),
+  actualCogsVnd: vnd.describe("The real-cost part of estimatedCogsVnd."),
   grossProfitVnd: vnd.describe("ESTIMATE: net − estimated COGS."),
   cancelledCount: z.number().int(),
   cancelledValueVnd: vnd,
   cancelRatePercent: z.number(),
 });
 const estimates = z.object({
-  cogsSource: z.literal("ESTIMATED_PERCENT"),
+  cogsSource: z
+    .literal("ACTUAL_OR_ESTIMATED")
+    .describe("Real cost of orders whose stock was issued at completion; cogsPercent of the rest."),
   cogsPercent: z.number(),
   taxPercent: z.number(),
 });
@@ -57,6 +64,7 @@ const plFigures = z.object({
     totalVnd: vnd,
   }),
   promotionCostVnd: vnd.describe("Member + promotion discounts."),
+  refundedVnd: vnd.describe("Refunds on completed orders (counted in totalCostVnd)."),
   totalCostVnd: vnd,
   preTaxProfitVnd: vnd,
   estimatedTaxVnd: vnd.describe("ESTIMATE per (branch, month) cell, then summed."),

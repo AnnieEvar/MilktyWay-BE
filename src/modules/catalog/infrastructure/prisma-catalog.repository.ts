@@ -484,11 +484,13 @@ export function createPrismaCatalogRepository(db: Database): CatalogRepository {
       const orderBy: Prisma.ProductOrderByWithRelationInput[] =
         sort === "updatedAt"
           ? [{ updatedAt: "desc" }, { code: "asc" }]
-          : sort === "sortOrder"
-            ? [{ sortOrder: "asc" }, { code: "asc" }]
-            : sort === "name"
-              ? [{ name: "asc" }, { code: "asc" }]
-              : [{ code: "asc" }];
+          : sort === "createdAt"
+            ? [{ createdAt: "desc" }, { code: "asc" }]
+            : sort === "sortOrder"
+              ? [{ sortOrder: "asc" }, { code: "asc" }]
+              : sort === "name"
+                ? [{ name: "asc" }, { code: "asc" }]
+                : [{ code: "asc" }];
       const [records, total] = await all([
         () =>
           db.product.findMany({

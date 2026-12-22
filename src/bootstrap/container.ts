@@ -43,6 +43,8 @@ import {
   createPrismaPromotionRepository,
   createPrismaPromotionUnitOfWork,
 } from "../modules/promotion/infrastructure/prisma-promotion.repository.js";
+import { createPrismaInvoiceRepository } from "../modules/order/infrastructure/prisma-invoice.repository.js";
+import { createPrismaMemberRepository } from "../modules/promotion/infrastructure/prisma-member.repository.js";
 import {
   createPrismaOrderRepository,
   createPrismaOrderUnitOfWork,
@@ -119,6 +121,7 @@ export async function createContainer(
     salesPolicies,
     repository: createPrismaOrderRepository(prisma),
     unitOfWork: createPrismaOrderUnitOfWork(prisma),
+    invoices: createPrismaInvoiceRepository(prisma),
     identity: service,
     clock: overrides.clock ?? (() => new Date()),
     settings: {
@@ -135,6 +138,7 @@ export async function createContainer(
   const promotionService = createPromotionService({
     repository: createPrismaPromotionRepository(prisma),
     unitOfWork: createPrismaPromotionUnitOfWork(prisma),
+    members: createPrismaMemberRepository(prisma),
     identity: service,
     clock: overrides.clock ?? (() => new Date()),
   });

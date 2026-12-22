@@ -82,7 +82,7 @@ export interface ProductFilter extends PageInput {
   categoryId?: string | undefined;
   type?: ProductType | undefined;
   status?: Product["status"] | undefined;
-  sort: "sortOrder" | "code" | "name" | "updatedAt";
+  sort: "sortOrder" | "code" | "name" | "updatedAt" | "createdAt";
 }
 export interface ProductFields {
   name: string;
