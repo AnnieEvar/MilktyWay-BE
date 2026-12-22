@@ -278,7 +278,7 @@ export interface OrderRepository extends PromotionPricingRepository {
   }>;
   findCustomerByPhone(phone: string): Promise<CustomerRef | null>;
   findCustomer(customerId: string): Promise<CustomerRef | null>;
-  pointsBalance(customerId: string): Promise<number>;
+  pointsBalance(customerId: string, now?: Date): Promise<number>;
   countByStatus(branchId: string, status: OrderStatus): Promise<number>;
   findIdempotency(key: string): Promise<{ id: string; requestHash: string } | null>;
   /** Next number of (branch, Vietnam date), allocated atomically. */
@@ -308,7 +308,13 @@ export interface OrderRepository extends PromotionPricingRepository {
     event: Omit<OrderEventRecord, "createdAt"> & { at: Date },
   ): Promise<void>;
   addPayment(orderId: string, payment: NewPayment): Promise<void>;
-  earnPoints(input: { customerId: string; orderId: string; points: number }): Promise<void>;
+  earnPoints(input: {
+    customerId: string;
+    orderId: string;
+    points: number;
+    expiresAt?: Date;
+    at?: Date;
+  }): Promise<void>;
   revokeEarnedPoints(orderId: string, at: Date): Promise<void>;
   cancelPendingPayments(orderId: string, at: Date): Promise<void>;
   /** Pending cancel requests of an order become REJECTED with a system note. */

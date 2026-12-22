@@ -163,7 +163,7 @@ beforeAll(async () => {
     catalogService,
     orderService: container.orderService,
     promotionService: container.promotionService, reportServices: container.reportServices,
-    inventoryService: container.inventoryService, paymentService: container.paymentService,
+    operationsService: container.operationsService, inventoryService: container.inventoryService, paymentService: container.paymentService,
     logger: pino({ enabled: false }),
     ready: async () => {},
   });
@@ -171,7 +171,7 @@ beforeAll(async () => {
     config,
     service: container.service,
     branchService: container.branchService,
-    inventoryService: container.inventoryService, paymentService: container.paymentService,
+    operationsService: container.operationsService, inventoryService: container.inventoryService, paymentService: container.paymentService,
     catalogService: createCatalogService({
       repository: createPrismaCatalogRepository(runtime),
       unitOfWork: createPrismaCatalogUnitOfWork(runtime),
@@ -880,7 +880,7 @@ describe("price lists", () => {
 
   it("AT-08 switches to a future price at its effective time", async () => {
     const tomorrow = new Date(START.getTime() + DAY);
-    await approvedPriceList({
+    const futureList = await approvedPriceList({
       name: "Tăng giá TS01-M",
       effectiveFrom: tomorrow.toISOString(),
       items: [{ variantId: variants["TS01-M"], priceVnd: 41000 }],
@@ -900,6 +900,10 @@ describe("price lists", () => {
       expect(later.body.data.lines[0].errors[0].code).toBe("CA_PRICE_CHANGED");
     } finally {
       now = START;
+      // The shared test database outlives this file. Do not let its future price
+      // become today's chain price for later promotion/order test suites.
+      await db.priceListItem.deleteMany({ where: { priceListId: futureList.id } });
+      await db.priceList.delete({ where: { id: futureList.id } });
     }
   });
 });

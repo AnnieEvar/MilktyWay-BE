@@ -327,7 +327,8 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
                (SELECT to_char(min(f.business_date), 'YYYY-MM-DD') FROM orders f
                  WHERE f.customer_id = o.customer_id AND f.status = 'COMPLETED') AS first_date,
                (SELECT coalesce(sum(lt.points), 0)::int FROM loyalty_transactions lt
-                 WHERE lt.customer_id = o.customer_id) AS points
+                 WHERE lt.customer_id = o.customer_id
+                   AND (lt.expires_at IS NULL OR lt.expires_at >= ((${filter.to}::date + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'))) AS points
         FROM orders o JOIN customers c ON c.customer_id = o.customer_id AND c.joined_at IS NOT NULL
         WHERE ${orderScope(filter, "COMPLETED")}
         GROUP BY o.customer_id, c.full_name, c.phone`;
@@ -356,6 +357,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
       const rows = await db.$queryRaw<{ points: number }[]>`
         SELECT coalesce(sum(lt.points), 0)::int AS points
         FROM customers c LEFT JOIN loyalty_transactions lt ON lt.customer_id = c.customer_id
+          AND (lt.expires_at IS NULL OR lt.expires_at >= ((${to}::date + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh'))
         WHERE c.joined_at IS NOT NULL
           AND ((c.joined_at AT TIME ZONE 'UTC') + interval '7 hours')::date <= ${to}::date
         GROUP BY c.customer_id`;

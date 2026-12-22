@@ -38,9 +38,10 @@ export interface Member {
 export async function memberOf(
   repo: OrderRepository,
   customer: CustomerRef | null,
+  now?: Date,
 ): Promise<Member | null> {
   if (!customer?.joinedAt) return null;
-  const points = await repo.pointsBalance(customer.id);
+  const points = await repo.pointsBalance(customer.id, now);
   return {
     customerId: customer.id,
     name: customer.fullName,

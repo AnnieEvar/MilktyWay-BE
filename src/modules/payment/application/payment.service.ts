@@ -2,6 +2,7 @@ import type { AuthContext } from "../../../shared/application/auth-context.js";
 import { forbidden, notFound } from "../../../shared/application/errors.js";
 import { assertBranchPermission, type Permission, type Principal } from "../../auth-users/index.js";
 import type { OrderRecord } from "../../order/index.js";
+import type { SalesPolicyReader } from "../../auth-users/index.js";
 import {
   assertCashTender,
   paError,
@@ -34,6 +35,7 @@ export function createPaymentService(deps: {
   tokens: PaymentTokens;
   clock: () => Date;
   settings: { publicUrl: string; mockEnabled: boolean; ttlMinutes: number; confirmMinutes: number };
+  salesPolicies?: SalesPolicyReader;
 }) {
   const { unitOfWork, tokens, clock, settings } = deps;
   const refundView = ({ id, paymentId, amountVnd, reason, createdAt }: Refund) => ({
@@ -180,10 +182,17 @@ export function createPaymentService(deps: {
       }
       if (["CASH", "COD"].includes(payment.method))
         cash = assertCashTender(payment.amountVnd, tenderedVnd);
+      const policy =
+        order.channel === "ONLINE" && order.status === "AWAITING_PAYMENT"
+          ? await deps.salesPolicies?.sales()
+          : null;
+      const autoAccept = policy?.onlineAcceptance === "auto";
       const nextStatus =
         order.status === "AWAITING_PAYMENT"
           ? order.channel === "ONLINE"
-            ? "PENDING_CONFIRMATION"
+            ? autoAccept
+              ? "CONFIRMED"
+              : "PENDING_CONFIRMATION"
             : "CONFIRMED"
           : order.status;
       const changed = await repos.orders.transition(order.id, order.status, {
@@ -191,7 +200,15 @@ export function createPaymentService(deps: {
         paymentStatus: "PAID",
         paymentDueAt: null,
         ...(order.status === "AWAITING_PAYMENT" && order.channel === "ONLINE"
-          ? { confirmDueAt: new Date(now.getTime() + settings.confirmMinutes * 60_000) }
+          ? {
+              confirmDueAt: autoAccept
+                ? null
+                : new Date(
+                    now.getTime() +
+                      (policy?.confirmationTimeoutMinutes ?? settings.confirmMinutes) * 60_000,
+                  ),
+              ...(autoAccept ? { confirmedAt: now } : {}),
+            }
           : {}),
         ...(order.status === "AWAITING_PAYMENT" && order.channel !== "ONLINE"
           ? { confirmedAt: now }

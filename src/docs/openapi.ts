@@ -4,6 +4,7 @@ import { branchOpenApi } from "../modules/branch/index.js";
 import { catalogOpenApi } from "../modules/catalog/index.js";
 import { orderOpenApi } from "../modules/order/index.js";
 import { inventoryOpenApi } from "../modules/inventory/index.js";
+import { operationsOpenApi } from "../modules/auth-users/index.js";
 import { promotionOpenApi } from "../modules/promotion/index.js";
 import { reportOpenApi } from "../modules/report/index.js";
 import { paymentOpenApi } from "../modules/payment/index.js";
@@ -32,6 +33,7 @@ export const openApiDocument = {
     { name: "PA - Payments (simulated)" },
     { name: "RP - Reports" },
     { name: "IN - Inventory" },
+    { name: "AU - Staff operations" },
     { name: "Health" },
   ],
   paths: {
@@ -43,6 +45,7 @@ export const openApiDocument = {
     ...reportOpenApi.paths,
     ...paymentOpenApi.paths,
     ...inventoryOpenApi.paths,
+    ...operationsOpenApi.paths,
     "/health/live": {
       get: {
         tags: ["Health"],

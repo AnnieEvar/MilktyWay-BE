@@ -81,7 +81,7 @@ export const shiftListSchema = z
   .strict()
   .transform(({ status, ...rest }) => ({ ...rest, ...(status ? { status } : {}) }));
 export const openShiftSchema = z
-  .object({ terminalId: idSchema, openingCashVnd: moneyVnd })
+  .object({ terminalId: idSchema, openingCashVnd: moneyVnd.optional() })
   .strict();
 export const closeShiftSchema = z
   .object({ closingCashVnd: moneyVnd, note: z.string().trim().max(1000).nullable().default(null) })

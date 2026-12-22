@@ -9,3 +9,12 @@ export {
   assertCustomerOwnership,
 } from "./domain/permissions.js";
 export type { Permission } from "./domain/permissions.js";
+export {
+  createOperationsService,
+  type OperationsService,
+  createOperationsRouter,
+  operationsOpenApi,
+  loyaltyExpiresAt,
+  type SalesPolicyReader,
+} from "./staff-operations/index.js";
+export type { NotificationDraft } from "./staff-operations/domain/operations.js";

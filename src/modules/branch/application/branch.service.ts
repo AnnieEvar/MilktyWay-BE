@@ -8,12 +8,14 @@ import {
   type PageInput,
 } from "../domain/branch.js";
 import type { BranchRepository, BranchUnitOfWork } from "./ports/branch.repository.js";
+import type { SalesPolicyReader } from "../../auth-users/index.js";
 
 export function createBranchService(deps: {
   repository: BranchRepository;
   unitOfWork: BranchUnitOfWork;
   identity: { me(context: AuthContext): Promise<Principal> };
   clock: () => Date;
+  salesPolicies?: SalesPolicyReader;
 }) {
   const { repository, unitOfWork, identity, clock } = deps;
   async function administrator(context: AuthContext) {
@@ -88,7 +90,10 @@ export function createBranchService(deps: {
       const terminalIds = visibleTerminalIds(principal, input.branchId);
       return unitOfWork.run((repo) => repo.listShifts({ ...input, terminalIds }));
     },
-    async openShift(context: AuthContext, input: { terminalId: string; openingCashVnd: number }) {
+    async openShift(
+      context: AuthContext,
+      input: { terminalId: string; openingCashVnd?: number | undefined },
+    ) {
       const principal = await identity.me(context);
       if (!hasPermission(principal, "shifts.open") || principal.kind !== "STAFF") throw forbidden();
       return unitOfWork.run(async (repo) => {
@@ -102,7 +107,15 @@ export function createBranchService(deps: {
             "The terminal and its branch must be active.",
           );
         }
-        return repo.openShift({ ...input, openedById: principal.user.id, openedAt: clock() });
+        const policy = await deps.salesPolicies?.sales();
+        if (input.openingCashVnd === undefined && policy?.requireCashDeclaration !== false)
+          throw new AppError(422, "BR_OPENING_CASH_REQUIRED", "Phải khai báo tiền mặt đầu ca.");
+        return repo.openShift({
+          ...input,
+          openingCashVnd: input.openingCashVnd ?? 0,
+          openedById: principal.user.id,
+          openedAt: clock(),
+        });
       });
     },
     async closeShift(

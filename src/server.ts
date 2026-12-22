@@ -18,6 +18,7 @@ try {
     promotionService,
     reportServices,
     inventoryService,
+    operationsService,
     paymentService,
     imageStorage,
   } = await createContainer(config, prisma);
@@ -30,6 +31,7 @@ try {
     promotionService,
     reportServices,
     inventoryService,
+    operationsService,
     paymentService,
     logger,
     ready: async () => {
@@ -60,11 +62,30 @@ try {
       });
   }, config.ORDER_SWEEP_INTERVAL_SECONDS * 1000);
   sweeper.unref();
+  let alertSweep: Promise<unknown> | null = null;
+  const generateAlerts = () => {
+    if (alertSweep) return;
+    alertSweep = operationsService
+      .generateAlerts()
+      .catch((error: unknown) =>
+        logger.error({
+          event: "notification_sweep_failed",
+          errorType: error instanceof Error ? error.name : "unknown",
+        }),
+      )
+      .finally(() => {
+        alertSweep = null;
+      });
+  };
+  generateAlerts();
+  const alertTimer = setInterval(generateAlerts, 60000);
+  alertTimer.unref();
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
     clearInterval(sweeper);
+    clearInterval(alertTimer);
     const deadline = setTimeout(() => process.exit(1), 10_000).unref();
     server.close(() => {
       imageStorage?.close();
