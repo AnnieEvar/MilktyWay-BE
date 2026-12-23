@@ -6,6 +6,7 @@ import type { OtpGateway } from "../application/ports/security.js";
 export function createOtpGateway(config: Config): OtpGateway {
   return {
     async deliver(input) {
+      if (config.OTP_FIXED_ENABLED) return;
       if (config.OTP_PROVIDER === "development") {
         if (config.NODE_ENV === "production") throw new Error("Development OTP delivery is disabled.");
         const directory = path.resolve(config.OTP_MAILBOX_DIR);

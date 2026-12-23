@@ -25,6 +25,7 @@ export interface AuthSettings {
   sessionTtlSeconds: number;
   rememberSessionTtlSeconds: number;
   idleTtlSeconds: number;
+  bypassOtpRateLimit?: boolean;
 }
 
 export interface SessionCredentials {

@@ -81,7 +81,7 @@ export interface AuthRepository {
   createOtp(input: OtpChallenge, now: Date): Promise<void>;
   findOtp(id: string): Promise<OtpChallenge | null>;
   failOtp(id: string): Promise<void>;
-  consumeOtp(id: string, now: Date): Promise<boolean>;
+  consumeOtp(id: string, now: Date, enforceAttemptLimit?: boolean): Promise<boolean>;
   takeRateLimit(key: string, limit: number, windowSeconds: number, now: Date): Promise<boolean>;
   audit(input: {
     actorId: string;

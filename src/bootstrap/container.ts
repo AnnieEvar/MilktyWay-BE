@@ -60,6 +60,7 @@ export async function createContainer(
     accessSecret: config.ACCESS_TOKEN_SECRET,
     otpSecret: config.OTP_HMAC_SECRET,
     issuer: config.JWT_ISSUER,
+    fixedOtpCode: config.OTP_FIXED_ENABLED ? config.OTP_FIXED_CODE : null,
   });
   const repository = createPrismaAuthRepository(prisma);
   const unitOfWork = createPrismaAuthUnitOfWork(prisma);
@@ -75,6 +76,7 @@ export async function createContainer(
       sessionTtlSeconds: config.SESSION_TTL_SECONDS,
       rememberSessionTtlSeconds: config.REMEMBER_SESSION_TTL_SECONDS,
       idleTtlSeconds: config.SESSION_IDLE_TTL_SECONDS,
+      bypassOtpRateLimit: config.ALLOW_OTP_RATE_LIMITER,
     },
   });
   const salesDefaults = { confirmationTimeoutMinutes: config.ORDER_CONFIRM_TIMEOUT_MINUTES };
