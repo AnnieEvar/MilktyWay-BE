@@ -73,7 +73,7 @@ export function createApp(deps: {
         "Idempotency-Key",
         "X-Order-Token",
       ],
-      exposedHeaders: ["X-Request-Id"],
+      exposedHeaders: ["X-Request-Id", "Retry-After"],
     }),
   );
   app.use(express.json({ limit: "16kb", strict: true }));
@@ -134,7 +134,13 @@ export function createApp(deps: {
         errorType: error instanceof Error ? error.name : "unknown",
       });
     }
-    if (appError.status === 429) res.set("Retry-After", "60");
+    if (appError.status === 429) {
+      // B06: the real time left of the limit that refused, when the limiter knows it.
+      const details = appError.details as { retryAfterSeconds?: unknown } | undefined;
+      const seconds =
+        typeof details?.retryAfterSeconds === "number" ? details.retryAfterSeconds : 60;
+      res.set("Retry-After", String(Math.max(1, Math.ceil(seconds))));
+    }
     res
       .set("Cache-Control", "no-store")
       .status(appError.status)

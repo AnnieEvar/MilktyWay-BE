@@ -4,6 +4,7 @@ import { hasPermission, type Permission, type Principal } from "../../auth-users
 import type { ShippingPolicy } from "../domain/totals.js";
 import type { OrderRepository, OrderUnitOfWork } from "./ports/order.repository.js";
 import type { InvoiceRepository } from "./ports/invoice.repository.js";
+import type { ComplaintRepository } from "./ports/complaint.repository.js";
 import type { SalesPolicyReader } from "../../auth-users/index.js";
 
 export interface OrderSettings {
@@ -23,10 +24,13 @@ export interface OrderDeps {
   salesPolicies?: SalesPolicyReader;
   /** OR-3 invoices. */
   invoices: InvoiceRepository;
+  /** B05 complaints. */
+  complaints: ComplaintRepository;
 }
 
 export type StaffPrincipal = Extract<Principal, { kind: "STAFF" }>;
-export type CustomerPrincipal = Extract<Principal, { kind: "CUSTOMER" }>;
+/** A customer, or a B01 order-lookup session (read orders, ask to cancel; nothing else). */
+export type CustomerPrincipal = Extract<Principal, { kind: "CUSTOMER" | "CUSTOMER_LOOKUP" }>;
 
 /** Resolves the caller and requires one of the permissions (403 otherwise). */
 export async function requireStaff(
@@ -48,7 +52,7 @@ export async function requireCustomer(
   context: AuthContext,
 ): Promise<CustomerPrincipal> {
   const principal = await deps.identity.me(context);
-  if (principal.kind !== "CUSTOMER") throw forbidden();
+  if (principal.kind !== "CUSTOMER" && principal.kind !== "CUSTOMER_LOOKUP") throw forbidden();
   return principal;
 }
 

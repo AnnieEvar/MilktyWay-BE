@@ -100,6 +100,43 @@ export function createPromotionController(service: PromotionService) {
       });
     },
 
+    // --- Customer account (B02, B03) --------------------------------------------
+    async myAddresses(_req: Request, res: Response) {
+      res.json({ data: await service.myAddresses(context(res)) });
+    },
+    async addAddress(req: Request, res: Response) {
+      const input = schemas.createAddressSchema.parse(req.body);
+      res.status(201).json({ data: await service.addAddress(context(res), input) });
+    },
+    async updateAddress(req: Request, res: Response) {
+      const addressId = schemas.addressIdSchema.parse(req.params.addressId);
+      const body = schemas.updateAddressSchema.parse(req.body);
+      const patch = Object.fromEntries(
+        Object.entries(body).filter(([, value]) => value !== undefined),
+      ) as Parameters<PromotionService["updateAddress"]>[2];
+      res.json({ data: await service.updateAddress(context(res), addressId, patch) });
+    },
+    async deleteAddress(req: Request, res: Response) {
+      const addressId = schemas.addressIdSchema.parse(req.params.addressId);
+      await service.deleteAddress(context(res), addressId);
+      res.status(204).end();
+    },
+    async myFavorites(req: Request, res: Response) {
+      const { branchId } = schemas.favoritesQuerySchema.parse(req.query);
+      res.json({ data: await service.myFavorites(context(res), branchId ?? null) });
+    },
+    async addFavorite(req: Request, res: Response) {
+      await service.addFavorite(context(res), schemas.productIdSchema.parse(req.params.productId));
+      res.status(204).end();
+    },
+    async removeFavorite(req: Request, res: Response) {
+      await service.removeFavorite(
+        context(res),
+        schemas.productIdSchema.parse(req.params.productId),
+      );
+      res.status(204).end();
+    },
+
     async available(req: Request, res: Response) {
       const query = schemas.availableQuerySchema.parse(req.query);
       res.json({ data: await service.availablePromotions(res.locals.auth, query) });

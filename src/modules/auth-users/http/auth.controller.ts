@@ -27,10 +27,12 @@ export function createAuthController(service: AuthService, config: Config) {
     return value;
   };
   const sendCredentials = (res: Response, value: SessionCredentials) => {
-    res.cookie(cookieName(value.kind), value.refreshToken, {
-      ...cookieOptions,
-      expires: value.expiresAt,
-    });
+    // B01: a LOOKUP session sets no cookie, so it never replaces the member's own session.
+    if (value.refreshToken)
+      res.cookie(cookieName(value.kind), value.refreshToken, {
+        ...cookieOptions,
+        expires: value.expiresAt,
+      });
     res.json({
       data: {
         accessToken: value.accessToken,
@@ -38,6 +40,7 @@ export function createAuthController(service: AuthService, config: Config) {
         expiresIn: value.expiresIn,
         csrfToken: value.csrfToken,
         sessionKind: value.kind,
+        scope: value.scope,
       },
     });
   };
@@ -63,8 +66,8 @@ export function createAuthController(service: AuthService, config: Config) {
     },
     async logout(_req: Request, res: Response) {
       const auth = context(res);
-      await service.logout(auth);
-      res.clearCookie(cookieName(auth.kind), cookieOptions);
+      const scope = await service.logout(auth);
+      if (scope === "FULL") res.clearCookie(cookieName(auth.kind), cookieOptions);
       res.status(204).end();
     },
     async me(_req: Request, res: Response) {
@@ -105,9 +108,8 @@ export function createAuthController(service: AuthService, config: Config) {
       res.json({ data: await service.staffCreationOptions(context(res)) });
     },
     async requestOtp(req: Request, res: Response) {
-      res
-        .status(202)
-        .json({ data: await service.requestOtp(schemas.otpRequestSchema.parse(req.body).phone) });
+      const input = schemas.otpRequestSchema.parse(req.body);
+      res.status(202).json({ data: await service.requestOtp(input.phone, input.purpose) });
     },
     async verifyOtp(req: Request, res: Response) {
       sendCredentials(res, await service.verifyOtp(schemas.otpVerifySchema.parse(req.body)));

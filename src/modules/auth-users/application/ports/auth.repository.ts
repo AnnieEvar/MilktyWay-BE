@@ -3,6 +3,7 @@ import type {
   Customer,
   Session,
   SessionKind,
+  SessionScope,
   Staff,
   StaffRole,
   StaffCreationDestinations,
@@ -61,6 +62,7 @@ export interface AuthRepository {
     csrfToken: string;
     expiresAt: Date;
     idleExpiresAt: Date;
+    scope: SessionScope;
   }): Promise<Session>;
   findSession(id: string): Promise<Session | null>;
   findRefreshToken(
@@ -82,7 +84,13 @@ export interface AuthRepository {
   findOtp(id: string): Promise<OtpChallenge | null>;
   failOtp(id: string): Promise<void>;
   consumeOtp(id: string, now: Date, enforceAttemptLimit?: boolean): Promise<boolean>;
-  takeRateLimit(key: string, limit: number, windowSeconds: number, now: Date): Promise<boolean>;
+  /** Counts one hit; `retryAfterSeconds` is what is left of the window when over the limit. */
+  takeRateLimit(
+    key: string,
+    limit: number,
+    windowSeconds: number,
+    now: Date,
+  ): Promise<{ allowed: boolean; retryAfterSeconds: number }>;
   audit(input: {
     actorId: string;
     targetId: string;

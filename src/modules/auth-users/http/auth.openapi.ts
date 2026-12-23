@@ -74,6 +74,9 @@ export const authOpenApi = {
         expiresIn: z.number().int(),
         csrfToken: z.string(),
         sessionKind: schemas.sessionKindSchema,
+        scope: z
+          .enum(["FULL", "LOOKUP"])
+          .describe("LOOKUP: order-lookup session of a customer (B01), no refresh cookie."),
       }),
     ),
   },
@@ -163,16 +166,29 @@ export const authOpenApi = {
       }),
     },
     "/api/v1/customers/otp/request": {
-      post: authOperation("requestCustomerOtp", "Request a customer login OTP", {
+      post: authOperation("requestCustomerOtp", "Request a customer OTP (login or order lookup)", {
         public: true,
         browser: true,
         body: schemas.otpRequestSchema,
         status: 202,
         response: dataResponse(
-          jsonSchema(z.object({ challengeId: uuid, expiresIn: z.number().int() })),
+          jsonSchema(
+            z.object({
+              challengeId: uuid,
+              expiresIn: z.number().int(),
+              purpose: z.enum(["LOGIN", "LOOKUP"]),
+              resendAfterSeconds: z
+                .number()
+                .int()
+                .describe("Seconds before this phone may ask again (0 when limits are off)."),
+            }),
+          ),
         ),
-        description:
+        description: [
+          "purpose (default LOGIN): LOGIN gives a full customer session; LOOKUP gives a short read-only session for the orders of this phone (B01).",
           "Fixed OTP mode uses the code configured on the server without sending an SMS. Otherwise, OTP delivery uses the configured gateway (local mailbox or SMS webhook). The API does not return the code.",
+          "429 AUTH_RATE_LIMITED: error.details.retryAfterSeconds and the Retry-After header give the real time left (60 s cooldown, 5 per hour per phone).",
+        ].join("\n\n"),
       }),
     },
     "/api/v1/customers/otp/verify": {
@@ -181,7 +197,10 @@ export const authOpenApi = {
         browser: true,
         body: schemas.otpVerifySchema,
         response: credentials,
-        description: "Sets an HttpOnly customer refresh cookie and returns access/CSRF tokens.",
+        description: [
+          "LOGIN challenge: sets an HttpOnly customer refresh cookie and returns access/CSRF tokens (scope FULL).",
+          "LOOKUP challenge (B01): returns only an access token (scope LOOKUP, about 15 minutes, never refreshed, no cookie, so a member signed in on the same browser keeps their session). It may only read GET /customers/me/orders[/:id] and POST …/cancel-requests of this phone; every other customer route answers 403. POST /auth/logout revokes it without clearing the member cookie.",
+        ].join("\n\n"),
       }),
     },
     "/api/v1/customers/membership": {

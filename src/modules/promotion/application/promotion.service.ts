@@ -26,6 +26,8 @@ import type {
 } from "./ports/promotion.repository.js";
 import { adminPromotionView, availablePromotionView, branchPromotionView } from "./views.js";
 import { createMemberService } from "./member.service.js";
+import { createAccountService } from "./account.service.js";
+import type { AccountRepository } from "./ports/account.repository.js";
 import type { MemberRepository } from "./ports/member.repository.js";
 
 export interface PromotionDeps {
@@ -35,6 +37,8 @@ export interface PromotionDeps {
   clock: () => Date;
   /** PM-2 members and loyalty points. */
   members: MemberRepository;
+  /** Customer handoff B02/B03: address book and favourites. */
+  account: AccountRepository;
 }
 
 type StaffPrincipal = Extract<Principal, { kind: "STAFF" }>;
@@ -215,6 +219,7 @@ export function createPromotionService(deps: PromotionDeps) {
 
   return {
     ...createMemberService(deps),
+    ...createAccountService(deps),
 
     // --- P1, P2 -----------------------------------------------------------
     async listPromotions(context: AuthContext, query: PromotionListQuery) {

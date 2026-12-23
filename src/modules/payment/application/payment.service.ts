@@ -58,6 +58,8 @@ export function createPaymentService(deps: {
   ) {
     if (access.context) {
       const principal = await deps.identity.me(access.context);
+      // B01: an order-lookup session only reads orders; it never pays or reads payments here.
+      if (principal.kind === "CUSTOMER_LOOKUP") throw forbidden();
       if (principal.kind === "CUSTOMER") {
         if (
           order.customerId !== principal.customer.id &&

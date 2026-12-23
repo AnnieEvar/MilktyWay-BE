@@ -12,8 +12,10 @@ import type {
   AuthContext,
   Customer,
   Principal,
+  OtpPurpose,
   Session,
   SessionKind,
+  SessionScope,
   Staff,
   StaffRole,
 } from "../domain/identity.js";
@@ -25,6 +27,13 @@ import type {
   SessionCredentials,
   TokenGateway,
 } from "./ports/security.js";
+
+const OTP_RESEND_SECONDS = 60;
+/** Stored challenge purposes; a challenge only ever yields a session of its own purpose. */
+const OTP_PURPOSES: Record<OtpPurpose, string> = {
+  LOGIN: "CUSTOMER_LOGIN",
+  LOOKUP: "CUSTOMER_LOOKUP",
+};
 
 export function createAuthService(dependencies: {
   repository: AuthRepository;
@@ -39,9 +48,13 @@ export function createAuthService(dependencies: {
   const enforceOtpRateLimit = !settings.bypassOtpRateLimit;
   const after = (now: Date, seconds: number) => new Date(now.getTime() + seconds * 1000);
 
+  /** B06: a 429 carries the real time left of the limit that refused (details + Retry-After). */
   async function limit(key: string, maximum: number, seconds: number) {
-    if (!(await repository.takeRateLimit(tokens.hashToken(key), maximum, seconds, clock()))) {
-      throw new AppError(429, "AUTH_RATE_LIMITED", "Too many requests. Try again later.");
+    const taken = await repository.takeRateLimit(tokens.hashToken(key), maximum, seconds, clock());
+    if (!taken.allowed) {
+      throw new AppError(429, "AUTH_RATE_LIMITED", "Too many requests. Try again later.", {
+        retryAfterSeconds: taken.retryAfterSeconds,
+      });
     }
   }
 
@@ -59,7 +72,10 @@ export function createAuthService(dependencies: {
     }
     if (session.kind === "CUSTOMER" && session.customerId) {
       const customer = await repo.findCustomer(session.customerId);
-      if (customer) return { kind: "CUSTOMER", customer };
+      if (customer)
+        return session.scope === "LOOKUP"
+          ? { kind: "CUSTOMER_LOOKUP", customer }
+          : { kind: "CUSTOMER", customer };
     }
     throw unauthorized();
   }
@@ -103,30 +119,41 @@ export function createAuthService(dependencies: {
   ): Promise<SessionCredentials> {
     const subjectId = session.userId ?? session.customerId;
     if (!subjectId) throw unauthorized();
-    const refreshToken = tokens.randomToken();
-    await repo.createRefreshToken(session.id, tokens.hashToken(refreshToken));
+    const lookup = session.scope === "LOOKUP";
+    // B01: a lookup session has no refresh token, so it can never outlive its short TTL.
+    const refreshToken = lookup ? null : tokens.randomToken();
+    if (refreshToken) await repo.createRefreshToken(session.id, tokens.hashToken(refreshToken));
+    const ttl = lookup
+      ? Math.max(1, Math.floor((session.expiresAt.getTime() - now.getTime()) / 1000))
+      : settings.accessTtlSeconds;
     return {
       accessToken: await tokens.sign(
         { sessionId: session.id, subjectId, kind: session.kind },
         now,
-        settings.accessTtlSeconds,
+        ttl,
       ),
-      expiresIn: settings.accessTtlSeconds,
+      expiresIn: ttl,
       refreshToken,
       csrfToken: session.csrfToken,
       expiresAt: session.expiresAt,
       kind: session.kind,
+      scope: lookup ? "LOOKUP" : "FULL",
     };
   }
 
   async function newSession(
     repo: AuthRepository,
-    input: { kind: SessionKind; subjectId: string; remember: boolean },
+    input: { kind: SessionKind; subjectId: string; remember: boolean; scope?: SessionScope },
     now: Date,
   ) {
+    const scope = input.scope ?? "FULL";
     const expiresAt = after(
       now,
-      input.remember ? settings.rememberSessionTtlSeconds : settings.sessionTtlSeconds,
+      scope === "LOOKUP"
+        ? (settings.lookupTtlSeconds ?? 900)
+        : input.remember
+          ? settings.rememberSessionTtlSeconds
+          : settings.sessionTtlSeconds,
     );
     const session = await repo.createSession({
       id: randomUUID(),
@@ -134,6 +161,7 @@ export function createAuthService(dependencies: {
       userId: input.kind === "STAFF" ? input.subjectId : null,
       customerId: input.kind === "CUSTOMER" ? input.subjectId : null,
       csrfToken: tokens.randomToken(),
+      scope,
       expiresAt,
       idleExpiresAt: new Date(
         Math.min(expiresAt.getTime(), after(now, settings.idleTtlSeconds).getTime()),
@@ -206,10 +234,12 @@ export function createAuthService(dependencies: {
         throw new AppError(401, "AUTH_REFRESH_REPLAY", "Session revoked. Sign in again.");
       return result;
     },
-    async logout(context: AuthContext) {
-      await unitOfWork.run(async (repo) => {
-        await resolve(repo, context, clock());
+    /** Revokes this session only; returns its scope so a LOOKUP logout keeps the member cookie. */
+    async logout(context: AuthContext): Promise<SessionScope> {
+      return unitOfWork.run(async (repo) => {
+        const { session } = await resolve(repo, context, clock());
         await repo.revokeSession(context.sessionId, clock());
+        return session.scope === "LOOKUP" ? "LOOKUP" : "FULL";
       });
     },
     async listUsers(context: AuthContext, input: { page: number; pageSize: number }) {
@@ -347,9 +377,9 @@ export function createAuthService(dependencies: {
         return assignment;
       });
     },
-    async requestOtp(phone: string) {
+    async requestOtp(phone: string, purpose: OtpPurpose = "LOGIN") {
       if (enforceOtpRateLimit) {
-        await limit(`otp-send-cooldown:${phone}`, 1, 60);
+        await limit(`otp-send-cooldown:${phone}`, 1, OTP_RESEND_SECONDS);
         await limit(`otp-send-hour:${phone}`, 5, 3600);
       }
       const now = clock();
@@ -361,7 +391,7 @@ export function createAuthService(dependencies: {
           {
             id,
             phone,
-            purpose: "CUSTOMER_LOGIN",
+            purpose: OTP_PURPOSES[purpose],
             codeHash: tokens.hashOtp(id, code),
             attempts: 0,
             expiresAt,
@@ -380,7 +410,12 @@ export function createAuthService(dependencies: {
           "OTP delivery is unavailable. Try again later.",
         );
       }
-      return { challengeId: id, expiresIn: 300 };
+      return {
+        challengeId: id,
+        expiresIn: 300,
+        purpose,
+        resendAfterSeconds: enforceOtpRateLimit ? OTP_RESEND_SECONDS : 0,
+      };
     },
     async verifyOtp(input: { challengeId: string; code: string; remember: boolean }) {
       const result = await unitOfWork.run(async (repo) => {
@@ -391,7 +426,7 @@ export function createAuthService(dependencies: {
           challenge.consumedAt ||
           challenge.expiresAt <= now ||
           (enforceOtpRateLimit && challenge.attempts >= 5) ||
-          challenge.purpose !== "CUSTOMER_LOGIN"
+          !Object.values(OTP_PURPOSES).includes(challenge.purpose)
         )
           return null;
         if (!tokens.equal(challenge.codeHash, tokens.hashOtp(challenge.id, input.code))) {
@@ -400,9 +435,15 @@ export function createAuthService(dependencies: {
         }
         if (!(await repo.consumeOtp(challenge.id, now, enforceOtpRateLimit))) return null;
         const customer = await repo.verifyCustomerPhone(challenge.phone, now);
+        const lookup = challenge.purpose === OTP_PURPOSES.LOOKUP;
         return newSession(
           repo,
-          { kind: "CUSTOMER", subjectId: customer.id, remember: input.remember },
+          {
+            kind: "CUSTOMER",
+            subjectId: customer.id,
+            remember: lookup ? false : input.remember,
+            scope: lookup ? "LOOKUP" : "FULL",
+          },
           now,
         );
       });

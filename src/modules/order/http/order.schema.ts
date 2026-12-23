@@ -2,6 +2,7 @@ import { z } from "zod";
 import { normalizePhone } from "../domain/identity.js";
 import { normalizeCodes } from "../../promotion/domain/promotion.js";
 import { MAX_LINES, orderStatuses, staffCancelReasons } from "../domain/order.js";
+import { complaintCategories } from "../application/ports/complaint.repository.js";
 
 export const idSchema = z.uuid();
 
@@ -246,5 +247,31 @@ export const invoiceListQuerySchema = z
     to: isoDate.optional(),
     q: z.string().trim().max(60).optional(),
     ...page,
+  })
+  .strict();
+
+// --- B05 complaints (doc/modules/order/08-complaints.md) --------------------------------
+
+export const createComplaintSchema = z
+  .object({
+    orderId: z.uuid(),
+    category: z.enum(complaintCategories),
+    content: z.string().trim().min(10).max(2000),
+  })
+  .strict();
+export const complaintPageSchema = z.object(page).strict();
+export const complaintListQuerySchema = z
+  .object({
+    branchId: z.uuid().optional(),
+    status: z.enum(["OPEN", "RESOLVED", "REJECTED"]).optional(),
+    orderId: z.uuid().optional(),
+    ...page,
+  })
+  .strict();
+export const respondComplaintSchema = z
+  .object({
+    status: z.enum(["RESOLVED", "REJECTED"]),
+    response: z.string().trim().min(1).max(2000),
+    lockVersion: z.number().int().min(0),
   })
   .strict();

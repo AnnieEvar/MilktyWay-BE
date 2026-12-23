@@ -45,6 +45,7 @@ import {
 import { redemptionDrafts } from "../../promotion/application/promotion-pricing.js";
 import { kitchenGuides, orderRequirements } from "./kitchen-guide.js";
 import { createInvoiceService } from "./invoice.service.js";
+import { createComplaintService } from "./complaint.service.js";
 import {
   assertOrderable,
   memberOf,
@@ -391,10 +392,13 @@ export function createOrderService(deps: OrderDeps) {
 
   return {
     ...createInvoiceService(deps),
+    ...createComplaintService(deps),
 
     // --- Q1 ---------------------------------------------------------------
     async quote(context: AuthContext | undefined, input: QuoteInput) {
       const principal = context ? await deps.identity.me(context) : null;
+      // B01: an order-lookup session never prices or orders under the looked-up identity.
+      if (principal?.kind === "CUSTOMER_LOOKUP") throw forbidden();
       const now = clock();
       await activeBranch(repository, input.branchId);
       let member = null;
@@ -531,7 +535,7 @@ export function createOrderService(deps: OrderDeps) {
       input: OnlineOrderInput,
     ) {
       const principal = context ? await deps.identity.me(context) : null;
-      if (principal?.kind === "STAFF") throw forbidden();
+      if (principal?.kind === "STAFF" || principal?.kind === "CUSTOMER_LOOKUP") throw forbidden();
       const customer = principal?.kind === "CUSTOMER" ? principal.customer : null;
       if (input.paymentMethod !== "COD" && !settings.paymentMockEnabled)
         throw orError(

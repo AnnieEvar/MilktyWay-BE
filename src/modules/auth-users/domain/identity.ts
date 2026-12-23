@@ -63,9 +63,21 @@ export interface Session {
   expiresAt: Date;
   idleExpiresAt: Date;
   revokedAt: Date | null;
+  /** "FULL" or "LOOKUP" (B01): a lookup session only reads the orders of its verified phone. */
+  scope: string;
 }
 
-export type Principal = { kind: "STAFF"; user: Staff } | { kind: "CUSTOMER"; customer: Customer };
+export type SessionScope = "FULL" | "LOOKUP";
+export type OtpPurpose = "LOGIN" | "LOOKUP";
+
+/**
+ * CUSTOMER_LOOKUP (B01) is a customer proven by OTP for order lookup only. Every check written
+ * as `kind === "CUSTOMER"` therefore refuses it; the few lookup routes accept it explicitly.
+ */
+export type Principal =
+  | { kind: "STAFF"; user: Staff }
+  | { kind: "CUSTOMER"; customer: Customer }
+  | { kind: "CUSTOMER_LOOKUP"; customer: Customer };
 
 export type { AuthContext } from "../../../shared/application/auth-context.js";
 

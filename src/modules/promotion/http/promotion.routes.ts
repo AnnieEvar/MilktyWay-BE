@@ -67,6 +67,13 @@ export function createPromotionRouter(
     res.set("Cache-Control", "no-store");
     next();
   });
+  router.get("/customers/me/addresses", protect, c.myAddresses);
+  router.post("/customers/me/addresses", ...write, c.addAddress);
+  router.patch("/customers/me/addresses/:addressId", ...write, c.updateAddress);
+  router.delete("/customers/me/addresses/:addressId", ...write, c.deleteAddress);
+  router.get("/customers/me/favorites", protect, c.myFavorites);
+  router.put("/customers/me/favorites/:productId", ...write, c.addFavorite);
+  router.delete("/customers/me/favorites/:productId", ...write, c.removeFavorite);
   router.get("/customers/me/loyalty", protect, c.myLoyalty);
   router.get("/customers/me/loyalty/transactions", protect, c.myLoyaltyTransactions);
   router.get("/customers/lookup", protect, c.lookupMember);
