@@ -300,6 +300,34 @@ const invoice = z.object({
   paymentStatus: orderPaymentStatus,
 });
 
+const complaintCategory = z.enum([
+  "PRODUCT_QUALITY",
+  "WRONG_ITEM",
+  "MISSING_ITEM",
+  "DELIVERY",
+  "SERVICE",
+  "PAYMENT",
+  "OTHER",
+]);
+const customerComplaint = z.object({
+  id: uuid,
+  order: z.object({ id: uuid, code: z.string() }),
+  branch: branchRef,
+  category: complaintCategory,
+  content: z.string(),
+  status: z.enum(["OPEN", "RESOLVED", "REJECTED"]),
+  response: z.string().nullable().describe("The branch's answer once handled."),
+  respondedAt: date.nullable(),
+  createdAt: date,
+});
+const staffComplaint = customerComplaint.extend({
+  order: z.object({ id: uuid, code: z.string(), status }),
+  customer: z.object({ name: z.string().nullable(), phone: z.string() }),
+  respondedBy: z.object({ id: uuid, fullName: z.string() }).nullable(),
+  lockVersion: z.number().int(),
+  updatedAt: date,
+});
+
 const orderQuote: ApiSchema = (() => {
   const schema = jsonSchema(
     z.object({
@@ -363,6 +391,9 @@ const write = (id: string, summary: string, options: Options = {}) =>
   orderOperation(id, summary, { browser: true, ...options });
 /** Public route that also accepts an optional customer or staff token. */
 const optionalAuth = [{}, { bearerAuth: [] }];
+const complaintOperation = operation.bind(undefined, "OR - Complaints");
+const complaintWrite = (id: string, summary: string, options: Options = {}) =>
+  complaintOperation(id, summary, { browser: true, ...options });
 
 const ORDER = [pathId("orderId")];
 const REQUEST = [pathId("requestId")];
@@ -380,6 +411,8 @@ export const orderOpenApi = {
     OrderCancelRequest: jsonSchema(cancelRequest),
     Invoice: jsonSchema(invoice),
     InvoiceDetail: jsonSchema(invoice.extend({ order: staffOrder })),
+    CustomerComplaint: jsonSchema(customerComplaint),
+    Complaint: jsonSchema(staffComplaint),
   },
   paths: {
     // --- Public / customer (Q1, C1–C4) ---------------------------------------------
@@ -588,6 +621,51 @@ export const orderOpenApi = {
         parameters: ORDER,
         response: data("Invoice"),
         description: "orders.read in scope. 404 when the order has no invoice yet.",
+      }),
+    },
+    "/api/v1/customers/me/complaints": {
+      get: complaintOperation("listMyComplaints", "My complaints (K2)", {
+        query: schemas.complaintPageSchema,
+        response: page("CustomerComplaint"),
+        description: "Full customer session (an order-lookup session gets 403). Newest first.",
+      }),
+      post: complaintWrite("createComplaint", "Complain about an order (K1)", {
+        body: schemas.createComplaintSchema,
+        status: 201,
+        response: data("CustomerComplaint"),
+        description:
+          "The order must be the customer's (404 otherwise) and COMPLETED or CANCELLED (409 OR_COMPLAINT_NOT_ALLOWED). One OPEN complaint per order (409 OR_COMPLAINT_OPEN). A cancel request is not a complaint.",
+      }),
+    },
+    "/api/v1/customers/me/complaints/{complaintId}": {
+      get: complaintOperation("getMyComplaint", "One of my complaints (K3)", {
+        parameters: [pathId("complaintId")],
+        response: data("CustomerComplaint"),
+        description: "404 for another customer's complaint.",
+      }),
+    },
+    "/api/v1/complaints": {
+      get: complaintOperation("listComplaints", "Complaints of my branches (K4)", {
+        query: schemas.complaintListQuerySchema,
+        response: page("Complaint"),
+        description:
+          "complaints.handle (ADMIN, BRANCH_MANAGER). Branch managers see their branches only.",
+      }),
+    },
+    "/api/v1/complaints/{complaintId}": {
+      get: complaintOperation("getComplaint", "Get a complaint (K5)", {
+        parameters: [pathId("complaintId")],
+        response: data("Complaint"),
+        description: "complaints.handle in scope (another branch reads as 404).",
+      }),
+    },
+    "/api/v1/complaints/{complaintId}/respond": {
+      post: complaintWrite("respondComplaint", "Answer a complaint (K6)", {
+        parameters: [pathId("complaintId")],
+        body: schemas.respondComplaintSchema,
+        response: data("Complaint"),
+        description:
+          "complaints.handle in scope. OPEN → RESOLVED or REJECTED with a response the customer sees; final. 409 OR_COMPLAINT_CLOSED, 409 OR_VERSION_CONFLICT (details.current).",
       }),
     },
     "/api/v1/invoices": {

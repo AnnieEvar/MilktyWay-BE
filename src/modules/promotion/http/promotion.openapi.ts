@@ -139,6 +139,27 @@ const loyaltyEntry = z.object({
   order: z.object({ id: uuid, code: z.string(), totalVnd: vnd }).nullable(),
 });
 
+const customerAddress = z.object({
+  id: uuid,
+  label: z.string(),
+  recipientName: z.string(),
+  phone: z.string(),
+  address: z.string(),
+  isDefault: z.boolean(),
+  createdAt: date,
+  updatedAt: date,
+});
+const favorite = z.object({
+  productId: uuid,
+  code: z.string(),
+  name: z.string(),
+  imageUrl: z.string().nullable(),
+  availability: z
+    .enum(["AVAILABLE", "UNAVAILABLE_AT_BRANCH", "DISCONTINUED"])
+    .describe("UNAVAILABLE_AT_BRANCH only when branchId is given and the product is locked there."),
+  addedAt: date,
+});
+
 // --- Operations ---------------------------------------------------------------------
 
 const pmOperation = operation.bind(undefined, "PM - Promotions");
@@ -150,6 +171,15 @@ const ID = [
 ];
 const one = dataResponse(schemaRef("Promotion"));
 const memberOperation = operation.bind(undefined, "PM - Members");
+const accountOperation = operation.bind(undefined, "PM - Customer account");
+const accountWrite = (id: string, summary: string, options: Options = {}) =>
+  accountOperation(id, summary, { browser: true, ...options });
+const pathParam = (name: string) => ({
+  name,
+  in: "path",
+  required: true,
+  schema: { type: "string", format: "uuid" },
+});
 const memberWrite = (id: string, summary: string, options: Options = {}) =>
   memberOperation(id, summary, { browser: true, ...options });
 const CUSTOMER = [
@@ -176,6 +206,8 @@ export const promotionOpenApi = {
     ),
     MyLoyalty: jsonSchema(loyaltyStatus.extend({ tiers: z.array(tierRow), asOf: date })),
     LoyaltyTransaction: jsonSchema(loyaltyEntry),
+    CustomerAddress: jsonSchema(customerAddress),
+    FavoriteProduct: jsonSchema(favorite),
   },
   paths: {
     "/api/v1/promotions": {
@@ -295,6 +327,54 @@ export const promotionOpenApi = {
         query: schemas.loyaltyPageQuerySchema,
         response: dataResponse(schemaRef("LoyaltyTransaction"), true),
         description: "members.read (ADMIN). Newest first.",
+      }),
+    },
+    "/api/v1/customers/me/addresses": {
+      get: accountOperation("listMyAddresses", "My address book (A1)", {
+        response: dataResponse({ type: "array", items: schemaRef("CustomerAddress") }),
+        description:
+          "Member, full session (403 PM_NOT_MEMBER / AUTH_FORBIDDEN otherwise). Default first.",
+      }),
+      post: accountWrite("addMyAddress", "Add an address (A2)", {
+        body: schemas.createAddressSchema,
+        status: 201,
+        response: dataResponse(schemaRef("CustomerAddress")),
+        description: `The first address, or isDefault=true, becomes the only default. At most 10 (422 PM_ADDRESS_LIMIT). Orders keep the address they were placed with.`,
+      }),
+    },
+    "/api/v1/customers/me/addresses/{addressId}": {
+      patch: accountWrite("updateMyAddress", "Edit an address or make it the default (A3)", {
+        parameters: [pathParam("addressId")],
+        body: schemas.updateAddressSchema,
+        response: dataResponse(schemaRef("CustomerAddress")),
+        description:
+          "isDefault accepts only true. 404 PM_ADDRESS_NOT_FOUND for another member's address.",
+      }),
+      delete: accountWrite("deleteMyAddress", "Delete an address (A4)", {
+        parameters: [pathParam("addressId")],
+        status: 204,
+        description: "Deleting the default makes the most recent remaining address the default.",
+      }),
+    },
+    "/api/v1/customers/me/favorites": {
+      get: accountOperation("listMyFavorites", "My favourite products (F1)", {
+        query: schemas.favoritesQuerySchema,
+        response: dataResponse({ type: "array", items: schemaRef("FavoriteProduct") }),
+        description:
+          "Member, full session. Saved chain-wide; pass branchId to see whether each product is sold at that branch. Newest first.",
+      }),
+    },
+    "/api/v1/customers/me/favorites/{productId}": {
+      put: accountWrite("addMyFavorite", "Add a favourite (F2)", {
+        parameters: [pathParam("productId")],
+        status: 204,
+        description:
+          "Idempotent. 404 PM_REFERENCE_NOT_FOUND for an unknown or draft product, 422 PM_PRODUCT_INACTIVE for a discontinued one, 422 PM_FAVORITE_LIMIT past 100.",
+      }),
+      delete: accountWrite("removeMyFavorite", "Remove a favourite (F3)", {
+        parameters: [pathParam("productId")],
+        status: 204,
+        description: "Idempotent.",
       }),
     },
     "/api/v1/customers/me/loyalty": {

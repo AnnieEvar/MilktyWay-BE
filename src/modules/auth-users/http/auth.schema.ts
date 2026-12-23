@@ -62,7 +62,13 @@ export const assignmentSchema = z
   .refine((value) => value.branchId || value.warehouseId, {
     message: "Supply a branch or warehouse.",
   });
-export const otpRequestSchema = z.object({ phone: z.string().regex(/^0[0-9]{9}$/) }).strict();
+export const otpRequestSchema = z
+  .object({
+    phone: z.string().regex(/^0[0-9]{9}$/),
+    /** B01: LOOKUP yields a short read-only session for the orders of this phone. */
+    purpose: z.enum(["LOGIN", "LOOKUP"]).default("LOGIN"),
+  })
+  .strict();
 export const otpVerifySchema = z
   .object({
     challengeId: idSchema,

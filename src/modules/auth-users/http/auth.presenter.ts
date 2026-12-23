@@ -40,6 +40,11 @@ export function principalResponse(principal: Principal) {
         kind: "CUSTOMER",
         role: "CUSTOMER",
         ...customerResponse(principal.customer),
-        scopes: [{ kind: "SELF", customerId: principal.customer.id }],
+        sessionScope: principal.kind === "CUSTOMER_LOOKUP" ? "LOOKUP" : "FULL",
+        scopes: [
+          principal.kind === "CUSTOMER_LOOKUP"
+            ? { kind: "ORDER_LOOKUP", phone: principal.customer.phone }
+            : { kind: "SELF", customerId: principal.customer.id },
+        ],
       };
 }

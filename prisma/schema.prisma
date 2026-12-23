@@ -53,6 +53,7 @@ model User {
   replacementRequests StaffShiftChange[]  @relation("ShiftReplacement")
   notifications       StaffNotification[]
   issuedInvoices      Invoice[]           @relation("InvoiceIssuer")
+  complaintResponses  OrderComplaint[]    @relation("ComplaintResponder")
 
   @@map("users")
 }
@@ -77,6 +78,7 @@ model Branch {
   orders             Order[]
   orderSequences     OrderSequence[]
   invoices           Invoice[]
+  complaints         OrderComplaint[]
   invoiceSequence    InvoiceSequence?
   promotionScopes    PromotionBranch[]
   orderPromotions    OrderPromotion[]
@@ -193,6 +195,9 @@ model Customer {
   cancelRequests      OrderCancelRequest[]
   loyaltyTransactions LoyaltyTransaction[]
   orderPromotions     OrderPromotion[]
+  addresses           CustomerAddress[]
+  favorites           CustomerFavorite[]
+  complaints          OrderComplaint[]
 
   @@map("customers")
 }
@@ -205,6 +210,8 @@ model AuthSession {
   csrfToken     String         @map("csrf_token")
   expiresAt     DateTime       @map("expires_at") @db.Timestamptz(3)
   idleExpiresAt DateTime       @map("idle_expires_at") @db.Timestamptz(3)
+  /// FULL (login) or LOOKUP (B01: read the orders of one verified phone, no refresh token).
+  scope         String         @default("FULL")
   revokedAt     DateTime?      @map("revoked_at") @db.Timestamptz(3)
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   user          User?          @relation(fields: [userId], references: [id])
@@ -508,6 +515,7 @@ model Product {
   menuLocks      BranchMenuLock[]
   orderItems     OrderItem[]
   promotions     Promotion[]
+  favoritedBy    CustomerFavorite[]
 
   @@index([categoryId, status])
   @@map("products")
@@ -1406,6 +1414,7 @@ model Order {
   loyaltyTransactions  LoyaltyTransaction[]
   promotions           OrderPromotion[]
   invoice              Invoice?
+  complaints           OrderComplaint[]
 
   @@index([branchId, status, createdAt])
   @@index([customerId, createdAt])
@@ -1788,4 +1797,58 @@ model InvoiceSequence {
   branch    Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
 
   @@map("invoice_sequences")
+}
+
+// Customer FE handoff (doc/modules/promotion/08-customer-account.md).
+model CustomerAddress {
+  id            String   @id @default(uuid()) @map("address_id") @db.Uuid
+  customerId    String   @map("customer_id") @db.Uuid
+  label         String
+  recipientName String   @map("recipient_name")
+  phone         String
+  address       String
+  isDefault     Boolean  @default(false) @map("is_default")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, createdAt])
+  @@map("customer_addresses")
+}
+
+model CustomerFavorite {
+  customerId String   @map("customer_id") @db.Uuid
+  productId  String   @map("product_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, productId])
+  @@index([customerId, createdAt])
+  @@map("customer_favorites")
+}
+
+model OrderComplaint {
+  id          String    @id @default(uuid()) @map("complaint_id") @db.Uuid
+  customerId  String    @map("customer_id") @db.Uuid
+  orderId     String    @map("order_id") @db.Uuid
+  branchId    String    @map("branch_id") @db.Uuid
+  category    String
+  content     String
+  status      String    @default("OPEN")
+  response    String?
+  respondedBy String?   @map("responded_by") @db.Uuid
+  respondedAt DateTime? @map("responded_at") @db.Timestamptz(3)
+  lockVersion Int       @default(0) @map("lock_version")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  order       Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  branch      Branch    @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  responder   User?     @relation("ComplaintResponder", fields: [respondedBy], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt])
+  @@index([branchId, status, createdAt])
+  @@index([orderId])
+  @@map("order_complaints")
 }

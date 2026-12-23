@@ -22,6 +22,7 @@ Tài liệu viết bằng tiếng Việt. Tên định danh, enum, đường d�
 | 5 | [05-implementation-plan.md](05-implementation-plan.md) | Thứ tự làm, cách chia việc, định nghĩa hoàn thành |
 | 6 | [06-kiem-thu.md](06-kiem-thu.md) + [order.http](order.http) | Chạy test tự động, thử thủ công trên DB dev, kiểm tra cùng FE |
 | 7 | [07-stock-and-invoices.md](07-stock-and-invoices.md) | OR-3: trừ kho FEFO khi hoàn tất, giá vốn thật, hóa đơn |
+| 8 | [08-complaints.md](08-complaints.md) | Khiếu nại sau đơn (B05 của handoff Customer) |
 
 ## 2. Nguồn đầu vào
 

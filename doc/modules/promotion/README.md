@@ -22,6 +22,7 @@ Tài liệu viết bằng tiếng Việt. Tên định danh, enum, đường d�
 | 5 | [05-implementation-plan.md](05-implementation-plan.md) | Thứ tự làm, định nghĩa hoàn thành, trạng thái |
 | 6 | [06-kiem-thu.md](06-kiem-thu.md) + [promotion.http](promotion.http) | Chạy test tự động, thử thủ công, kiểm tra cùng FE |
 | 7 | [07-members.md](07-members.md) | PM-2: danh sách hội viên, tra SĐT, đăng ký tại quầy, điểm và hạng của khách |
+| 8 | [08-customer-account.md](08-customer-account.md) | Handoff Customer FE: phiên tra cứu đơn (B01), sổ địa chỉ, món yêu thích, thời gian gửi lại OTP; trạng thái từng mục B01–B11 |
 
 ## 2. Nguồn đầu vào
 

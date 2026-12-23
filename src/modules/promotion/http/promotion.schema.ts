@@ -156,3 +156,28 @@ export const enrollMemberSchema = z.object({
     .transform((value) => value ?? null),
   consent: z.literal(true),
 });
+
+// --- Customer account: B02 address book, B03 favourites --------------------------------
+
+const addressFields = {
+  label: z.string().trim().min(1).max(40),
+  recipientName: z.string().trim().min(1).max(120),
+  phone,
+  address: z.string().trim().min(5).max(300),
+};
+export const addressIdSchema = z.uuid();
+export const createAddressSchema = z
+  .object({ ...addressFields, isDefault: z.boolean().default(false) })
+  .strict();
+export const updateAddressSchema = z
+  .object({
+    label: addressFields.label.optional(),
+    recipientName: addressFields.recipientName.optional(),
+    phone: addressFields.phone.optional(),
+    address: addressFields.address.optional(),
+    isDefault: z.literal(true).optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update." });
+export const productIdSchema = z.uuid();
+export const favoritesQuerySchema = z.object({ branchId: z.uuid().optional() }).strict();

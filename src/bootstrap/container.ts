@@ -43,7 +43,9 @@ import {
   createPrismaPromotionRepository,
   createPrismaPromotionUnitOfWork,
 } from "../modules/promotion/infrastructure/prisma-promotion.repository.js";
+import { createPrismaComplaintRepository } from "../modules/order/infrastructure/prisma-complaint.repository.js";
 import { createPrismaInvoiceRepository } from "../modules/order/infrastructure/prisma-invoice.repository.js";
+import { createPrismaAccountRepository } from "../modules/promotion/infrastructure/prisma-account.repository.js";
 import { createPrismaMemberRepository } from "../modules/promotion/infrastructure/prisma-member.repository.js";
 import {
   createPrismaOrderRepository,
@@ -124,6 +126,7 @@ export async function createContainer(
     repository: createPrismaOrderRepository(prisma),
     unitOfWork: createPrismaOrderUnitOfWork(prisma),
     invoices: createPrismaInvoiceRepository(prisma),
+    complaints: createPrismaComplaintRepository(prisma),
     identity: service,
     clock: overrides.clock ?? (() => new Date()),
     settings: {
@@ -141,6 +144,7 @@ export async function createContainer(
     repository: createPrismaPromotionRepository(prisma),
     unitOfWork: createPrismaPromotionUnitOfWork(prisma),
     members: createPrismaMemberRepository(prisma),
+    account: createPrismaAccountRepository(prisma),
     identity: service,
     clock: overrides.clock ?? (() => new Date()),
   });

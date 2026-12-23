@@ -34,6 +34,7 @@ const permissions = {
   "orders.online": ["POS_STAFF"],
   "orders.cancel": ["BRANCH_MANAGER", "POS_STAFF"],
   "invoices.issue": ["ADMIN", "BRANCH_MANAGER", "POS_STAFF"],
+  "complaints.handle": ["ADMIN", "BRANCH_MANAGER"],
   "payments.verify": ["BRANCH_MANAGER"],
   "payments.read": ["ADMIN", "BRANCH_MANAGER", "POS_STAFF"],
   "payments.collect": ["BRANCH_MANAGER", "POS_STAFF"],

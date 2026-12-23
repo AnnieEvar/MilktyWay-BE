@@ -155,5 +155,38 @@ export function createOrderController(service: OrderService) {
         throw orError(404, "RESOURCE_NOT_FOUND", "Resource not found.");
       res.json({ data: await service.getInvoice(context(res), idOrCode) });
     },
+    // --- B05 complaints --------------------------------------------------------
+    async createComplaint(req: Request, res: Response) {
+      const input = schemas.createComplaintSchema.parse(req.body);
+      res.status(201).json({ data: await service.createComplaint(context(res), input) });
+    },
+    async myComplaints(req: Request, res: Response) {
+      const query = schemas.complaintPageSchema.parse(req.query);
+      const result = await service.myComplaints(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async myComplaint(req: Request, res: Response) {
+      res.json({ data: await service.myComplaint(context(res), param(req, "complaintId")) });
+    },
+    async listComplaints(req: Request, res: Response) {
+      const query = schemas.complaintListQuerySchema.parse(req.query);
+      const result = await service.listComplaints(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async getComplaint(req: Request, res: Response) {
+      res.json({ data: await service.getComplaint(context(res), param(req, "complaintId")) });
+    },
+    async respondComplaint(req: Request, res: Response) {
+      const input = schemas.respondComplaintSchema.parse(req.body);
+      res.json({
+        data: await service.respondComplaint(context(res), param(req, "complaintId"), input),
+      });
+    },
   };
 }

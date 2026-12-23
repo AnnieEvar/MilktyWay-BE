@@ -209,7 +209,7 @@ describe("customer OTP and membership", () => {
 
     const response = await request(fixedApp)
       .post("/api/v1/customers/otp/request").set(headers).send({ phone: "0900000041" }).expect(202);
-    expect(Object.keys(response.body.data).sort()).toEqual(["challengeId", "expiresIn"]);
+    expect(Object.keys(response.body.data).sort()).toEqual(["challengeId", "expiresIn", "purpose", "resendAfterSeconds"]);
     const challengeId = String(response.body.data.challengeId);
     await request(fixedApp).post("/api/v1/customers/otp/verify").set(headers)
       .send({ challengeId, code: "999999" }).expect(401);
@@ -288,7 +288,7 @@ describe("customer OTP and membership", () => {
   });
   it("never exposes OTPs in HTTP responses and rate-limits repeated delivery", async () => {
     const response = await request(app).post("/api/v1/customers/otp/request").set(headers).send({ phone: "0900000040" }).expect(202);
-    expect(Object.keys(response.body.data).sort()).toEqual(["challengeId", "expiresIn"]);
+    expect(Object.keys(response.body.data).sort()).toEqual(["challengeId", "expiresIn", "purpose", "resendAfterSeconds"]);
     await request(app).post("/api/v1/customers/otp/request").set(headers).send({ phone: "0900000040" }).expect(429);
   });
 });

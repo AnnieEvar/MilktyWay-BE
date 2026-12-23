@@ -26,13 +26,17 @@ export interface AuthSettings {
   rememberSessionTtlSeconds: number;
   idleTtlSeconds: number;
   bypassOtpRateLimit?: boolean;
+  /** B01: lifetime of an order-lookup session (default 900 s). */
+  lookupTtlSeconds?: number;
 }
 
 export interface SessionCredentials {
   accessToken: string;
   expiresIn: number;
-  refreshToken: string;
+  /** null for a LOOKUP session: it is never refreshed and sets no cookie. */
+  refreshToken: string | null;
   csrfToken: string;
   expiresAt: Date;
   kind: SessionKind;
+  scope: "FULL" | "LOOKUP";
 }

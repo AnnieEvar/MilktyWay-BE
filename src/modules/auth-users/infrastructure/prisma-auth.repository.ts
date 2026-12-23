@@ -194,13 +194,19 @@ export function createPrismaAuthRepository(db: Database): AuthRepository {
     },
     async takeRateLimit(key, limit, windowSeconds, now) {
       const expiresAt = new Date(now.getTime() + windowSeconds * 1000);
-      const rows = await db.$queryRaw<{ count: number }[]>`
+      const rows = await db.$queryRaw<{ count: number; expires_at: Date }[]>`
         INSERT INTO rate_limit_buckets (key, count, expires_at) VALUES (${key}, 1, ${expiresAt})
         ON CONFLICT (key) DO UPDATE SET
           count = CASE WHEN rate_limit_buckets.expires_at <= ${now} THEN 1 ELSE rate_limit_buckets.count + 1 END,
           expires_at = CASE WHEN rate_limit_buckets.expires_at <= ${now} THEN ${expiresAt} ELSE rate_limit_buckets.expires_at END
-        RETURNING count`;
-      return (rows[0]?.count ?? limit + 1) <= limit;
+        RETURNING count, expires_at`;
+      const row = rows[0];
+      const allowed = (row?.count ?? limit + 1) <= limit;
+      const until = row?.expires_at ? new Date(row.expires_at).getTime() : expiresAt.getTime();
+      return {
+        allowed,
+        retryAfterSeconds: allowed ? 0 : Math.max(1, Math.ceil((until - now.getTime()) / 1000)),
+      };
     },
     async audit(input) {
       await db.auditLog.create({ data: input });

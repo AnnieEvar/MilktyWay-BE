@@ -48,6 +48,8 @@ export function createOrderRouter(
       "/customers/me/orders",
       "/order-cancel-requests",
       "/invoices",
+      "/complaints",
+      "/customers/me/complaints",
     ],
     (_req, res, next) => {
       res.set("Cache-Control", "no-store");
@@ -58,6 +60,9 @@ export function createOrderRouter(
   // Public / customer (Q1, C1–C4)
   router.post("/orders/quote", publicLimit(120), optionalAuth, c.quote);
   router.post("/orders", browserBoundary, publicLimit(30), optionalAuth, c.createOnline);
+  router.get("/customers/me/complaints", protect, c.myComplaints);
+  router.post("/customers/me/complaints", browserBoundary, protect, c.createComplaint);
+  router.get("/customers/me/complaints/:complaintId", protect, c.myComplaint);
   router.get("/customers/me/orders", protect, c.myOrders);
   router.get("/customers/me/orders/:orderId", protect, c.myOrder);
   router.post(
@@ -79,6 +84,9 @@ export function createOrderRouter(
   router.post("/orders/:orderId/invoice", browserBoundary, protect, c.issueInvoice);
   router.get("/orders/:orderId/invoice", protect, c.orderInvoice);
   router.get("/invoices", protect, c.listInvoices);
+  router.get("/complaints", protect, c.listComplaints);
+  router.get("/complaints/:complaintId", protect, c.getComplaint);
+  router.post("/complaints/:complaintId/respond", browserBoundary, protect, c.respondComplaint);
   router.get("/invoices/:invoiceId", protect, c.getInvoice);
   router.get("/kitchen/queue", protect, c.kitchen);
   router.get("/order-cancel-requests", protect, c.cancelRequests);
