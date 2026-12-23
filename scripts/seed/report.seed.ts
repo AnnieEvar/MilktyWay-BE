@@ -395,14 +395,18 @@ export async function seedReports(
             });
       }
 
-      await prisma.$transaction(async (tx) => {
-        await chunks(orders, (batch) => tx.order.createMany({ data: batch }));
-        await chunks(items, (batch) => tx.orderItem.createMany({ data: batch }));
-        await chunks(options, (batch) => tx.orderItemOption.createMany({ data: batch }));
-        await chunks(events, (batch) => tx.orderStatusEvent.createMany({ data: batch }));
-        await chunks(payments, (batch) => tx.payment.createMany({ data: batch }));
-        await chunks(redemptions, (batch) => tx.orderPromotion.createMany({ data: batch }));
-      });
+      await prisma.$transaction(
+        async (tx) => {
+          await chunks(orders, (batch) => tx.order.createMany({ data: batch }));
+          await chunks(items, (batch) => tx.orderItem.createMany({ data: batch }));
+          await chunks(options, (batch) => tx.orderItemOption.createMany({ data: batch }));
+          await chunks(events, (batch) => tx.orderStatusEvent.createMany({ data: batch }));
+          await chunks(payments, (batch) => tx.payment.createMany({ data: batch }));
+          await chunks(redemptions, (batch) => tx.orderPromotion.createMany({ data: batch }));
+          // A remote database (Supabase) needs more than the 5 s default for one day of orders.
+        },
+        { timeout: 60_000, maxWait: 15_000 },
+      );
     }
   }
 
