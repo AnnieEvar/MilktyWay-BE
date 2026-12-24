@@ -199,7 +199,7 @@ export const reportOpenApi = {
             rows: z.array(z.record(z.string(), z.unknown())),
           }),
         ),
-        description: `${SCOPE} groupBy=variant (default, "Name (Size L)"), product or category; trend compares with the previous period.`,
+        description: `${SCOPE} groupBy=variant (default, "Name (Size L)"), product or category; trend compares with the previous period. netSalesVnd = grossSalesVnd − discountVnd − refundedVnd: a refund of an order is split over its lines by line value and capped at the item value.`,
       }),
     },
     "/api/v1/reports/promotions": {
@@ -212,7 +212,7 @@ export const reportOpenApi = {
             estimates,
           }),
         ),
-        description: `${SCOPE} Campaign revenue = gross of the orders using the code; COGS and tax are estimates.`,
+        description: `${SCOPE} Campaign revenue = gross of the orders using the code; refundedVnd (refunds of those orders) is deducted from the profit; COGS and tax are estimates.`,
       }),
     },
     "/api/v1/reports/customers": {
@@ -262,7 +262,8 @@ export const reportOpenApi = {
       get: rpOperation("listExpenses", "List expense vouchers (E1)", {
         query: schemas.expenseListQuerySchema,
         response: dataResponse(schemaRef("Expense"), true),
-        description: "reports.read. meta.summary totals the whole filter by category and status.",
+        description:
+          "reports.read. meta.summary totals the whole filter: `count` and `byStatus` count every voucher; `totalVnd` and `byCategory` sum APPROVED vouchers only (PENDING, REJECTED and VOIDED are not spending); `pendingTotalVnd` sums the vouchers waiting for approval; `amountByStatus` sums each status.",
       }),
       post: write("createExpense", "Create an expense voucher (E2)", {
         body: schemas.expenseCreateSchema,

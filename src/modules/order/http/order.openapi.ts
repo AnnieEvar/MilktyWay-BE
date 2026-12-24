@@ -659,9 +659,9 @@ export const orderOpenApi = {
         response: data("Order"),
         description: [
           "orders.kitchen. START: CONFIRMED→PREPARING; READY: PREPARING→READY; COMPLETE: READY→COMPLETED (counter/takeaway) or DELIVERING→COMPLETED (online); DISPATCH: READY→DELIVERING (online).",
-          "Completing a COD order records the cash payment (in the actor's open shift, if any). A completed, paid order of a member earns floor(total/10.000) points once.",
+          "Completing a COD order records the cash payment in a cash shift of the order's branch: `shiftId` when given, else the open shift of the actor's own terminal, else the branch's only open shift. A completed, paid order of a member earns floor(total/10.000) points once.",
           "COMPLETE also issues the ingredients of the approved recipes from the branch warehouses, FEFO (OR-3). Missing stock never blocks: it opens an URGENT inventory shortage. The real cost of goods is stored when every ingredient was issued.",
-          "409 OR_STATUS_CHANGED, 409 OR_INVALID_TRANSITION.",
+          "409 OR_STATUS_CHANGED, 409 OR_INVALID_TRANSITION. COD completion: 409 OR_SHIFT_NOT_OPEN (no open shift at the branch, or `shiftId` is not one), 409 OR_SHIFT_REQUIRED (several open shifts; `details.shifts` lists `{ id, terminalCode }`).",
         ].join("\n\n"),
       }),
     },

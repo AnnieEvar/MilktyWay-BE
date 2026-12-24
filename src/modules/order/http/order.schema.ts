@@ -209,6 +209,8 @@ export const progressSchema = z
   .object({
     action: z.enum(["START", "READY", "COMPLETE", "DISPATCH"]),
     expectedStatus: status,
+    /** Cash shift that receives a COD payment when several are open at the branch (BR-14). */
+    shiftId: z.uuid().optional(),
   })
   .strict();
 

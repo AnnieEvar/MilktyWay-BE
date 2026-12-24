@@ -98,6 +98,14 @@ export function appliesAtBranch(
 }
 
 /**
+ * BR-P05: the time window is [hourFrom, hourTo). Times have minute precision, so "23:59" is the
+ * last value a day can be given and stands for the end of the day: it includes 23:59:00–23:59:59.
+ */
+const LAST_MINUTE = "23:59";
+export const beforeHourTo = (time: string, hourTo: string) =>
+  hourTo === LAST_MINUTE ? time <= hourTo : time < hourTo;
+
+/**
  * 01 §4: DRAFT/ENDED as stored; an ACTIVE promotion reads ENDED once past its last day's
  * `hourTo`, out of budget or out of usage capacity, SCHEDULED before its first day.
  * `activeBranchIds` decides when a BRANCH-scoped promotion has no branch left.
@@ -109,7 +117,8 @@ export function effectiveStatus(
   activeBranchIds: readonly string[],
 ): EffectiveStatus {
   if (rule.status !== "ACTIVE") return rule.status;
-  const pastEnd = now.date > rule.endsOn || (now.date === rule.endsOn && now.time >= rule.hourTo);
+  const pastEnd =
+    now.date > rule.endsOn || (now.date === rule.endsOn && !beforeHourTo(now.time, rule.hourTo));
   if (pastEnd || usage.budgetUsedVnd >= rule.budgetVnd) return "ENDED";
   if (rule.usageScope === "CHAIN" && usage.count >= rule.usageLimit) return "ENDED";
   if (rule.usageScope === "BRANCH") {

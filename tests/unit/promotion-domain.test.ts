@@ -119,6 +119,115 @@ describe("promotion pricing (BR-P10..P13)", () => {
     expect(result.promotionDiscountVnd).toBe(35000);
   });
 
+  describe("BR-P12 stacking (bug 10)", () => {
+    const HI = rule({ id: "p-hi", code: "STACK_HI", priority: 5, discountValue: 10 });
+    const MID = rule({
+      id: "p-mid",
+      code: "STACK_MID",
+      priority: 3,
+      discountType: "FIXED",
+      discountValue: 5000,
+    });
+    const LOW = rule({
+      id: "p-low",
+      code: "EXCL_LOW",
+      priority: 1,
+      stacking: "EXCLUSIVE",
+      discountValue: 5,
+    });
+    const promotions = new Map([HI, MID, LOW].map((p) => [p.code, p]));
+
+    it("keeps the stackable codes when the exclusive one has a lower priority", () => {
+      const result = pricePromotions(
+        input({ codes: ["STACK_HI", "STACK_MID", "EXCL_LOW"], promotions }),
+      );
+      expect(result.promotions.map((p) => p.result)).toEqual([
+        "APPLIED",
+        "APPLIED",
+        "NOT_SELECTED",
+      ]);
+      expect(result.promotions[2]?.reason).toMatchObject({
+        code: "PM_NOT_STACKABLE",
+        message: "Mã EXCL_LOW không dùng chung được với mã khác.",
+      });
+      // 10% of 113.000, then 5.000 on what is left.
+      expect(result.promotionDiscountVnd).toBe(11300 + 5000);
+    });
+
+    it("uses an exclusive leader alone and names it", () => {
+      const TOP = { ...LOW, id: "p-top", code: "EXCL_TOP", priority: 9 };
+      const result = pricePromotions(
+        input({
+          codes: ["STACK_HI", "EXCL_TOP"],
+          promotions: new Map([HI, TOP].map((p) => [p.code, p])),
+        }),
+      );
+      expect(result.promotions.map((p) => p.result)).toEqual(["NOT_SELECTED", "APPLIED"]);
+      expect(result.promotions[0]?.reason?.message).toBe(
+        "Mã EXCL_TOP không dùng chung được với mã khác.",
+      );
+    });
+
+    it("falls back to the next code when the leader fails", () => {
+      const BROKE = { ...HI, id: "p-broke", code: "BROKE", priority: 9 };
+      const usage = new Map([["p-broke", { ...NO_USAGE, budgetUsedVnd: BROKE.budgetVnd - 1 }]]);
+      const result = pricePromotions(
+        input({
+          codes: ["BROKE", "EXCL_LOW"],
+          promotions: new Map([BROKE, LOW].map((p) => [p.code, p])),
+          usage,
+        }),
+      );
+      expect(result.promotions[0]).toMatchObject({
+        result: "REJECTED",
+        reason: { code: "PM_BUDGET_EXHAUSTED" },
+      });
+      expect(result.promotions[1]).toMatchObject({ result: "APPLIED", discountVnd: 5650 });
+      expect(result.promotionDiscountVnd).toBe(5650);
+    });
+
+    it("falls back from a failing exclusive leader to the stackable codes", () => {
+      const EMPTY = {
+        ...LOW,
+        id: "p-empty",
+        code: "EXCL_EMPTY",
+        priority: 9,
+        categoryId: "cat-none",
+        minQuantity: 0,
+      };
+      const result = pricePromotions(
+        input({
+          codes: ["EXCL_EMPTY", "STACK_HI", "STACK_MID"],
+          promotions: new Map([EMPTY, HI, MID].map((p) => [p.code, p])),
+        }),
+      );
+      expect(result.promotions.map((p) => [p.result, p.reason?.code ?? null])).toEqual([
+        ["REJECTED", "PM_NO_DISCOUNT"],
+        ["APPLIED", null],
+        ["APPLIED", null],
+      ]);
+    });
+  });
+
+  it("BR-P05 treats 23:59 as the end of the day (bug 11)", () => {
+    const allDay = new Map([["TRASUA20", TRASUA20]]);
+    const last = { date: TRASUA20.endsOn, time: "23:59" };
+    const result = pricePromotions(input({ codes: ["TRASUA20"], promotions: allDay, now: last }));
+    expect(result.promotions[0]?.result).toBe("APPLIED");
+    expect(effectiveStatus(TRASUA20, NO_USAGE, last, ["CN01"])).toBe("ACTIVE");
+    expect(
+      effectiveStatus(
+        { ...TRASUA20, hourTo: "22:00" },
+        NO_USAGE,
+        {
+          date: TRASUA20.endsOn,
+          time: "22:00",
+        },
+        ["CN01"],
+      ),
+    ).toBe("ENDED");
+  });
+
   it("AT-PM-05 switches the member discount off", () => {
     const result = pricePromotions(
       input({ codes: ["MUA2TANG1"], hasMember: true, memberDiscountVnd: 5000 }),
@@ -134,7 +243,14 @@ describe("promotion pricing (BR-P10..P13)", () => {
     expect(at({ branchId: "CN03" }, "MUA2TANG1")).toBe("PM_OUT_OF_SCOPE");
     expect(at({ channel: "ONLINE" }, "MUA2TANG1")).toBe("PM_OUT_OF_SCOPE");
     expect(at({ lines: cart.slice(0, 1) }, "MUA2TANG1")).toBe("PM_MIN_QUANTITY");
-    expect(at({ now: { date: "2026-12-15", time: "23:59" } }, "TRASUA20")).toBe("PM_OUTSIDE_HOURS");
+    const evening = rule({ id: "p-eve", code: "EVENING", hourFrom: "18:00", hourTo: "22:00" });
+    const eveningOnly = { promotions: new Map([["EVENING", evening]]) };
+    expect(at({ ...eveningOnly, now: { date: "2026-12-15", time: "22:00" } }, "EVENING")).toBe(
+      "PM_OUTSIDE_HOURS",
+    );
+    expect(
+      at({ ...eveningOnly, now: { date: "2026-12-15", time: "21:59" } }, "EVENING"),
+    ).toBeUndefined();
     const draft = rule({ code: "DRAFT", status: "DRAFT" });
     expect(at({ promotions: new Map([["DRAFT", draft]]) }, "DRAFT")).toBe("PM_NOT_ACTIVE");
     const branchFull = new Map([["p-mua2", { ...NO_USAGE, byBranch: { CN01: 100 } }]]);

@@ -289,6 +289,8 @@ export interface OrderRepository extends PromotionPricingRepository, DraftReposi
   findTerminal(terminalId: string): Promise<TerminalRef | null>;
   /** Ids of the shifts of a terminal that are still open. */
   openShiftIds(terminalId: string): Promise<string[]>;
+  /** Open cash shifts of every active terminal of a branch (COD collected by a manager). */
+  openBranchShifts(branchId: string): Promise<{ id: string; terminalCode: string }[]>;
   /** Catalog data of a branch at a moment, read through the current transaction. */
   loadCatalog(branchId: string, at: Date): Promise<CatalogData>;
   /** APPROVED recipes of variants and option values (KDS measuring guide). */

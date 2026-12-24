@@ -31,7 +31,7 @@ Thuộc [đặc tả Catalog](README.md).
 
 | Mã | Yêu cầu | Ưu tiên | Tiêu chí chấp nhận |
 |---|---|---|---|
-| CA-FR-01 | Quản lý danh mục | M | Thêm, sửa, ngừng dùng; `code` duy nhất; sắp theo `sortOrder`. Không xóa cứng. |
+| CA-FR-01 | Quản lý danh mục | M | Thêm, sửa, ngừng dùng; `code` duy nhất; sắp theo `sortOrder`. Không xóa cứng. Không ngừng dùng được danh mục còn món `ACTIVE` (`409 CA_CATEGORY_IN_USE`, `details.products`). |
 | CA-FR-02 | Quản lý món | M | Tạo ở trạng thái `DRAFT`, sửa có khóa lạc quan, chỉ xóa khi còn `DRAFT` và chưa được dùng. Không đổi được `code` và `type`. |
 | CA-FR-03 | Quản lý size | M | Đồ uống có M, L hoặc cả hai; combo/đồ ăn có đúng một size `ONE`. Size đã được tham chiếu thì chỉ ngừng dùng, không xóa. |
 | CA-FR-04 | Quản lý nhóm và giá trị tùy chọn | M | Nhóm dùng chung có loại và kiểu chọn; giá trị có mã, tên, thứ tự, hệ số định lượng (đường/đá). |

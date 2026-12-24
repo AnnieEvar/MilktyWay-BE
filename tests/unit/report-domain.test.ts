@@ -121,11 +121,19 @@ describe("report figures", () => {
       uses: 1,
       ordersGrossSalesVnd: 113000,
       discountVnd: 15600,
+      refundedVnd: 0,
       estimatedCogsVnd: 45200,
       estimatedTaxVnd: 10440,
       afterTaxProfitVnd: 41760,
       returnOnDiscountPercent: 267.7,
     });
+    // Bug 13: refunds of the orders are revenue given back.
+    expect(
+      campaignFigures(
+        { uses: 1, ordersGross: 113000, discount: 15600, refunded: 97400 },
+        estimates,
+      ),
+    ).toMatchObject({ refundedVnd: 97400, estimatedTaxVnd: 0, afterTaxProfitVnd: -45200 });
     expect(scopeLabel("ALL", [], 12)).toBe("Toàn chuỗi (12 CN)");
     expect(scopeLabel("EXCLUDE", ["CN03"], 12)).toBe("Trừ CN03");
   });

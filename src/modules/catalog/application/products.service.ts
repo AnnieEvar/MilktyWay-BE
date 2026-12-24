@@ -187,7 +187,24 @@ export function createProductsService(deps: CatalogDeps) {
     ) {
       await requireStaff(deps, context, "catalog.manage");
       return unitOfWork.run(async (repo) => {
-        if (!(await repo.findCategory(id))) throw notFound();
+        const category = await repo.findCategory(id);
+        if (!category) throw notFound();
+        // Same guard as option groups: an inactive category hides its products from the menu,
+        // so it cannot be turned off while it still holds products on sale.
+        if (patch.isActive === false && category.isActive) {
+          const ctx = await adminContext(repo, clock());
+          const blocking = [...ctx.products.values()]
+            .filter((product) => product.categoryId === id && product.status === "ACTIVE")
+            .map((product) => product.code)
+            .sort();
+          if (blocking.length)
+            throw caError(
+              409,
+              "CA_CATEGORY_IN_USE",
+              "Danh mục còn món đang bán. Ngừng bán hoặc chuyển các món đó sang danh mục khác trước.",
+              { products: blocking },
+            );
+        }
         return repo.updateCategory(id, patch);
       });
     },

@@ -82,7 +82,7 @@ AT-RP-15..20 tạo phiếu trên chi nhánh thứ ba `RPC` (có QLCN riêng), đ
 | AT-RP-18 | QLCN RPC: E2 cho RPB; ngày mai; số tiền 500 | `403`; `422 RP_EXPENSE_DATE_INVALID`; `422 VALIDATION_ERROR` |
 | AT-RP-19 | ADMIN: E6 không ghi chú; có ghi chú | `422 VALIDATION_ERROR`; `REJECTED` |
 | AT-RP-20 | QLCN RPA sửa phiếu `PENDING` của chi nhánh RPC; QLCN RPC sửa phiếu `APPROVED` | `404` (ngoài phạm vi đọc như không có, giống OR); `409 RP_INVALID_STATE` |
-| AT-RP-21 | E1 `branchId=RPA&from=2026-12-01&to=2026-12-31` | `summary.count` 6, `byStatus` `APPROVED` 3, `PENDING` 1, `REJECTED` 1, `VOIDED` 1 |
+| AT-RP-21 | E1 `branchId=RPA&from=2026-12-01&to=2026-12-31` | `summary.count` 6, `byStatus` `APPROVED` 3, `PENDING` 1, `REJECTED` 1, `VOIDED` 1; `totalVnd` 1.500.000 (chỉ phiếu `APPROVED`), `pendingTotalVnd` 50.000 |
 | AT-RP-22 | R6 `fromMonth=toMonth=2026-12` | RPA: `orderCount` 3, gộp 226.000, giá vốn 90.400, `expenses` (mặt bằng 1.000.000, nhân sự 400.000, điện nước 100.000, khác 0, tổng 1.500.000), chi phí KM 20.600, tổng chi phí 1.611.000, trước thuế −1.385.000, thuế 0, sau thuế −1.385.000, biên −612,8, hòa vốn 2.500.000, mức đạt 9,0, `flags` có `LOSS`. RPB: 2 đơn, gộp 74.000, giá vốn 29.600, chi phí KM 7.400, trước thuế 37.000, thuế 7.400, sau thuế 29.600, biên 40,0, hòa vốn `null`, `flags` có `NO_EXPENSES`. `totals.estimatedTaxVnd` 7.400 |
 | AT-RP-23 | R6 `groupBy=month` | Một dòng `2026-12`: gộp 300.000, trước thuế −1.348.000, thuế 7.400 (tổng các ô), sau thuế −1.355.400 |
 | AT-RP-24 | E7 hủy phiếu `RENT` → R6 | `VOIDED`; chi phí RPA còn 500.000 |

@@ -1,6 +1,7 @@
 /** Promotion codes on an order: checks, stacking and amounts (01 §5.2, BR-P10..P13). Pure. */
 import {
   appliesAtBranch,
+  beforeHourTo,
   effectiveStatus,
   NO_USAGE,
   type PromotionRule,
@@ -91,7 +92,7 @@ function precheck(rule: PromotionRule, usage: Usage, input: PricingInput): Reaso
     return reason("PM_NOT_ACTIVE", "Chương trình chưa bắt đầu hoặc đã kết thúc.");
   if (!appliesAtBranch(rule, input.branchId) || !rule.channels.includes(input.channel))
     return reason("PM_OUT_OF_SCOPE", "Mã không áp dụng tại chi nhánh hoặc kênh bán này.");
-  if (input.now.time < rule.hourFrom || input.now.time >= rule.hourTo)
+  if (input.now.time < rule.hourFrom || !beforeHourTo(input.now.time, rule.hourTo))
     return reason("PM_OUTSIDE_HOURS", `Mã chỉ áp dụng từ ${rule.hourFrom} đến ${rule.hourTo}.`);
   const needed =
     rule.discountType === "BUY_X_GET_Y"
@@ -148,6 +149,30 @@ function lineDiscounts(rule: PromotionRule, lines: readonly PricingLine[], given
   return { eligibleSubtotal, parts };
 }
 
+/**
+ * BR-P12 on codes sorted by priority. An EXCLUSIVE leader is used alone; a STACKABLE leader
+ * is combined with every other STACKABLE code, and the EXCLUSIVE codes are left out. The
+ * reason always names the EXCLUSIVE code that cannot be combined.
+ */
+function selectCodes(pool: readonly PromotionRule[]) {
+  const [leader] = pool;
+  if (!leader) return { selected: [], notSelected: [] };
+  if (leader.stacking === "EXCLUSIVE")
+    return {
+      selected: [leader],
+      notSelected: pool.slice(1).map((rule) => ({
+        rule,
+        why: `Mã ${leader.code} không dùng chung được với mã khác.`,
+      })),
+    };
+  return {
+    selected: pool.filter((rule) => rule.stacking === "STACKABLE"),
+    notSelected: pool
+      .filter((rule) => rule.stacking === "EXCLUSIVE")
+      .map((rule) => ({ rule, why: `Mã ${rule.code} không dùng chung được với mã khác.` })),
+  };
+}
+
 /** BR-P10..P13 for the codes of one order. */
 export function pricePromotions(input: PricingInput): PricingResult {
   const results = new Map<string, CodeResult>();
@@ -177,21 +202,15 @@ export function pricePromotions(input: PricingInput): PricingResult {
     else candidates.push(rule);
   }
 
-  // BR-P12: highest priority first; one EXCLUSIVE code keeps only the first.
+  // BR-P12: highest priority first; the leading code decides how the codes combine.
   candidates.sort((a, b) => b.priority - a.priority || (a.code < b.code ? -1 : 1));
-  const exclusive = candidates.some((rule) => rule.stacking === "EXCLUSIVE");
-  let selected = exclusive ? candidates.slice(0, 1) : candidates;
-  const first = candidates[0];
-  if (exclusive && first)
-    for (const rule of candidates.slice(1))
-      results.set(rule.code, {
-        ...blank(rule.code, rule),
-        result: "NOT_SELECTED",
-        reason: reason("PM_NOT_STACKABLE", `Mã ${first.code} không dùng chung được với mã khác.`),
-      });
+  // Codes still in the running: a code dropped in BR-P13 (c) leaves it, so the next one in
+  // priority order can take its place (an EXCLUSIVE code that failed no longer blocks others).
+  let pool = candidates;
 
   const lineTotals = input.lines.map((line) => (line.valid ? line.lineTotalVnd : 0));
   for (;;) {
+    const { selected, notSelected } = selectCodes(pool);
     // BR-P13 (a): member discount, unless an applied code switches it off.
     const suppressed = input.hasMember && selected.some((rule) => !rule.stackWithMemberTier);
     const memberDiscount = suppressed ? 0 : input.memberDiscountVnd;
@@ -235,10 +254,16 @@ export function pricePromotions(input: PricingInput): PricingResult {
       // BR-P13 (c): drop the failing codes and price again from (a).
       for (const { rule, reason: why } of failures)
         results.set(rule.code, { ...blank(rule.code, rule), reason: why });
-      selected = selected.filter((rule) => !failures.some((f) => f.rule === rule));
+      pool = pool.filter((rule) => !failures.some((f) => f.rule === rule));
       continue;
     }
 
+    for (const { rule, why } of notSelected)
+      results.set(rule.code, {
+        ...blank(rule.code, rule),
+        result: "NOT_SELECTED",
+        reason: reason("PM_NOT_STACKABLE", why),
+      });
     for (const result of applied) results.set(result.code, result);
     return {
       memberDiscountSuppressed: suppressed,

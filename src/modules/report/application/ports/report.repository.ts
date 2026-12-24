@@ -41,6 +41,8 @@ export interface ProductRow {
   orderCount: number;
   gross: number;
   discount: number;
+  /** Share of the orders' refunds, split by line value and capped at the item value. */
+  refunded: number;
 }
 
 export interface PromotionUsageRow {
@@ -48,6 +50,8 @@ export interface PromotionUsageRow {
   uses: number;
   discount: number;
   ordersGross: number;
+  /** Refunds of the orders that used the code (by the order's business date). */
+  refunded: number;
 }
 
 export interface PromotionInfo {
@@ -183,11 +187,17 @@ export interface ReportRepository {
     filter: ExpenseFilter,
     page: { page: number; pageSize: number } | null,
   ): Promise<{ items: ExpenseRecord[]; total: number }>;
+  /**
+   * Totals of the filter. `count`/`byStatus` count every voucher; `totalVnd`/`byCategory` sum
+   * APPROVED vouchers only (the spending P&L uses); `amountByStatus` sums each status.
+   */
   expenseSummary(filter: ExpenseFilter): Promise<{
     count: number;
     totalVnd: number;
+    pendingTotalVnd: number;
     byCategory: Record<ExpenseCategory, number>;
     byStatus: Record<ExpenseStatus, number>;
+    amountByStatus: Record<ExpenseStatus, number>;
   }>;
   findExpense(id: string): Promise<ExpenseRecord | null>;
   nextExpenseSequence(branchId: string): Promise<number>;

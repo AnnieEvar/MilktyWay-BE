@@ -541,6 +541,8 @@ export const catalogOpenApi = {
         parameters: [pathId("categoryId")],
         body: schemas.updateCategorySchema,
         response: data("Category"),
+        description:
+          "409 CA_CATEGORY_IN_USE when `isActive: false` would turn off a category that still holds ACTIVE products; `details.products` lists their codes.",
       }),
     },
 

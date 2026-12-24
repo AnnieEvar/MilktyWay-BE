@@ -251,10 +251,26 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
                sum(oi.quantity)::bigint AS quantity,
                count(DISTINCT o.order_id)::int AS order_count,
                sum(oi.line_total_vnd)::bigint AS gross,
-               sum(oi.discount_vnd)::bigint AS discount
+               sum(oi.discount_vnd)::bigint AS discount,
+               -- Refunds are per order: each line takes its share of the order's item value,
+               -- capped at that value (a refund of the shipping fee is no product sale).
+               round(sum(CASE WHEN rf.amount IS NULL OR ln.net IS NULL OR ln.net <= 0 THEN 0
+                         ELSE least(rf.amount, ln.net)::numeric
+                              * (oi.line_total_vnd - oi.discount_vnd) / ln.net END))::bigint
+                 AS refunded
         FROM orders o
         JOIN order_items oi ON oi.order_id = o.order_id
         JOIN products p ON p.product_id = oi.product_id
+        LEFT JOIN LATERAL (
+          SELECT sum(r.amount_vnd) AS amount
+          FROM refunds r JOIN payments pm ON pm.payment_id = r.payment_id
+          WHERE pm.order_id = o.order_id
+        ) rf ON true
+        LEFT JOIN LATERAL (
+          SELECT sum(i.line_total_vnd - i.discount_vnd) AS net
+          FROM order_items i
+          WHERE i.order_id = o.order_id AND rf.amount IS NOT NULL
+        ) ln ON true
         WHERE ${orderScope(filter, "COMPLETED", category)}
         GROUP BY 1`;
       return rows.map((r) => ({
@@ -270,6 +286,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
         orderCount: num(r.order_count),
         gross: num(r.gross),
         discount: num(r.discount),
+        refunded: num(r.refunded),
       }));
     },
     categories: (ids) =>
@@ -282,8 +299,14 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
     async promotionUsage(filter) {
       const rows = await db.$queryRaw<Record<string, unknown>[]>`
         SELECT op.promotion_id::text AS id, count(*)::int AS uses,
-               sum(op.discount_vnd)::bigint AS discount, sum(o.subtotal_vnd)::bigint AS gross
+               sum(op.discount_vnd)::bigint AS discount, sum(o.subtotal_vnd)::bigint AS gross,
+               coalesce(sum(rf.amount), 0)::bigint AS refunded
         FROM order_promotions op JOIN orders o ON o.order_id = op.order_id
+        LEFT JOIN LATERAL (
+          SELECT sum(r.amount_vnd) AS amount
+          FROM refunds r JOIN payments pm ON pm.payment_id = r.payment_id
+          WHERE pm.order_id = o.order_id
+        ) rf ON true
         WHERE op.status = 'APPLIED' AND ${orderScope(filter, "COMPLETED")}
         GROUP BY 1`;
       return rows.map((r) => ({
@@ -291,6 +314,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
         uses: num(r.uses),
         discount: num(r.discount),
         ordersGross: num(r.gross),
+        refunded: num(r.refunded),
       }));
     },
     async pendingPromotionUses(filter) {
@@ -474,9 +498,20 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
     },
     async expenseSummary(filter) {
       const where = expenseWhere(filter);
+      // Only APPROVED vouchers are spending: PENDING may still be rejected, REJECTED and
+      // VOIDED never count (same rule as the P&L), so they stay out of the money totals.
       const [byCategory, byStatus] = await Promise.all([
-        db.expense.groupBy({ by: ["category"], where, _sum: { amountVnd: true } }),
-        db.expense.groupBy({ by: ["status"], where, _count: { _all: true } }),
+        db.expense.groupBy({
+          by: ["category"],
+          where: { AND: [where, { status: "APPROVED" }] },
+          _sum: { amountVnd: true },
+        }),
+        db.expense.groupBy({
+          by: ["status"],
+          where,
+          _count: { _all: true },
+          _sum: { amountVnd: true },
+        }),
       ]);
       const categories = Object.fromEntries(expenseCategories.map((c) => [c, 0])) as Record<
         ExpenseCategory,
@@ -484,12 +519,18 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
       >;
       for (const row of byCategory) categories[row.category] = Number(row._sum.amountVnd ?? 0);
       const statuses = { PENDING: 0, APPROVED: 0, REJECTED: 0, VOIDED: 0 };
-      for (const row of byStatus) statuses[row.status] = row._count._all;
+      const amounts = { PENDING: 0, APPROVED: 0, REJECTED: 0, VOIDED: 0 };
+      for (const row of byStatus) {
+        statuses[row.status] = row._count._all;
+        amounts[row.status] = Number(row._sum.amountVnd ?? 0);
+      }
       return {
         count: Object.values(statuses).reduce((a, b) => a + b, 0),
-        totalVnd: Object.values(categories).reduce((a, b) => a + b, 0),
+        totalVnd: amounts.APPROVED,
+        pendingTotalVnd: amounts.PENDING,
         byCategory: categories,
         byStatus: statuses,
+        amountByStatus: amounts,
       };
     },
     async findExpense(id) {

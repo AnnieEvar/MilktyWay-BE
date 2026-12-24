@@ -215,12 +215,15 @@ Query: `fromMonth`, `toMonth` (`YYYY-MM`, mặc định tháng trước; ≤ 12 
 Query: `branchId`, `category`, `status`, `from`, `to` (theo `expenseDate`), `q` (mã phiếu, mô tả), `page`, `pageSize`. Response: `data: Expense[]` (mới nhất trước), `meta` phân trang và `meta.summary` cho **toàn bộ bộ lọc** (không chỉ trang hiện tại):
 
 ```json
-"summary": { "count": 42, "totalVnd": 96500000,
+"summary": { "count": 42, "totalVnd": 96500000, "pendingTotalVnd": 2400000,
              "byCategory": { "RENT": 60000000, "PAYROLL": 28000000, "UTILITIES": 6850000, "MAINTENANCE": 850000, "WASTE": 700000, "SUPPLIES": 100000 },
-             "byStatus": { "PENDING": 3, "APPROVED": 38, "REJECTED": 1, "VOIDED": 0 } }
+             "byStatus": { "PENDING": 3, "APPROVED": 38, "REJECTED": 1, "VOIDED": 0 },
+             "amountByStatus": { "PENDING": 2400000, "APPROVED": 96500000, "REJECTED": 500000, "VOIDED": 0 } }
 ```
 
 Các thẻ FE "Tổng chi đang lọc", "Tiền thuê mặt bằng", "Lương nhân sự ca", "Điện nước & hủy hàng" lấy từ `summary` (thẻ cuối = `UTILITIES + WASTE`).
+
+`count` và `byStatus` đếm mọi phiếu trong bộ lọc (dùng cho phân trang). `totalVnd` và `byCategory` **chỉ cộng phiếu `APPROVED`**, cùng quy tắc với P&L: phiếu `PENDING` còn có thể bị từ chối, phiếu `REJECTED` và `VOIDED` không phải là chi. `pendingTotalVnd` là tổng phiếu đang chờ duyệt; `amountByStatus` là tổng tiền theo từng trạng thái.
 
 ### E2 `POST /expenses`
 

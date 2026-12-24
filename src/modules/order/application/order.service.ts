@@ -439,11 +439,41 @@ export function createOrderService(deps: OrderDeps) {
     return staffOrderView(await load(repository, orderId));
   }
 
-  /** Open shift of the terminal the staff member is assigned to at a branch, if any (BR-14). */
-  async function actorShiftId(repo: OrderRepository, principal: StaffPrincipal, branchId: string) {
+  /**
+   * Cash shift that receives a COD payment (BR-14). The open shift of the actor's own terminal
+   * comes first; a caller without one (a branch manager) uses the branch's only open shift, or
+   * names one with `shiftId` when several are open. With no open shift the cash cannot be
+   * reconciled, so completion is refused rather than recorded outside every shift.
+   */
+  async function codShiftId(
+    repo: OrderRepository,
+    principal: StaffPrincipal,
+    branchId: string,
+    requested: string | undefined,
+  ) {
+    const open = await repo.openBranchShifts(branchId);
+    if (requested) {
+      if (!open.some((shift) => shift.id === requested))
+        throw orError(409, "OR_SHIFT_NOT_OPEN", "Ca được chọn không còn mở tại chi nhánh của đơn.");
+      return requested;
+    }
     const terminalId = principal.user.assignments.find((a) => a.branchId === branchId)?.terminalId;
-    if (!terminalId) return null;
-    return (await repo.openShiftIds(terminalId))[0] ?? null;
+    const own = terminalId ? (await repo.openShiftIds(terminalId))[0] : undefined;
+    if (own) return own;
+    const [only] = open;
+    if (only && open.length === 1) return only.id;
+    if (!only)
+      throw orError(
+        409,
+        "OR_SHIFT_NOT_OPEN",
+        "Chi nhánh chưa có ca nào đang mở để ghi nhận tiền COD. Vui lòng mở ca trước khi hoàn tất đơn.",
+      );
+    throw orError(
+      409,
+      "OR_SHIFT_REQUIRED",
+      "Chi nhánh đang mở nhiều ca. Vui lòng chọn ca ghi nhận tiền COD.",
+      { shifts: open },
+    );
   }
 
   return {
@@ -838,7 +868,7 @@ export function createOrderService(deps: OrderDeps) {
     progressOrder(
       context: AuthContext,
       orderId: string,
-      input: { action: ProgressAction; expectedStatus: OrderStatus },
+      input: { action: ProgressAction; expectedStatus: OrderStatus; shiftId?: string | undefined },
     ) {
       return staffAction(
         context,
@@ -852,6 +882,11 @@ export function createOrderService(deps: OrderDeps) {
             target === "COMPLETED" &&
             order.paymentMethod === "COD" &&
             order.paymentStatus === "UNPAID";
+          // BR-14: resolve the shift before any write, so a refusal changes nothing.
+          const codShift =
+            collectCod && order.totalVnd > 0
+              ? await codShiftId(repo, principal, order.branchId, input.shiftId)
+              : null;
           const patch: TransitionPatch = {
             status: target,
             ...(target === "READY" ? { readyAt: now } : {}),
@@ -872,7 +907,7 @@ export function createOrderService(deps: OrderDeps) {
               amountVnd: order.totalVnd,
               tenderedVnd: null,
               changeVnd: null,
-              shiftId: await actorShiftId(repo, principal, order.branchId),
+              shiftId: codShift,
               createdById: principal.user.id,
               at: now,
             });
