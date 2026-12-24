@@ -1089,3 +1089,78 @@ describe("BR-16 overdue sweep", () => {
     ).toBe(0);
   });
 });
+
+describe("BR-14 COD shift when a manager completes the delivery (bug 8)", () => {
+  /** An online COD order at branch A, out for delivery. */
+  async function delivering() {
+    const id = await acceptedOnline();
+    await progress(id, "START", "CONFIRMED").expect(200);
+    await progress(id, "READY", "PREPARING").expect(200);
+    await progress(id, "DISPATCH", "READY").expect(200);
+    return id;
+  }
+  const complete = (id: string, shiftId?: string) =>
+    request(app)
+      .post(api(`/orders/${id}/progress`))
+      .set(as.mgrA)
+      .send({ action: "COMPLETE", expectedStatus: "DELIVERING", ...(shiftId ? { shiftId } : {}) });
+  const openShift = async (terminalId: string) =>
+    (await db.cashShift.findFirstOrThrow({ where: { terminalId, closedAt: null } })).id;
+
+  it("records the cash in the branch's only open shift", async () => {
+    const id = await delivering();
+    const done = await complete(id).expect(200);
+    expect(done.body.data.payments).toEqual([
+      expect.objectContaining({ method: "COD", shiftId: await openShift(terminal.A1) }),
+    ]);
+  });
+
+  it("asks which shift when several are open, and refuses a shift that is not open", async () => {
+    const opened = await request(app)
+      .post(api("/cash-shifts/open"))
+      .set(as.mgrA)
+      .send({ terminalId: terminal.A2, openingCashVnd: 200000 })
+      .expect(201);
+    const second = opened.body.data.id as string;
+    try {
+      const id = await delivering();
+      const ask = await complete(id).expect(409);
+      expect(ask.body.error.code).toBe("OR_SHIFT_REQUIRED");
+      expect(ask.body.error.details.shifts).toHaveLength(2);
+      const unknown = await complete(id, randomUUID()).expect(409);
+      expect(unknown.body.error.code).toBe("OR_SHIFT_NOT_OPEN");
+      const still = await db.order.findUniqueOrThrow({ where: { id }, include: { payments: true } });
+      expect(still).toMatchObject({ status: "DELIVERING", paymentStatus: "UNPAID", payments: [] });
+      const done = await complete(id, second).expect(200);
+      expect(done.body.data.payments).toEqual([expect.objectContaining({ shiftId: second })]);
+    } finally {
+      await request(app)
+        .post(api(`/cash-shifts/${second}/close`))
+        .set(as.mgrA)
+        .send({ closingCashVnd: 200000 })
+        .expect(200);
+    }
+  });
+
+  it("refuses to complete a COD order while the branch has no open shift", async () => {
+    const id = await delivering();
+    const shift = await openShift(terminal.A1);
+    await request(app)
+      .post(api(`/cash-shifts/${shift}/close`))
+      .set(as.mgrA)
+      .send({ closingCashVnd: 500000 })
+      .expect(200);
+    try {
+      const refused = await complete(id).expect(409);
+      expect(refused.body.error.code).toBe("OR_SHIFT_NOT_OPEN");
+    } finally {
+      await request(app)
+        .post(api("/cash-shifts/open"))
+        .set(as.mgrA)
+        .send({ terminalId: terminal.A1, openingCashVnd: 500000 })
+        .expect(201);
+    }
+    const done = await complete(id).expect(200);
+    expect(done.body.data.payments[0].shiftId).toBe(await openShift(terminal.A1));
+  });
+});

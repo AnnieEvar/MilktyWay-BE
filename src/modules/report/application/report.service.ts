@@ -422,13 +422,16 @@ export function createReportService(deps: ReportDeps) {
         ]),
       );
       const priorOf = new Map(previous.map((r) => [r.key, r]));
-      const totalNet = current.reduce((sum, r) => sum + r.gross - r.discount, 0);
+      // Net sales leave out refunds, as in the sales report and the P&L.
+      const netOf = (r: { gross: number; discount: number; refunded: number }) =>
+        r.gross - r.discount - r.refunded;
+      const totalNet = current.reduce((sum, r) => sum + netOf(r), 0);
       const totalQuantity = current.reduce((sum, r) => sum + r.quantity, 0);
       const rows = current
         .map((r) => {
-          const net = r.gross - r.discount;
+          const net = netOf(r);
           const before = priorOf.get(r.key);
-          const beforeNet = before ? before.gross - before.discount : 0;
+          const beforeNet = before ? netOf(before) : 0;
           const category = categories.get(r.categoryId) ?? null;
           const base = {
             category,
@@ -436,6 +439,7 @@ export function createReportService(deps: ReportDeps) {
             orderCount: r.orderCount,
             grossSalesVnd: r.gross,
             discountVnd: r.discount,
+            refundedVnd: r.refunded,
             netSalesVnd: net,
             sharePercent: percentOf(net, totalNet),
             prior: { quantity: before?.quantity ?? 0, netSalesVnd: beforeNet },
@@ -523,6 +527,7 @@ export function createReportService(deps: ReportDeps) {
             uses: rows.reduce((s, r) => s + r.uses, 0),
             ordersGrossSalesVnd: rows.reduce((s, r) => s + r.ordersGrossSalesVnd, 0),
             discountVnd: rows.reduce((s, r) => s + r.discountVnd, 0),
+            refundedVnd: rows.reduce((s, r) => s + r.refundedVnd, 0),
             afterTaxProfitVnd: rows.reduce((s, r) => s + r.afterTaxProfitVnd, 0),
           },
           rows,

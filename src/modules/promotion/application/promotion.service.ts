@@ -4,6 +4,7 @@ import type { AuthContext } from "../../../shared/application/auth-context.js";
 import { hasPermission, type Principal } from "../../auth-users/index.js";
 import {
   appliesAtBranch,
+  beforeHourTo,
   configProblems,
   effectiveStatus,
   normalizeCode,
@@ -502,7 +503,7 @@ export function createPromotionService(deps: PromotionDeps) {
           return (
             statusOf(record) === "ACTIVE" &&
             today.time >= record.hourFrom &&
-            today.time < record.hourTo &&
+            beforeHourTo(today.time, record.hourTo) &&
             !(
               record.usageScope === "BRANCH" &&
               (usage.byBranch[query.branchId] ?? 0) >= record.usageLimit

@@ -2,17 +2,20 @@
 import { estimatedCogs, round1, type Estimates } from "./metrics.js";
 
 export function campaignFigures(
-  input: { uses: number; ordersGross: number; discount: number },
+  input: { uses: number; ordersGross: number; discount: number; refunded?: number },
   estimates: Estimates,
 ) {
+  const refunded = input.refunded ?? 0;
   const cogs = estimatedCogs(input.ordersGross, estimates.cogsPercent);
-  const preTax = input.ordersGross - input.discount - cogs;
+  // Refunded money is revenue given back, as in the P&L; the goods were still used.
+  const preTax = input.ordersGross - input.discount - refunded - cogs;
   const tax = preTax > 0 ? Math.round((preTax * estimates.taxPercent) / 100) : 0;
   const afterTax = preTax - tax;
   return {
     uses: input.uses,
     ordersGrossSalesVnd: input.ordersGross,
     discountVnd: input.discount,
+    refundedVnd: refunded,
     estimatedCogsVnd: cogs,
     estimatedTaxVnd: tax,
     afterTaxProfitVnd: afterTax,

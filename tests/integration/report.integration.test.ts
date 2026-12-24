@@ -704,13 +704,17 @@ describe("RP expenses and profit/loss", () => {
     expect(list.meta.summary).toMatchObject({
       count: 6,
       byStatus: { APPROVED: 3, PENDING: 1, REJECTED: 1, VOIDED: 1 },
+      // Bug 12: money totals are APPROVED spending only, like the P&L.
+      totalVnd: 1_500_000,
+      pendingTotalVnd: 50_000,
+      amountByStatus: { APPROVED: 1_500_000, PENDING: 50_000, REJECTED: 30_000, VOIDED: 20_000 },
       byCategory: {
         RENT: 1_000_000,
         PAYROLL: 400_000,
         UTILITIES: 100_000,
-        SUPPLIES: 50_000,
-        MAINTENANCE: 30_000,
-        WASTE: 20_000,
+        SUPPLIES: 0,
+        MAINTENANCE: 0,
+        WASTE: 0,
       },
     });
     expect(list.data[0].branch.code).toBe("RPA");
@@ -817,6 +821,75 @@ describe("RP expenses and profit/loss", () => {
       refundedVnd: 10_000,
       preTaxProfitVnd: total - Math.round((total * 40) / 100) - 10_000,
     });
+    // Bug 13: the best-seller report takes the refund off the product's net sales too.
+    const products = (await get(`/reports/products?${range}&groupBy=variant`)).data;
+    expect(products.rows).toEqual([
+      expect.objectContaining({
+        sku: "TS01-M",
+        grossSalesVnd: total,
+        refundedVnd: 10_000,
+        netSalesVnd: total - 10_000,
+      }),
+    ]);
+    expect(products.totals.netSalesVnd).toBe(total - 10_000);
+  });
+
+  it("splits a refund over the lines and deducts it from the campaign (bug 13)", async () => {
+    // November holds only this order, so the figures are exact.
+    const ts = variants["TS01-M"]?.price ?? 0;
+    const tt = variants["TT01-M"]?.price ?? 0;
+    const orderId = await order({
+      key: "O91",
+      branchId: branch.A,
+      date: "2026-11-05",
+      time: "10:00",
+      channel: "ONLINE",
+      status: "COMPLETED",
+      lines: [
+        { sku: "TS01-M", quantity: 1, discount: 5_000 },
+        { sku: "TT01-M", quantity: 1, discount: 0 },
+      ],
+      promotionDiscount: 5_000,
+    });
+    const promotion = await db.promotion.findFirstOrThrow({ where: { code: "T-RP20" } });
+    await db.orderPromotion.create({
+      data: {
+        orderId,
+        promotionId: promotion.id,
+        branchId: branch.A,
+        businessDate: new Date("2026-11-05T00:00:00.000Z"),
+        code: "T-RP20",
+        name: promotion.name,
+        discountType: "PERCENT",
+        promotionVersion: 0,
+        discountVnd: 5_000,
+        eligibleSubtotalVnd: ts,
+      },
+    });
+    const paid = ts + tt - 5_000;
+    const payment = await db.payment.create({
+      data: { orderId, method: "COD", status: "SUCCEEDED", amountVnd: paid },
+    });
+    // A refund larger than the items (a shipping fee, say) is capped at the item value.
+    await db.refund.create({
+      data: {
+        paymentId: payment.id,
+        amountVnd: paid + 5_000,
+        reason: "Hoàn toàn bộ",
+        approvedById: user.mgrA,
+        idempotencyKey: `rp-refund-${randomUUID()}`,
+      },
+    });
+    const range = `from=2026-11-05&to=2026-11-05&branchId=${branch.A}`;
+    const rows = (await get(`/reports/products?${range}&groupBy=variant`)).data.rows;
+    const bySku = (sku: string) => rows.find((r: { sku: string }) => r.sku === sku);
+    expect(bySku("TS01-M")).toMatchObject({ refundedVnd: ts - 5_000, netSalesVnd: 0 });
+    expect(bySku("TT01-M")).toMatchObject({ refundedVnd: tt, netSalesVnd: 0 });
+    const campaigns = (await get(`/reports/promotions?${range}`)).data;
+    expect(
+      campaigns.rows.find((r: { promotion: { code: string } }) => r.promotion.code === "T-RP20"),
+    ).toMatchObject({ uses: 1, refundedVnd: paid + 5_000, estimatedTaxVnd: 0 });
+    expect(campaigns.totals.refundedVnd).toBe(paid + 5_000);
   });
 
   it("AT-RP-24 drops a voided voucher from profit and loss", async () => {

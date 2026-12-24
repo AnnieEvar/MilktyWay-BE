@@ -280,6 +280,27 @@ describe("categories and option groups", () => {
     expect(list.body.data.map((c: { code: string }) => c.code)).toContain("ca-test");
   });
 
+  it("refuses to turn off a category that still holds products on sale (bug 7)", async () => {
+    const ts01 = await db.product.findFirstOrThrow({ where: { code: "TS01" } });
+    const refused = await request(app)
+      .patch(api(`/categories/${ts01.categoryId}`))
+      .set(as.admin)
+      .send({ isActive: false })
+      .expect(409);
+    expect(refused.body.error.code).toBe("CA_CATEGORY_IN_USE");
+    expect(refused.body.error.details.products).toContain("TS01");
+    expect((await db.category.findUniqueOrThrow({ where: { id: ts01.categoryId } })).isActive).toBe(
+      true,
+    );
+    // A category with no product on sale can still be turned off and on.
+    for (const isActive of [false, true])
+      await request(app)
+        .patch(api(`/categories/${testCategoryId}`))
+        .set(as.admin)
+        .send({ isActive })
+        .expect(200);
+  });
+
   it("manages option groups and values with their rules", async () => {
     const list = await request(app).get(api("/option-groups")).set(as.admin).expect(200);
     expect(list.body.data.map((g: { code: string }) => g.code)).toEqual([

@@ -153,6 +153,14 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       });
       return shifts.map((shift) => shift.id);
     },
+    async openBranchShifts(branchId) {
+      const shifts = await db.cashShift.findMany({
+        where: { closedAt: null, terminal: { branchId } },
+        select: { id: true, terminal: { select: { code: true } } },
+        orderBy: { openedAt: "asc" },
+      });
+      return shifts.map((shift) => ({ id: shift.id, terminalCode: shift.terminal.code }));
+    },
     loadCatalog: (branchId, at) =>
       createPrismaCatalogRepository(db).loadCatalogData({ branchId, at }),
     loadApprovedRecipes: (input) => createPrismaCatalogRepository(db).loadApprovedRecipes(input),
