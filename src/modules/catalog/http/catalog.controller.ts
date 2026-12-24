@@ -244,6 +244,17 @@ export function createCatalogController(service: CatalogService) {
         data: await service.withdrawRecipe(context(res), param(req, "recipeId"), input),
       });
     },
+    async previewSubstitution(req: Request, res: Response) {
+      const input = schemas.substitutionPreviewSchema.parse(req.body);
+      res.status(201).json({ data: await service.previewSubstitution(context(res), input) });
+    },
+    async applySubstitution(req: Request, res: Response) {
+      const input = schemas.substitutionApplySchema.parse(req.body);
+      res.status(201).json({ data: await service.applySubstitution(context(res), input) });
+    },
+    async recipeSubstitutions(req: Request, res: Response) {
+      res.json({ data: await service.recipeSubstitutions(context(res), param(req, "recipeId")) });
+    },
     async approveRecipe(req: Request, res: Response) {
       const input = schemas.approveSchema.parse(req.body ?? {});
       res.json({ data: await service.approveRecipe(context(res), param(req, "recipeId"), input) });

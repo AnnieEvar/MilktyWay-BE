@@ -318,6 +318,7 @@ const requirements = z.object({
   totals: z.array(requirementItem),
 });
 
+const actorRef = z.object({ id: uuid, fullName: z.string().nullable() });
 const reviewFields = {
   createdById: uuid,
   submittedAt: date.nullable(),
@@ -391,6 +392,22 @@ const recipeSummary = z.object({
   status: recipeStatus,
   changeReason: z.string(),
   approvedAt: date.nullable(),
+  priority: z
+    .number()
+    .int()
+    .describe(
+      "M05: 1 = core (P1) … 3 = low (P3). PATCH with priority alone changes it on any live version.",
+    ),
+  submittedById: uuid.nullable(),
+  actors: z
+    .object({
+      createdBy: actorRef,
+      submittedBy: actorRef.nullable(),
+      reviewedBy: actorRef.nullable(),
+    })
+    .describe(
+      "M03: names of the creator, submitter and reviewer; fullName null for an unknown id.",
+    ),
   sku: z.string().nullable(),
   optionCode: z.string().nullable(),
   outputItemCode: z.string().nullable(),
@@ -764,6 +781,40 @@ export const catalogOpenApi = {
     },
 
     // --- Recipes (E1–E11) -------------------------------------------------------
+    "/api/v1/catalog/recipes/substitutions/preview": {
+      post: write("previewRecipeSubstitution", "Preview a bulk ingredient substitution (RCP-01)", {
+        body: schemas.substitutionPreviewSchema,
+        status: 201,
+        response: dataResponse({ type: "object" }),
+        description: [
+          "catalog.manage. Nothing changes: for each APPROVED recipe returns the lines before/after, the next version number, the product, the cost of the changed lines from the average PASS lot cost (null when a price is missing, never 0) and problems (NOT_APPROVED, NOT_IN_RECIPE, ALREADY_USES_TARGET, UNIT_MISMATCH when the base units differ and no quantity is given, INVALID_RESULT).",
+          "Returns previewId, valid for 30 minutes, and applicable = no recipe has a problem.",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/catalog/recipes/substitutions": {
+      post: write("applyRecipeSubstitution", "Apply a previewed substitution (RCP-02)", {
+        body: schemas.substitutionApplySchema,
+        status: 201,
+        response: dataResponse({ type: "object" }),
+        description: [
+          "catalog.manage. Creates the next version of every previewed recipe with the ingredient replaced and submits it for approval (PENDING_APPROVAL); the live version keeps selling until approved. disposition records how existing batches are handled (SELL_THROUGH or DISCARD_REMAKE); batch history is never rewritten.",
+          "409 CA_SUBSTITUTION_STALE when a recipe changed after the preview (preview again), CA_SUBSTITUTION_EXPIRED, CA_SUBSTITUTION_APPLIED. All or nothing.",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/catalog/recipes/{recipeId}/substitutions": {
+      get: catalogOperation(
+        "listRecipeSubstitutions",
+        "Substitution history of a recipe (RCP-03)",
+        {
+          parameters: RECIPE,
+          response: dataResponse({ type: "array", items: { type: "object" } }),
+          description:
+            "catalog.read. Applied substitutions where this recipe was the source or the new version, newest first: who, when, from/to item, quantity, disposition, reason.",
+        },
+      ),
+    },
     "/api/v1/catalog/recipes": {
       get: catalogOperation("listRecipes", "List recipes", {
         query: schemas.recipeListSchema,

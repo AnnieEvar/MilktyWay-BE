@@ -318,8 +318,10 @@ export const recipeListSchema = z
   })
   .strict();
 const changeReason = z.string().trim().min(1).max(500);
+/** M05: 1 = core (P1), 2 = normal (P2), 3 = low (P3). */
+const priority = z.number().int().min(1).max(3);
 export const createRecipeSchema = z.union([
-  z.object({ fromRecipeId: z.uuid(), changeReason }).strict(),
+  z.object({ fromRecipeId: z.uuid(), changeReason, priority: priority.optional() }).strict(),
   z
     .object({
       targetType: z.enum(["VARIANT", "OPTION_VALUE", "INVENTORY_ITEM"]),
@@ -330,6 +332,7 @@ export const createRecipeSchema = z.union([
       changeReason,
       items: z.array(recipeItem).min(1).max(50),
       steps,
+      priority: priority.optional(),
     })
     .strict(),
 ]);
@@ -340,6 +343,26 @@ export const updateRecipeSchema = z
     changeReason: changeReason.optional(),
     items: z.array(recipeItem).min(1).max(50).optional(),
     steps: z.array(z.string().trim().min(1).max(500)).max(30).optional(),
+    priority: priority.optional(),
+  })
+  .strict();
+
+// --- RCP-01–03 bulk ingredient substitution ----------------------------------------
+
+export const substitutionPreviewSchema = z
+  .object({
+    fromInventoryItemId: z.uuid(),
+    toInventoryItemId: z.uuid(),
+    /** New quantity per replaced line, base unit of the new item; omitted = keep each line's. */
+    quantity: decimal.optional(),
+    recipeIds: z.array(z.uuid()).min(1).max(50),
+  })
+  .strict();
+export const substitutionApplySchema = z
+  .object({
+    previewId: z.uuid(),
+    reason: z.string().trim().min(1).max(500),
+    disposition: z.enum(["SELL_THROUGH", "DISCARD_REMAKE"]),
   })
   .strict();
 

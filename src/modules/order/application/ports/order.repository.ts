@@ -1,5 +1,6 @@
 /** Data access needed by the order use cases. Implemented with Prisma in infrastructure/. */
 import type { ApprovedRecipe, CatalogData } from "../../../catalog/domain/catalog.js";
+import type { DraftRepository } from "./draft.repository.js";
 import type { RedemptionDraft } from "../../../promotion/application/promotion-pricing.js";
 import type { PromotionPricingRepository } from "../../../promotion/application/ports/promotion.repository.js";
 import type {
@@ -283,7 +284,7 @@ export interface OrderConsumptionResult {
   costVnd: number;
 }
 
-export interface OrderRepository extends PromotionPricingRepository {
+export interface OrderRepository extends PromotionPricingRepository, DraftRepository {
   findBranch(branchId: string): Promise<BranchRef | null>;
   findTerminal(terminalId: string): Promise<TerminalRef | null>;
   /** Ids of the shifts of a terminal that are still open. */
@@ -306,6 +307,15 @@ export interface OrderRepository extends PromotionPricingRepository {
   findOrder(orderId: string): Promise<OrderRecord | null>;
   findOrderIdByCode(code: string): Promise<string | null>;
   listOrders(filter: OrderListFilter): Promise<{ items: OrderSummaryRecord[]; total: number }>;
+  /** M04: sums of the COMPLETED orders matching the list filter (every page). */
+  orderListTotals(filter: OrderListCriteria): Promise<{
+    completedCount: number;
+    grossVnd: number;
+    discountVnd: number;
+    refundedVnd: number;
+    actualCogsVnd: number;
+    costedGrossVnd: number;
+  }>;
   customerOrders(input: {
     customerId: string;
     phone: string;

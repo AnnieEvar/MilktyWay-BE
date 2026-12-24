@@ -44,6 +44,7 @@ export function createOrderRouter(
     [
       "/orders",
       "/pos/orders",
+      "/pos/drafts",
       "/kitchen",
       "/customers/me/orders",
       "/order-cancel-requests",
@@ -74,6 +75,12 @@ export function createOrderRouter(
 
   // Staff (S1–S12)
   router.post("/pos/orders", browserBoundary, protect, c.createPos);
+  router.get("/pos/drafts", protect, c.listDrafts);
+  router.post("/pos/drafts", browserBoundary, protect, c.holdDraft);
+  router.get("/pos/drafts/:draftId", protect, c.getDraft);
+  router.patch("/pos/drafts/:draftId", browserBoundary, protect, c.updateDraft);
+  router.post("/pos/drafts/:draftId/resume", browserBoundary, protect, c.resumeDraft);
+  router.post("/pos/drafts/:draftId/discard", browserBoundary, protect, c.discardDraft);
   router.get("/orders", protect, c.list);
   router.get("/orders/counts", protect, c.counts);
   router.get("/orders/:idOrCode", protect, c.get);

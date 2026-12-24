@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { AppError, notFound } from "../../../shared/application/errors.js";
 import { createPrismaCatalogRepository } from "../../catalog/infrastructure/prisma-catalog.repository.js";
 import { createPrismaPromotionRepository } from "../../promotion/infrastructure/prisma-promotion.repository.js";
+import { createPrismaDraftRepository } from "./prisma-draft.repository.js";
 import { consumeStockForOrder } from "../../inventory/infrastructure/order-consumption.js";
 import { dateOnly } from "../domain/identity.js";
 import type { OrderStatus } from "../domain/order.js";
@@ -123,6 +124,7 @@ export function orderListWhere(filter: OrderListCriteria): Prisma.OrderWhereInpu
 export function createPrismaOrderRepository(db: Database): OrderRepository {
   const promotions = createPrismaPromotionRepository(db);
   return {
+    ...createPrismaDraftRepository(db),
     findRulesByCodes: (codes) => promotions.findRulesByCodes(codes),
     activeBranchIds: () => promotions.activeBranchIds(),
     usageFor: (ids, view) => promotions.usageFor(ids, view),
@@ -351,6 +353,34 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
           ...(at ? { createdAt: at } : {}),
         },
       });
+    },
+    async orderListTotals(filter) {
+      const where: Prisma.OrderWhereInput = { AND: [orderListWhere(filter), { status: "COMPLETED" }] };
+      const [sums, costed, refunds] = await Promise.all([
+        db.order.aggregate({
+          where,
+          _count: { _all: true },
+          _sum: {
+            subtotalVnd: true,
+            memberDiscountVnd: true,
+            promotionDiscountVnd: true,
+            costOfGoodsVnd: true,
+          },
+        }),
+        db.order.aggregate({
+          where: { AND: [where, { costOfGoodsVnd: { not: null } }] },
+          _sum: { subtotalVnd: true },
+        }),
+        db.refund.aggregate({ where: { payment: { order: where } }, _sum: { amountVnd: true } }),
+      ]);
+      return {
+        completedCount: sums._count._all,
+        grossVnd: sums._sum.subtotalVnd ?? 0,
+        discountVnd: (sums._sum.memberDiscountVnd ?? 0) + (sums._sum.promotionDiscountVnd ?? 0),
+        refundedVnd: refunds._sum.amountVnd ?? 0,
+        actualCogsVnd: sums._sum.costOfGoodsVnd ?? 0,
+        costedGrossVnd: costed._sum.subtotalVnd ?? 0,
+      };
     },
     consumeStock: (input) => consumeStockForOrder(db, input),
     async setCostOfGoods(orderId, costVnd) {

@@ -12,6 +12,8 @@ export interface OrderSettings {
   paymentTimeoutMinutes: number;
   paymentMockEnabled: boolean;
   shipping: ShippingPolicy;
+  /** M04: COGS% for completed orders without a real cost (same setting as RP, default 40). */
+  cogsPercent?: number;
 }
 
 export interface OrderDeps {

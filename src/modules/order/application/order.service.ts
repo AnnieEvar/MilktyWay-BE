@@ -1,7 +1,7 @@
 /** Order use cases (doc/modules/order/03-api-contract.md). */
 import { AppError, forbidden, notFound } from "../../../shared/application/errors.js";
 import type { AuthContext } from "../../../shared/application/auth-context.js";
-import { assertBranchPermission, type Permission } from "../../auth-users/index.js";
+import { assertBranchPermission, hasPermission, type Permission } from "../../auth-users/index.js";
 import { businessDate, isUuid, orderCode, requestHash } from "../domain/identity.js";
 import {
   assertCancelRequestApprovable,
@@ -46,6 +46,7 @@ import { redemptionDrafts } from "../../promotion/application/promotion-pricing.
 import { kitchenGuides, orderRequirements } from "./kitchen-guide.js";
 import { createInvoiceService } from "./invoice.service.js";
 import { createComplaintService } from "./complaint.service.js";
+import { createDraftService, effectiveStatus } from "./draft.service.js";
 import {
   assertOrderable,
   memberOf,
@@ -86,6 +87,8 @@ export interface QuoteInput {
   promotionCodes?: string[] | undefined;
 }
 export interface PosOrderInput {
+  /** M01: the held cart this sale comes from (POS-05). */
+  draft?: { id: string; lockVersion: number } | undefined;
   terminalId: string;
   channel: "COUNTER" | "TAKEAWAY";
   lines: OrderLineInput[];
@@ -187,10 +190,63 @@ const hashed = <T extends { promotionCodes?: string[] | undefined }>(input: T) =
   promotionCodes: input.promotionCodes?.length ? [...input.promotionCodes].sort() : undefined,
 });
 
+/** M04 (doc/modules/order/09-pos-drafts.md §5): revenue of the COMPLETED orders of a filter. */
+export function listSummary(
+  totals: Awaited<ReturnType<OrderRepository["orderListTotals"]>>,
+  cogsPercent: number,
+) {
+  const netSalesVnd = totals.grossVnd - totals.discountVnd - totals.refundedVnd;
+  const estimated = Math.round(((totals.grossVnd - totals.costedGrossVnd) * cogsPercent) / 100);
+  const cogsVnd = totals.actualCogsVnd + estimated;
+  return {
+    basis: "COMPLETED" as const,
+    completedOrderCount: totals.completedCount,
+    grossSalesVnd: totals.grossVnd,
+    discountVnd: totals.discountVnd,
+    refundedVnd: totals.refundedVnd,
+    netSalesVnd,
+    cogsVnd,
+    actualCogsVnd: totals.actualCogsVnd,
+    cogsPercent,
+    grossProfitVnd: netSalesVnd - cogsVnd,
+  };
+}
+
 const isConflict = (error: unknown) => error instanceof AppError && error.code === "OR_CONFLICT";
 
 export function createOrderService(deps: OrderDeps) {
   const { repository, unitOfWork, clock, settings } = deps;
+
+  /** M01 (09 §4): only the staff member holding the claim, or the holder of a free cart. */
+  async function convertDraft(
+    repo: OrderRepository,
+    principal: StaffPrincipal,
+    ref: { id: string; lockVersion: number },
+    branchId: string,
+    orderId: string,
+    now: Date,
+  ) {
+    const draft = await repo.findDraft(ref.id);
+    if (!draft || draft.branch.id !== branchId) throw notFound();
+    const status = effectiveStatus(draft, now);
+    const owner = status === "CLAIMED" ? draft.claimedBy?.id : draft.heldBy.id;
+    if (status === "CONVERTED" || status === "DISCARDED")
+      throw orError(409, "OR_DRAFT_CLOSED", "Đơn giữ đã được chốt hoặc đã hủy.");
+    if (owner !== principal.user.id)
+      throw orError(409, "OR_DRAFT_CLAIMED", "Đơn giữ đang được quầy khác xử lý.");
+    if (
+      draft.lockVersion !== ref.lockVersion ||
+      !(await repo.updateDraft(draft.id, draft.lockVersion, {
+        status: "CONVERTED",
+        claim: null,
+        convertedOrderId: orderId,
+        convertedAt: now,
+      }))
+    )
+      throw orError(409, "OR_VERSION_CONFLICT", "Đơn giữ vừa được cập nhật. Vui lòng tải lại.", {
+        current: draft.lockVersion,
+      });
+  }
 
   async function load(repo: OrderRepository, orderId: string): Promise<OrderRecord> {
     const order = await repo.findOrder(orderId);
@@ -393,6 +449,7 @@ export function createOrderService(deps: OrderDeps) {
   return {
     ...createInvoiceService(deps),
     ...createComplaintService(deps),
+    ...createDraftService(deps),
 
     // --- Q1 ---------------------------------------------------------------
     async quote(context: AuthContext | undefined, input: QuoteInput) {
@@ -473,7 +530,7 @@ export function createOrderService(deps: OrderDeps) {
               totalVnd: total,
             });
 
-          return repo.createOrder({
+          const orderId = await repo.createOrder({
             ...(await nextCode(repo, branch, now)),
             branchId: branch.id,
             channel: input.channel,
@@ -520,6 +577,10 @@ export function createOrderService(deps: OrderDeps) {
                 : null,
             promotions: redemptionDrafts(quote.promotion),
           });
+          // M01: a held cart becomes this order in the same transaction, exactly once.
+          if (input.draft)
+            await convertDraft(repo, principal, input.draft, branch.id, orderId, now);
+          return orderId;
         }),
       );
       return {
@@ -683,7 +744,16 @@ export function createOrderService(deps: OrderDeps) {
         page: query.page,
         pageSize: query.pageSize,
       });
-      return { items: page.items.map(staffSummaryView), total: page.total };
+      // M04: totals of the whole filter, for staff allowed to see sales figures.
+      const summary = hasPermission(principal, "reports.read")
+        ? listSummary(
+            await repository.orderListTotals(
+              orderListCriteria(query, scopeBranchIds(principal, query.branchId)),
+            ),
+            settings.cogsPercent ?? 40,
+          )
+        : null;
+      return { items: page.items.map(staffSummaryView), total: page.total, summary };
     },
 
     async getOrder(context: AuthContext, idOrCode: string) {
