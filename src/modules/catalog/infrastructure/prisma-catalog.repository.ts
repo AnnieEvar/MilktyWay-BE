@@ -3,6 +3,7 @@ import { AppError, notFound } from "../../../shared/application/errors.js";
 import type {
   CatalogRepository,
   CatalogUnitOfWork,
+  SubstitutionRecord,
   WriteGuard,
 } from "../application/ports/catalog.repository.js";
 import type {
@@ -124,7 +125,68 @@ function toApprovedRecipe(record: RecipeRow): ApprovedRecipe {
   };
 }
 
-function toRecipe(record: RecipeRow): RecipeRecord {
+type Actors = Map<string, string>;
+const actor = (names: Actors, id: string) => ({ id, fullName: names.get(id) ?? null });
+
+/** M03: names of the recipe's creator, submitter and reviewer (ids that match no user stay null). */
+async function recipeActors(db: Database, records: readonly RecipeRow[]): Promise<Actors> {
+  const ids = [
+    ...new Set(
+      records.flatMap((r) =>
+        [r.createdById, r.submittedById, r.reviewedById].filter((id): id is string => !!id),
+      ),
+    ),
+  ];
+  if (ids.length === 0) return new Map();
+  const users = await db.user.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, fullName: true },
+  });
+  return new Map(users.map((user) => [user.id, user.fullName]));
+}
+
+const substitutionInclude = {
+  fromItem: { select: { id: true, code: true, name: true } },
+  toItem: { select: { id: true, code: true, name: true } },
+} as const;
+type SubstitutionRow = Prisma.RecipeSubstitutionGetPayload<{
+  include: typeof substitutionInclude;
+}>;
+
+async function substitutionActors(db: Database, rows: readonly SubstitutionRow[]) {
+  const ids = [...new Set(rows.flatMap((r) => (r.appliedById ? [r.appliedById] : [])))];
+  if (ids.length === 0) return new Map<string, string>();
+  const users = await db.user.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, fullName: true },
+  });
+  return new Map(users.map((user) => [user.id, user.fullName]));
+}
+
+function toSubstitution(row: SubstitutionRow, names: Actors): SubstitutionRecord {
+  return {
+    id: row.id,
+    status: row.status as SubstitutionRecord["status"],
+    fromItemId: row.fromItemId,
+    toItemId: row.toItemId,
+    quantity: row.quantity,
+    plan: row.plan as unknown as SubstitutionRecord["plan"],
+    sourceRecipeIds: row.sourceRecipeIds,
+    newRecipeIds: row.newRecipeIds,
+    disposition: row.disposition,
+    reason: row.reason,
+    createdById: row.createdById,
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+    appliedById: row.appliedById,
+    appliedAt: row.appliedAt,
+    fromItem: row.fromItem,
+    toItem: row.toItem,
+    appliedBy: row.appliedById ? actor(names, row.appliedById) : null,
+  };
+}
+
+function toRecipe(record: RecipeRow, names: Actors = new Map()): RecipeRecord {
   return {
     id: record.id,
     code: record.code,
@@ -136,7 +198,14 @@ function toRecipe(record: RecipeRow): RecipeRecord {
     yieldQuantity: decimal(record.yieldQuantity),
     status: record.status,
     changeReason: record.changeReason,
+    priority: record.priority,
     createdById: record.createdById,
+    submittedById: record.submittedById,
+    actors: {
+      createdBy: actor(names, record.createdById),
+      submittedBy: record.submittedById ? actor(names, record.submittedById) : null,
+      reviewedBy: record.reviewedById ? actor(names, record.reviewedById) : null,
+    },
     submittedAt: record.submittedAt,
     reviewedById: record.reviewedById,
     reviewedAt: record.reviewedAt,
@@ -736,11 +805,12 @@ export function createPrismaCatalogRepository(db: Database): CatalogRepository {
           }),
         () => db.recipe.count({ where }),
       ]);
-      return { items: records.map(toRecipe), total };
+      const names = await recipeActors(db, records);
+      return { items: records.map((record) => toRecipe(record, names)), total };
     },
     async findRecipe(id) {
       const record = await db.recipe.findUnique({ where: { id }, include: recipeInclude });
-      return record ? toRecipe(record) : null;
+      return record ? toRecipe(record, await recipeActors(db, [record])) : null;
     },
     async maxRecipeVersion(target) {
       const result = await db.recipe.aggregate({
@@ -772,6 +842,56 @@ export function createPrismaCatalogRepository(db: Database): CatalogRepository {
     },
     async deleteRecipe(id, guard) {
       return (await db.recipe.deleteMany({ where: { id, ...statusWhere(guard) } })).count > 0;
+    },
+    async itemUnitCosts(ids) {
+      if (ids.length === 0) return new Map();
+      const rows = await db.$queryRaw<{ id: string; cost: unknown }[]>`
+        SELECT inventory_item_id::text AS id,
+               sum(quantity * unit_cost) / nullif(sum(quantity), 0) AS cost
+        FROM inventory_lots
+        WHERE inventory_item_id = ANY(${ids}::uuid[]) AND quality = 'PASS' AND quantity > 0
+        GROUP BY 1`;
+      return new Map(
+        rows.filter((r) => r.cost !== null).map((r) => [r.id, Number(r.cost)] as const),
+      );
+    },
+    async variantProductNames(variantIds) {
+      if (variantIds.length === 0) return new Map();
+      const rows = await db.productVariant.findMany({
+        where: { id: { in: variantIds } },
+        select: { id: true, product: { select: { name: true } } },
+      });
+      return new Map(rows.map((row) => [row.id, row.product.name]));
+    },
+    async createSubstitution({ plan, ...input }) {
+      const row = await db.recipeSubstitution.create({
+        data: { ...input, plan: plan as unknown as Prisma.InputJsonValue },
+        select: { id: true },
+      });
+      return row.id;
+    },
+    async findSubstitution(id) {
+      const row = await db.recipeSubstitution.findUnique({ where: { id }, include: substitutionInclude });
+      return row ? toSubstitution(row, await substitutionActors(db, [row])) : null;
+    },
+    async markSubstitutionApplied(id, { newRecipeIds, disposition, reason, appliedById, at }) {
+      const result = await db.recipeSubstitution.updateMany({
+        where: { id, status: "PREVIEW" },
+        data: { status: "APPLIED", newRecipeIds, disposition, reason, appliedById, appliedAt: at },
+      });
+      return result.count === 1;
+    },
+    async substitutionsOf(recipeId) {
+      const rows = await db.recipeSubstitution.findMany({
+        where: {
+          status: "APPLIED",
+          OR: [{ sourceRecipeIds: { has: recipeId } }, { newRecipeIds: { has: recipeId } }],
+        },
+        include: substitutionInclude,
+        orderBy: [{ appliedAt: "desc" }, { id: "asc" }],
+      });
+      const names = await substitutionActors(db, rows);
+      return rows.map((row) => toSubstitution(row, names));
     },
     async findInventoryItems(ids) {
       const records = await db.inventoryItem.findMany({

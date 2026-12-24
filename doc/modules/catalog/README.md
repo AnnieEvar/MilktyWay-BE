@@ -17,6 +17,7 @@ Ngoại lệ có chủ đích: tài liệu viết bằng **tiếng Việt** (chu
 | 4 | [04-seed-and-acceptance.md](04-seed-and-acceptance.md) | Dữ liệu seed, test nghiệm thu, việc FE phải sửa |
 | 5 | [05-implementation-plan.md](05-implementation-plan.md) | Kế hoạch triển khai nhanh, trạng thái từng bước |
 | 6 | [06-kiem-thu.md](06-kiem-thu.md) | Cách chạy test tự động, thử thủ công ([catalog.http](catalog.http)), kiểm tra cùng FE |
+| 8 | [08-recipe-operations.md](08-recipe-operations.md) | Tên người thao tác (M03), mức ưu tiên (M05), thay nguyên liệu hàng loạt (RCP-01–03) |
 
 ## 2. Nguồn đầu vào
 

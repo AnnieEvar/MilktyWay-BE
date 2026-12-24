@@ -23,6 +23,7 @@ Tài liệu viết bằng tiếng Việt. Tên định danh, enum, đường d�
 | 6 | [06-kiem-thu.md](06-kiem-thu.md) + [order.http](order.http) | Chạy test tự động, thử thủ công trên DB dev, kiểm tra cùng FE |
 | 7 | [07-stock-and-invoices.md](07-stock-and-invoices.md) | OR-3: trừ kho FEFO khi hoàn tất, giá vốn thật, hóa đơn |
 | 8 | [08-complaints.md](08-complaints.md) | Khiếu nại sau đơn (B05 của handoff Customer) |
+| 9 | [09-pos-drafts.md](09-pos-drafts.md) | Giữ đơn tại quầy (POS-01–06), chốt đơn giữ (M01), tổng theo bộ lọc (M04) |
 
 ## 2. Nguồn đầu vào
 

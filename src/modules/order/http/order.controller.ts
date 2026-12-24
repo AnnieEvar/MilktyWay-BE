@@ -67,7 +67,12 @@ export function createOrderController(service: OrderService) {
       const result = await service.listOrders(context(res), query);
       res.json({
         data: result.items,
-        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+        meta: {
+          page: query.page,
+          pageSize: query.pageSize,
+          total: result.total,
+          ...(result.summary ? { summary: result.summary } : {}),
+        },
       });
     },
     async get(req: Request, res: Response) {
@@ -187,6 +192,41 @@ export function createOrderController(service: OrderService) {
       res.json({
         data: await service.respondComplaint(context(res), param(req, "complaintId"), input),
       });
+    },
+    // --- POS-01–06 held carts ---------------------------------------------------
+    async holdDraft(req: Request, res: Response) {
+      // Optional here: a retried hold with the same key returns the same cart.
+      const header = req.get("idempotency-key")?.trim();
+      const key = header ? idempotencyKey(req) : null;
+      const input = schemas.createDraftSchema.parse(req.body);
+      const { draft, created } = await service.holdDraft(context(res), key, input);
+      res.status(created ? 201 : 200).json({ data: draft });
+    },
+    async listDrafts(req: Request, res: Response) {
+      const query = schemas.draftListQuerySchema.parse(req.query);
+      const result = await service.listDrafts(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async getDraft(req: Request, res: Response) {
+      res.json({ data: await service.getDraft(context(res), param(req, "draftId")) });
+    },
+    async updateDraft(req: Request, res: Response) {
+      const body = schemas.updateDraftSchema.parse(req.body);
+      const input = Object.fromEntries(
+        Object.entries(body).filter(([, value]) => value !== undefined),
+      ) as Parameters<OrderService["updateDraft"]>[2];
+      res.json({ data: await service.updateDraft(context(res), param(req, "draftId"), input) });
+    },
+    async resumeDraft(req: Request, res: Response) {
+      const input = schemas.resumeDraftSchema.parse(req.body);
+      res.json({ data: await service.resumeDraft(context(res), param(req, "draftId"), input) });
+    },
+    async discardDraft(req: Request, res: Response) {
+      const input = schemas.discardDraftSchema.parse(req.body);
+      res.json({ data: await service.discardDraft(context(res), param(req, "draftId"), input) });
     },
   };
 }

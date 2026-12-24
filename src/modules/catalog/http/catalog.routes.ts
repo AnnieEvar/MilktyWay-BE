@@ -95,6 +95,10 @@ export function createCatalogRouter(
   router.get("/catalog/prices", protect, c.effectivePrices);
 
   // Recipes (E1–E11)
+  // RCP-01–03: fixed paths before /:recipeId.
+  router.post("/catalog/recipes/substitutions/preview", ...write, c.previewSubstitution);
+  router.post("/catalog/recipes/substitutions", ...write, c.applySubstitution);
+  router.get("/catalog/recipes/:recipeId/substitutions", protect, c.recipeSubstitutions);
   router.get("/catalog/recipes", protect, c.listRecipes);
   router.post("/catalog/recipes", ...write, c.createRecipe);
   router.get("/catalog/recipes/:recipeId", protect, c.getRecipe);

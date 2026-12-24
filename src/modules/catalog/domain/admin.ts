@@ -205,6 +205,15 @@ export interface RecipeRecord extends RecipeTarget, ReviewFields {
   status: RecipeStatus;
   changeReason: string;
   approvedAt: Date | null;
+  /** M05: 1 (core) … 3; operational, changed without a new version. */
+  priority: number;
+  submittedById: string | null;
+  /** M03: display names next to the ids; fullName null when the id is no known user. */
+  actors: {
+    createdBy: { id: string; fullName: string | null };
+    submittedBy: { id: string; fullName: string | null } | null;
+    reviewedBy: { id: string; fullName: string | null } | null;
+  };
   /** Human labels of the target: SKU, option value code, or output item code. */
   sku: string | null;
   optionCode: string | null;
@@ -227,6 +236,8 @@ export interface RecipeContent {
 }
 export type RecipePatch = Patch<RecipeContent> & {
   status?: RecipeStatus;
+  priority?: number;
+  submittedById?: string | null;
   submittedAt?: Date | null;
   reviewedById?: string | null;
   reviewedAt?: Date | null;
@@ -271,6 +282,7 @@ export type CatalogAuditAction =
   | "CATALOG_PRICE_LIST_APPROVED"
   | "CATALOG_PRICE_LIST_REJECTED"
   | "CATALOG_RECIPE_APPROVED"
+  | "CATALOG_RECIPE_SUBSTITUTED"
   | "CATALOG_RECIPE_REJECTED"
   | "CATALOG_PRODUCT_ACTIVATED"
   | "CATALOG_PRODUCT_DEACTIVATED"

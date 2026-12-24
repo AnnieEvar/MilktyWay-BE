@@ -300,6 +300,55 @@ const invoice = z.object({
   paymentStatus: orderPaymentStatus,
 });
 
+const draftActor = z.object({ id: uuid, fullName: z.string() });
+const posDraft = z.object({
+  id: uuid,
+  code: z.string().describe("GH-{branch}-{0001}, numbered per branch."),
+  branch: branchRef,
+  terminal: z.object({ id: uuid, code: z.string() }),
+  shiftId: uuid.nullable(),
+  channel: z.enum(["COUNTER", "TAKEAWAY"]),
+  label: z.string(),
+  customerPhone: z.string().nullable(),
+  promotionCodes: z.array(z.string()),
+  note: z.string(),
+  lines: z.array(
+    z.object({
+      variantId: uuid,
+      quantity: z.number().int(),
+      options: z.array(z.object({ optionValueId: uuid, quantity: z.number().int().optional() })),
+      note: z.string(),
+      display: z
+        .object({
+          productName: z.string(),
+          sku: z.string(),
+          sizeCode: z.string(),
+          options: z.array(
+            z.object({ optionValueId: uuid, name: z.string(), quantity: z.number().int() }),
+          ),
+        })
+        .nullable()
+        .describe("Names quoted when the cart was saved; null when the line did not quote."),
+    }),
+  ),
+  lineCount: z.number().int(),
+  cupCount: z.number().int(),
+  subtotalVnd: vnd.nullable(),
+  status: z.enum(["HELD", "CLAIMED", "CONVERTED", "DISCARDED"]),
+  heldBy: draftActor,
+  heldAt: date,
+  claimedBy: draftActor.nullable(),
+  claimedTerminalId: uuid.nullable(),
+  claimExpiresAt: date.nullable(),
+  convertedOrderId: uuid.nullable(),
+  convertedAt: date.nullable(),
+  discardedAt: date.nullable(),
+  discardReason: z.string().nullable(),
+  lockVersion: z.number().int(),
+  createdAt: date,
+  updatedAt: date,
+});
+
 const complaintCategory = z.enum([
   "PRODUCT_QUALITY",
   "WRONG_ITEM",
@@ -392,6 +441,9 @@ const write = (id: string, summary: string, options: Options = {}) =>
 /** Public route that also accepts an optional customer or staff token. */
 const optionalAuth = [{}, { bearerAuth: [] }];
 const complaintOperation = operation.bind(undefined, "OR - Complaints");
+const draftOperation = operation.bind(undefined, "OR - POS drafts");
+const draftWrite = (id: string, summary: string, options: Options = {}) =>
+  draftOperation(id, summary, { browser: true, ...options });
 const complaintWrite = (id: string, summary: string, options: Options = {}) =>
   complaintOperation(id, summary, { browser: true, ...options });
 
@@ -411,6 +463,7 @@ export const orderOpenApi = {
     OrderCancelRequest: jsonSchema(cancelRequest),
     Invoice: jsonSchema(invoice),
     InvoiceDetail: jsonSchema(invoice.extend({ order: staffOrder })),
+    PosDraft: jsonSchema(posDraft),
     CustomerComplaint: jsonSchema(customerComplaint),
     Complaint: jsonSchema(staffComplaint),
   },
@@ -451,7 +504,7 @@ export const orderOpenApi = {
         query: schemas.orderListQuerySchema,
         response: page("OrderSummary"),
         description:
-          "orders.read. ADMIN sees every branch; others only their assigned branches (403 for another branchId). status accepts a comma-separated list; from/to are Vietnam business dates; q searches code, name and phone.",
+          "orders.read. ADMIN sees every branch; others only their assigned branches (403 for another branchId). status accepts a comma-separated list; from/to are Vietnam business dates; q searches code, name and phone.\n\nM04: staff with reports.read also get meta.summary over the whole filter (every page) for its COMPLETED orders: completedOrderCount, grossSalesVnd, discountVnd, refundedVnd, netSalesVnd (= gross − discount − refunds, shipping excluded), cogsVnd (real cost where stock was issued at completion, cogsPercent of the rest), actualCogsVnd, grossProfitVnd (= net − COGS; a gross profit, operating expenses are not included). basis = COMPLETED.",
       }),
     },
     "/api/v1/customers/me/orders": {
@@ -514,7 +567,59 @@ export const orderOpenApi = {
         description: [
           "orders.pos at the terminal the staff member is assigned to (409 OR_TERMINAL_MISMATCH), which must have an open shift (409 OR_SHIFT_NOT_OPEN). By default the order starts CONFIRMED and PAID. With payment.defer=true it starts AWAITING_PAYMENT/UNPAID; use PA to create and confirm a payment session before kitchen preparation.",
           "CASH needs tenderedVnd ≥ total (422 OR_PAYMENT_INSUFFICIENT); changeVnd is returned. Same idempotency rules as C1.",
+          "M01: draft = { id, lockVersion } sells a held cart: in the same transaction the cart becomes CONVERTED and points to the order. Only whoever holds the claim (POS-05), or the holder of a cart nobody resumed, may sell it (409 OR_DRAFT_CLAIMED, OR_DRAFT_CLOSED, OR_VERSION_CONFLICT; no order is created then). The lines of this body are what is sold. A retry with the same Idempotency-Key returns the same order.",
         ].join("\n\n"),
+      }),
+    },
+    "/api/v1/pos/drafts": {
+      get: draftOperation("listPosDrafts", "List held carts (POS-02)", {
+        query: schemas.draftListQuerySchema,
+        response: page("PosDraft"),
+        description:
+          "orders.pos or orders.read in the caller's branches. status ACTIVE (default) = HELD + CLAIMED; a CLAIMED cart whose claim expired reads as HELD. q matches the code, label, phone or a product name. meta.total feeds the POS badge; each item has cupCount and subtotalVnd.",
+      }),
+      post: draftWrite("holdPosDraft", "Hold the current cart (POS-01)", {
+        parameters: [{ ...IDEMPOTENCY_KEY, required: false }],
+        body: schemas.createDraftSchema,
+        status: 201,
+        response: data("PosDraft"),
+        description:
+          "orders.pos at an assigned, active terminal (the open shift is recorded if there is one). Nothing is sold: no revenue, stock, points or kitchen ticket. The cart is quoted to store product names and a subtotal (null when a line does not quote), but holding never fails on prices. With an Idempotency-Key a retry returns the same cart (200).",
+      }),
+    },
+    "/api/v1/pos/drafts/{draftId}": {
+      get: draftOperation("getPosDraft", "Get a held cart (POS-03)", {
+        parameters: [pathId("draftId")],
+        response: data("PosDraft"),
+        description: "orders.pos or orders.read in scope; another branch reads as 404.",
+      }),
+      patch: draftWrite("updatePosDraft", "Edit and hold again (POS-04)", {
+        parameters: [pathId("draftId")],
+        body: schemas.updateDraftSchema,
+        response: data("PosDraft"),
+        description:
+          "orders.pos. A HELD cart by its holder, a CLAIMED one by whoever resumed it (409 OR_DRAFT_NOT_OWNER / OR_DRAFT_CLAIMED). Saving holds it again under the editor and releases the claim. 409 OR_VERSION_CONFLICT (details.current), OR_DRAFT_CLOSED.",
+      }),
+    },
+    "/api/v1/pos/drafts/{draftId}/resume": {
+      post: draftWrite("resumePosDraft", "Take a held cart to a counter (POS-05)", {
+        parameters: [pathId("draftId")],
+        body: schemas.resumeDraftSchema,
+        response: dataResponse({
+          type: "object",
+          properties: { draft: schemaRef("PosDraft"), quote: schemaRef("OrderQuote") },
+        }),
+        description:
+          "orders.pos at a counter of the same branch. Atomically claims the cart for 15 minutes (claimExpiresAt) and returns it with a fresh quote (prices, menu locks, promotions, line errors). 409 OR_DRAFT_CLAIMED with details.claimedBy / claimExpiresAt when another staff member holds the claim; OR_VERSION_CONFLICT; OR_DRAFT_CLOSED. Nothing is overwritten on failure.",
+      }),
+    },
+    "/api/v1/pos/drafts/{draftId}/discard": {
+      post: draftWrite("discardPosDraft", "Discard a held cart (POS-06)", {
+        parameters: [pathId("draftId")],
+        body: schemas.discardDraftSchema,
+        response: data("PosDraft"),
+        description:
+          "The holder, whoever resumed it, or a branch manager. A sold cart cannot be discarded (409 OR_DRAFT_CONVERTED). Audited with the reason.",
       }),
     },
     "/api/v1/orders/counts": {

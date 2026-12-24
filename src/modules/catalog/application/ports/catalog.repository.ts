@@ -150,11 +150,32 @@ export interface CatalogRepository {
   maxRecipeVersion(target: RecipeTarget): Promise<number>;
   findApprovedRecipeId(target: RecipeTarget, excludeId: string): Promise<string | null>;
   createRecipe(
-    input: RecipeTarget & RecipeContent & { code: string; versionNo: number; createdById: string },
+    input: RecipeTarget &
+      RecipeContent & { code: string; versionNo: number; createdById: string; priority?: number },
   ): Promise<string>;
   updateRecipe(id: string, guard: WriteGuard<RecipeStatus>, patch: RecipePatch): Promise<boolean>;
   deleteRecipe(id: string, guard: WriteGuard<RecipeStatus>): Promise<boolean>;
   findInventoryItems(ids: string[]): Promise<InventoryItemRef[]>;
+
+  // --- RCP-01–03 substitutions --------------------------------------------------
+  /** Average unit cost of usable lots (PASS, quantity > 0) per item; missing = no price. */
+  itemUnitCosts(ids: string[]): Promise<Map<string, number>>;
+  /** Product name of a variant's recipe, for the preview. */
+  variantProductNames(variantIds: string[]): Promise<Map<string, string>>;
+  createSubstitution(input: SubstitutionDraft): Promise<string>;
+  findSubstitution(id: string): Promise<SubstitutionRecord | null>;
+  /** PREVIEW → APPLIED, once (false if it was applied meanwhile). */
+  markSubstitutionApplied(
+    id: string,
+    input: {
+      newRecipeIds: string[];
+      disposition: string;
+      reason: string;
+      appliedById: string;
+      at: Date;
+    },
+  ): Promise<boolean>;
+  substitutionsOf(recipeId: string): Promise<SubstitutionRecord[]>;
 
   // --- Menu locks ----------------------------------------------------------
   listLocks(filter: { branchId: string; active?: boolean | undefined }): Promise<MenuLockRecord[]>;
@@ -181,4 +202,40 @@ export interface CatalogRepository {
 export interface CatalogUnitOfWork {
   /** Runs `work` in one serializable transaction (retried on serialization failures). */
   run<T>(work: (repository: CatalogRepository) => Promise<T>): Promise<T>;
+}
+
+/** RCP-01: what a substitution would do to one source recipe. */
+export interface SubstitutionPlanEntry {
+  recipeId: string;
+  code: string;
+  versionNo: number;
+  lockVersion: number;
+  /** Problems found at preview; a plan with any cannot be applied. */
+  problemCount: number;
+  /** Lines replacing the old ingredient, as the new version will hold them. */
+  items: { inventoryItemId: string; quantity: string; scaleBy: string; note: string }[];
+}
+
+export interface SubstitutionDraft {
+  fromItemId: string;
+  toItemId: string;
+  quantity: string | null;
+  plan: SubstitutionPlanEntry[];
+  sourceRecipeIds: string[];
+  createdById: string;
+  expiresAt: Date;
+}
+
+export interface SubstitutionRecord extends SubstitutionDraft {
+  id: string;
+  status: "PREVIEW" | "APPLIED";
+  newRecipeIds: string[];
+  disposition: string | null;
+  reason: string | null;
+  createdAt: Date;
+  appliedById: string | null;
+  appliedAt: Date | null;
+  fromItem: { id: string; code: string; name: string };
+  toItem: { id: string; code: string; name: string };
+  appliedBy: { id: string; fullName: string | null } | null;
 }

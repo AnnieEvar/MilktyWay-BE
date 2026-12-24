@@ -54,6 +54,8 @@ model User {
   notifications       StaffNotification[]
   issuedInvoices      Invoice[]           @relation("InvoiceIssuer")
   complaintResponses  OrderComplaint[]    @relation("ComplaintResponder")
+  heldDrafts          PosDraft[]          @relation("DraftHolder")
+  claimedDrafts       PosDraft[]          @relation("DraftClaimer")
 
   @@map("users")
 }
@@ -79,6 +81,8 @@ model Branch {
   orderSequences     OrderSequence[]
   invoices           Invoice[]
   complaints         OrderComplaint[]
+  posDrafts          PosDraft[]
+  posDraftSequence   PosDraftSequence?
   invoiceSequence    InvoiceSequence?
   promotionScopes    PromotionBranch[]
   orderPromotions    OrderPromotion[]
@@ -123,6 +127,7 @@ model PosTerminal {
   assignments StaffAssignment[]
   cashShifts  CashShift[]
   orders      Order[]
+  drafts      PosDraft[]
 
   @@unique([branchId, code])
   @@map("pos_terminals")
@@ -670,7 +675,10 @@ model Recipe {
   yieldQuantity Decimal          @map("yield_quantity") @db.Decimal(12, 3)
   status        RecipeStatus     @default(DRAFT)
   changeReason  String           @map("change_reason")
+  /// M05: 1 = core (P1) … 3 = low; operational, changed without a new version.
+  priority      Int              @default(2)
   createdById   String           @map("created_by") @db.Uuid
+  submittedById String?          @map("submitted_by") @db.Uuid
   submittedAt   DateTime?        @map("submitted_at") @db.Timestamptz(3)
   reviewedById  String?          @map("reviewed_by") @db.Uuid
   reviewedAt    DateTime?        @map("reviewed_at") @db.Timestamptz(3)
@@ -761,30 +769,32 @@ model Unit {
 }
 
 model InventoryItem {
-  id            String                    @id @default(uuid()) @map("inventory_item_id") @db.Uuid
-  code          String                    @unique
-  name          String
-  kind          InventoryItemKind
-  nameKey       String                    @unique @map("name_key")
-  baseUnitId    String                    @map("base_unit_id") @db.Uuid
-  isActive      Boolean                   @default(true) @map("is_active")
-  group         InventoryItemGroup?
-  minimum       Decimal                   @default(0) @db.Decimal(12, 3)
-  storage       String                    @default("")
-  shelfLifeDays Int?                      @map("shelf_life_days")
-  lockVersion   Int                       @default(0) @map("lock_version")
-  createdAt     DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
-  baseUnit      Unit                      @relation(fields: [baseUnitId], references: [id])
-  recipeItems   RecipeItem[]
-  producedBy    Recipe[]                  @relation("RecipeOutput")
-  purchaseLines InventoryPurchaseLine[]
-  fixedPlans    InventoryFixedPlan[]
-  overrides     InventoryPlanOverride[]
-  planLines     InventoryPlanLine[]
-  conversions   InventoryUnitConversion[]
-  lots          InventoryLot[]
-  policies      InventoryStockPolicy[]
+  id              String                    @id @default(uuid()) @map("inventory_item_id") @db.Uuid
+  code            String                    @unique
+  name            String
+  kind            InventoryItemKind
+  nameKey         String                    @unique @map("name_key")
+  baseUnitId      String                    @map("base_unit_id") @db.Uuid
+  isActive        Boolean                   @default(true) @map("is_active")
+  group           InventoryItemGroup?
+  minimum         Decimal                   @default(0) @db.Decimal(12, 3)
+  storage         String                    @default("")
+  shelfLifeDays   Int?                      @map("shelf_life_days")
+  lockVersion     Int                       @default(0) @map("lock_version")
+  createdAt       DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  baseUnit        Unit                      @relation(fields: [baseUnitId], references: [id])
+  recipeItems     RecipeItem[]
+  producedBy      Recipe[]                  @relation("RecipeOutput")
+  substitutedFrom RecipeSubstitution[]      @relation("SubstitutionFrom")
+  substitutedTo   RecipeSubstitution[]      @relation("SubstitutionTo")
+  purchaseLines   InventoryPurchaseLine[]
+  fixedPlans      InventoryFixedPlan[]
+  overrides       InventoryPlanOverride[]
+  planLines       InventoryPlanLine[]
+  conversions     InventoryUnitConversion[]
+  lots            InventoryLot[]
+  policies        InventoryStockPolicy[]
 
   @@map("inventory_items")
 }
@@ -1415,6 +1425,7 @@ model Order {
   promotions           OrderPromotion[]
   invoice              Invoice?
   complaints           OrderComplaint[]
+  draft                PosDraft?
 
   @@index([branchId, status, createdAt])
   @@index([customerId, createdAt])
@@ -1851,4 +1862,85 @@ model OrderComplaint {
   @@index([branchId, status, createdAt])
   @@index([orderId])
   @@map("order_complaints")
+}
+
+// POS-01–06 (doc/modules/order/09-pos-drafts.md): a cart held at the counter, not an order yet.
+model PosDraft {
+  id                String      @id @default(uuid()) @map("draft_id") @db.Uuid
+  code              String      @unique
+  /// Idempotency-Key of POS-01, so a retried hold returns the same draft.
+  clientRequestId   String?     @unique @map("client_request_id") @db.Uuid
+  branchId          String      @map("branch_id") @db.Uuid
+  terminalId        String      @map("terminal_id") @db.Uuid
+  shiftId           String?     @map("shift_id") @db.Uuid
+  channel           String
+  label             String      @default("")
+  customerPhone     String?     @map("customer_phone")
+  promotionCodes    String[]    @default([]) @map("promotion_codes")
+  note              String      @default("")
+  /// Order lines as POST /pos/orders takes them, plus the labels the cart showed.
+  lines             Json
+  cupCount          Int         @map("cup_count")
+  /// Subtotal quoted when last saved; null when the cart did not quote.
+  subtotalVnd       Int?        @map("subtotal_vnd")
+  /// Lower-case code, label, phone and product names, for POS-02 search.
+  searchText        String      @default("") @map("search_text")
+  status            String      @default("HELD")
+  heldById          String      @map("held_by") @db.Uuid
+  heldAt            DateTime    @map("held_at") @db.Timestamptz(3)
+  claimedById       String?     @map("claimed_by") @db.Uuid
+  claimedTerminalId String?     @map("claimed_terminal_id") @db.Uuid
+  claimedShiftId    String?     @map("claimed_shift_id") @db.Uuid
+  claimExpiresAt    DateTime?   @map("claim_expires_at") @db.Timestamptz(3)
+  convertedOrderId  String?     @unique @map("converted_order_id") @db.Uuid
+  convertedAt       DateTime?   @map("converted_at") @db.Timestamptz(3)
+  discardedById     String?     @map("discarded_by") @db.Uuid
+  discardedAt       DateTime?   @map("discarded_at") @db.Timestamptz(3)
+  discardReason     String?     @map("discard_reason")
+  lockVersion       Int         @default(0) @map("lock_version")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  branch            Branch      @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  terminal          PosTerminal @relation(fields: [terminalId], references: [id], onDelete: Restrict)
+  heldBy            User        @relation("DraftHolder", fields: [heldById], references: [id], onDelete: Restrict)
+  claimedBy         User?       @relation("DraftClaimer", fields: [claimedById], references: [id], onDelete: Restrict)
+  convertedOrder    Order?      @relation(fields: [convertedOrderId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, status, heldAt])
+  @@index([terminalId, status])
+  @@map("pos_drafts")
+}
+
+model PosDraftSequence {
+  branchId  String @id @map("branch_id") @db.Uuid
+  lastValue Int    @map("last_value")
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@map("pos_draft_sequences")
+}
+
+// RCP-01–03 (doc/modules/catalog/08-recipe-operations.md): bulk ingredient substitutions.
+model RecipeSubstitution {
+  id              String        @id @default(uuid()) @map("substitution_id") @db.Uuid
+  status          String        @default("PREVIEW")
+  fromItemId      String        @map("from_item_id") @db.Uuid
+  toItemId        String        @map("to_item_id") @db.Uuid
+  /// New quantity per line in the base unit; null keeps each line's quantity.
+  quantity        String?
+  /// Per source recipe: lock version previewed, lines before/after, problems.
+  plan            Json
+  sourceRecipeIds String[]      @map("source_recipe_ids") @db.Uuid
+  newRecipeIds    String[]      @default([]) @map("new_recipe_ids") @db.Uuid
+  disposition     String?
+  reason          String?
+  createdById     String        @map("created_by") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt       DateTime      @map("expires_at") @db.Timestamptz(3)
+  appliedById     String?       @map("applied_by") @db.Uuid
+  appliedAt       DateTime?     @map("applied_at") @db.Timestamptz(3)
+  fromItem        InventoryItem @relation("SubstitutionFrom", fields: [fromItemId], references: [id], onDelete: Restrict)
+  toItem          InventoryItem @relation("SubstitutionTo", fields: [toItemId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@map("recipe_substitutions")
 }

@@ -81,6 +81,11 @@ export const quoteSchema = z
 // --- S1 ---------------------------------------------------------------------
 export const posOrderSchema = z
   .object({
+    /** M01: sell a held cart (POS-05); the lines in this body are what is sold. */
+    draft: z
+      .object({ id: z.uuid(), lockVersion: z.number().int().min(0) })
+      .strict()
+      .optional(),
     terminalId: z.uuid(),
     channel: z.enum(["COUNTER", "TAKEAWAY"]),
     lines: lines(99),
@@ -274,4 +279,51 @@ export const respondComplaintSchema = z
     response: z.string().trim().min(1).max(2000),
     lockVersion: z.number().int().min(0),
   })
+  .strict();
+
+// --- POS-01–06 held carts (doc/modules/order/09-pos-drafts.md) --------------------------
+
+const draftBase = {
+  channel: z.enum(["COUNTER", "TAKEAWAY"]),
+  label: z.string().trim().max(60),
+  note: z.string().trim().max(300),
+  lines: lines(99),
+};
+export const createDraftSchema = z
+  .object({
+    terminalId: z.uuid(),
+    channel: draftBase.channel.default("COUNTER"),
+    label: draftBase.label.default(""),
+    customerPhone: phone.optional(),
+    promotionCodes,
+    note: draftBase.note.default(""),
+    lines: draftBase.lines,
+  })
+  .strict();
+export const updateDraftSchema = z
+  .object({
+    lockVersion: z.number().int().min(0),
+    channel: draftBase.channel.optional(),
+    label: draftBase.label.optional(),
+    customerPhone: phone.nullable().optional(),
+    promotionCodes,
+    note: draftBase.note.optional(),
+    lines: draftBase.lines.optional(),
+  })
+  .strict();
+export const draftListQuerySchema = z
+  .object({
+    branchId: z.uuid().optional(),
+    terminalId: z.uuid().optional(),
+    shiftId: z.uuid().optional(),
+    status: z.enum(["ACTIVE", "HELD", "CLAIMED", "CONVERTED", "DISCARDED"]).default("ACTIVE"),
+    q: z.string().trim().max(60).optional(),
+    ...page,
+  })
+  .strict();
+export const resumeDraftSchema = z
+  .object({ lockVersion: z.number().int().min(0), terminalId: z.uuid() })
+  .strict();
+export const discardDraftSchema = z
+  .object({ lockVersion: z.number().int().min(0), reason: z.string().trim().min(1).max(300) })
   .strict();

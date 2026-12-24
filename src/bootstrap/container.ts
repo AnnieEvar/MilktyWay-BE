@@ -133,6 +133,7 @@ export async function createContainer(
       confirmTimeoutMinutes: config.ORDER_CONFIRM_TIMEOUT_MINUTES,
       paymentTimeoutMinutes: config.PAYMENT_TTL_MINUTES,
       paymentMockEnabled: config.PAYMENT_MOCK_ENABLED,
+      cogsPercent: config.REPORT_ESTIMATED_COGS_PERCENT,
       shipping: {
         feeVnd: config.ORDER_SHIPPING_FEE_VND,
         freeFromVnd: config.ORDER_FREE_SHIPPING_FROM_VND,
