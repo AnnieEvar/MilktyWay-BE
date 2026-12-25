@@ -31,7 +31,7 @@ const mailbox = new Map<string, { code: string; phone: string }>();
 let app: ReturnType<typeof createApp>;
 let orderService: Awaited<ReturnType<typeof createContainer>>["orderService"];
 const branch: Record<"A" | "B" | "C" | "D", { id: string; code: string }> = {} as never;
-const terminal: Record<"A1" | "A2" | "B1", string> = {} as never;
+const terminal: Record<"A1" | "B1", string> = {} as never;
 const as: Record<
   "posA" | "mgrA" | "posB" | "admin" | "vip" | "silver",
   Record<string, string>
@@ -140,7 +140,6 @@ beforeAll(async () => {
     branch[name] = { id: row.id, code };
   }
   terminal.A1 = (await db.posTerminal.create({ data: { branchId: branch.A.id, code: "Q1" } })).id;
-  terminal.A2 = (await db.posTerminal.create({ data: { branchId: branch.A.id, code: "Q2" } })).id;
   terminal.B1 = (await db.posTerminal.create({ data: { branchId: branch.B.id, code: "Q1" } })).id;
 
   const passwordHash = await container.passwords.hash(PASSWORD);
@@ -281,14 +280,14 @@ describe("S1 POS orders", () => {
       .set(as.posA)
       .set(key())
       .send({
-        terminalId: terminal.A2,
+        terminalId: terminal.B1,
         channel: "COUNTER",
         lines,
         payment: { method: "CARD" },
         expectedTotalVnd: priced.totalVnd,
       })
-      .expect(409);
-    expect(mismatch.body.error.code).toBe("OR_TERMINAL_MISMATCH");
+      .expect(403);
+    expect(mismatch.body.error.code).toBe("AUTH_FORBIDDEN");
   });
 
   it("AT-OR-15 sells a cash order to a SILVER member and records the payment in the shift", async () => {
@@ -1118,27 +1117,15 @@ describe("BR-14 COD shift when a manager completes the delivery (bug 8)", () => 
     ]);
   });
 
-  it("asks which shift when several are open, and refuses a shift that is not open", async () => {
-    const opened = await request(app)
-      .post(api("/cash-shifts/open"))
-      .set(as.mgrA)
-      .send({ terminalId: terminal.A2, openingCashVnd: 200000 })
-      .expect(201);
-    const second = opened.body.data.id as string;
-    try {
-      const id = await delivering();
-      const ask = await complete(id).expect(409);
-      expect(ask.body.error.code).toBe("OR_SHIFT_REQUIRED");
-      expect(ask.body.error.details.shifts).toHaveLength(2);
-      const unknown = await complete(id, randomUUID()).expect(409);
-      expect(unknown.body.error.code).toBe("OR_SHIFT_NOT_OPEN");
-      const still = await db.order.findUniqueOrThrow({ where: { id }, include: { payments: true } });
-      expect(still).toMatchObject({ status: "DELIVERING", paymentStatus: "UNPAID", payments: [] });
-      const done = await complete(id, second).expect(200);
-      expect(done.body.data.payments).toEqual([expect.objectContaining({ shiftId: second })]);
-    } finally {
-      await closeShiftFixture(second, 200000);
-    }
+  it("rejects an unknown shift and accepts the branch's open shift", async () => {
+    const id = await delivering();
+    const unknown = await complete(id, randomUUID()).expect(409);
+    expect(unknown.body.error.code).toBe("OR_SHIFT_NOT_OPEN");
+    const still = await db.order.findUniqueOrThrow({ where: { id }, include: { payments: true } });
+    expect(still).toMatchObject({ status: "DELIVERING", paymentStatus: "UNPAID", payments: [] });
+    const shiftId = await openShift(terminal.A1);
+    const done = await complete(id, shiftId).expect(200);
+    expect(done.body.data.payments).toEqual([expect.objectContaining({ shiftId })]);
   });
 
   it("refuses to complete a COD order while the branch has no open shift", async () => {

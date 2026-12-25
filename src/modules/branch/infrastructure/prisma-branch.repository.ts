@@ -4,6 +4,7 @@ import type { BranchRepository, BranchUnitOfWork } from "../application/ports/br
 import type { CashShift, CashShiftHandover } from "../domain/branch.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
+const terminalPublicFields = { id: true, branchId: true, code: true, isActive: true } as const;
 const terminalProjection = { branchId: true, code: true } as const;
 const shiftInclude = {
   terminal: { select: terminalProjection },
@@ -61,9 +62,14 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
       });
     },
     async listTerminals({ page, pageSize, branchId, terminalIds }) {
-      const where = { branchId, ...(terminalIds ? { id: { in: terminalIds } } : {}) };
+      const where = {
+        branchId,
+        archivedAt: null,
+        ...(terminalIds ? { id: { in: terminalIds } } : {}),
+      };
       const items = await db.posTerminal.findMany({
         where,
+        select: terminalPublicFields,
         orderBy: [{ code: "asc" }, { id: "asc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -85,7 +91,19 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
           }
         : null;
     },
-    createTerminal: (input) => db.posTerminal.create({ data: input }),
+    async createTerminal(input) {
+      try {
+        return await db.posTerminal.create({ data: input, select: terminalPublicFields });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
+          throw new AppError(
+            409,
+            "BR_TERMINAL_ALREADY_EXISTS",
+            "The branch already has a POS terminal.",
+          );
+        throw error;
+      }
+    },
     async hasOpenShift(branchId) {
       return (await db.cashShift.count({ where: { terminal: { branchId }, closedAt: null } })) > 0;
     },

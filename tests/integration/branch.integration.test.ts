@@ -20,7 +20,6 @@ let otherBranchId: string;
 let managerId: string;
 let posId: string;
 let terminalId: string;
-let otherTerminalId: string;
 
 async function login(role: "ADMIN" | "MANAGER" | "POS") {
   const response = await request(app)
@@ -90,7 +89,6 @@ beforeEach(async () => {
     data: { isActive: true },
   });
   terminalId = (await admin.posTerminal.create({ data: { branchId, code: "POS-01" } })).id;
-  otherTerminalId = (await admin.posTerminal.create({ data: { branchId, code: "POS-02" } })).id;
   await admin.staffAssignment.createMany({
     data: [
       { userId: managerId, branchId },
@@ -198,23 +196,26 @@ describe("branch operations through HTTP and PostgreSQL", () => {
     expect(await admin.deliveryZone.count({ where: { branchId } })).toBe(0);
   });
 
-  it("limits POS creation to the assigned manager and terminal visibility to the POS assignment", async () => {
+  it("allows only one terminal per assigned branch, including concurrent creates", async () => {
     const manager = await login("MANAGER");
-    await request(app)
+    const duplicate = await request(app)
       .post("/api/v1/pos-terminals")
       .set(manager)
       .send({ branchId, code: "POS-03" })
-      .expect(201);
-    await request(app)
-      .post("/api/v1/pos-terminals")
-      .set(manager)
-      .send({ branchId, code: "pos-03" })
       .expect(409);
+    expect(duplicate.body.error.code).toBe("BR_TERMINAL_ALREADY_EXISTS");
     await request(app)
       .post("/api/v1/pos-terminals")
       .set(manager)
       .send({ branchId: otherBranchId, code: "POS-03" })
       .expect(403);
+    await admin.staffAssignment.deleteMany({ where: { userId: managerId } });
+    await admin.staffAssignment.create({ data: { userId: managerId, branchId: otherBranchId } });
+    const create = (code: string) => request(app).post("/api/v1/pos-terminals")
+      .set(manager).send({ branchId: otherBranchId, code });
+    const concurrent = await Promise.all([create("Q1"), create("Q2")]);
+    expect(concurrent.map((result) => result.status).sort()).toEqual([201, 409]);
+    expect(await admin.posTerminal.count({ where: { branchId: otherBranchId, archivedAt: null } })).toBe(1);
     const pos = await login("POS");
     const list = await request(app)
       .get(`/api/v1/pos-terminals?branchId=${branchId}`)
@@ -222,6 +223,14 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .expect(200);
     expect(list.body.meta.total).toBe(1);
     expect(list.body.data[0].id).toBe(terminalId);
+    await admin.posTerminal.create({
+      data: { branchId, code: "LEGACY", archivedAt: new Date(), isActive: false },
+    });
+    const historyHidden = await request(app)
+      .get(`/api/v1/pos-terminals?branchId=${branchId}`)
+      .set(await login("ADMIN"))
+      .expect(200);
+    expect(historyHidden.body.data.map((item: { id: string }) => item.id)).toEqual([terminalId]);
     await request(app).get(`/api/v1/pos-terminals?branchId=${otherBranchId}`).set(pos).expect(403);
   });
 
@@ -283,7 +292,7 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .expect(201);
   });
 
-  it("prevents duplicate open shifts, cross-branch access, and closing another assigned terminal", async () => {
+  it("prevents duplicate open shifts and operations outside the assigned branch", async () => {
     const manager = await login("MANAGER");
     const open = () =>
       request(app)
@@ -293,17 +302,7 @@ describe("branch operations through HTTP and PostgreSQL", () => {
     const concurrent = await Promise.all([open(), open()]);
     expect(concurrent.map((response) => response.status).sort()).toEqual([201, 409]);
     expect(await admin.cashShift.count({ where: { terminalId, closedAt: null } })).toBe(1);
-    const other = await request(app)
-      .post("/api/v1/cash-shifts/open")
-      .set(manager)
-      .send({ terminalId: otherTerminalId, openingCashVnd: 0 })
-      .expect(201);
     const pos = await login("POS");
-    await request(app)
-      .post(`/api/v1/cash-shifts/${other.body.data.id}/close`)
-      .set(pos)
-      .send({ closingCashVnd: 0, reviewerId: managerId })
-      .expect(403);
     await request(app)
       .post("/api/v1/cash-shifts/open")
       .set(pos)
@@ -317,11 +316,11 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .set(manager)
       .send({ terminalId: foreign.id, openingCashVnd: 0 })
       .expect(403);
-    await admin.posTerminal.update({ where: { id: otherTerminalId }, data: { isActive: false } });
+    await admin.posTerminal.update({ where: { id: terminalId }, data: { isActive: false } });
     await request(app)
       .post("/api/v1/cash-shifts/open")
       .set(manager)
-      .send({ terminalId: otherTerminalId, openingCashVnd: 0 })
+      .send({ terminalId, openingCashVnd: 0 })
       .expect(409);
   });
 });

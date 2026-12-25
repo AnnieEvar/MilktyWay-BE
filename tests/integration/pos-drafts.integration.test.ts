@@ -29,7 +29,7 @@ const config = loadConfig({
 let now = new Date();
 let app: ReturnType<typeof createApp>;
 let branchId = "";
-const terminal: Record<"q1" | "q2", string> = {} as never;
+let terminalId: string;
 const as: Record<"posA" | "posB" | "mgr" | "admin", Record<string, string>> = {} as never;
 const userId: Record<"posA" | "posB", string> = {} as never;
 let tea = { id: "", price: 0 };
@@ -48,7 +48,7 @@ const hold = (body: Record<string, unknown>, auth = as.posA, key?: string) =>
   request(app)
     .post(api("/pos/drafts"))
     .set({ ...auth, ...(key ? { "Idempotency-Key": key } : {}) })
-    .send({ terminalId: terminal.q1, ...body });
+    .send({ terminalId, ...body });
 
 beforeAll(async () => {
   const container = await createContainer(config, runtime, { clock: () => now });
@@ -68,13 +68,12 @@ beforeAll(async () => {
   });
   await db.rateLimitBucket.deleteMany();
   branchId = (await db.branch.create({ data: { code: "DRA", name: "Chi nhánh giỏ giữ" } })).id;
-  terminal.q1 = (await db.posTerminal.create({ data: { branchId, code: "Q1" } })).id;
-  terminal.q2 = (await db.posTerminal.create({ data: { branchId, code: "Q2" } })).id;
+  terminalId = (await db.posTerminal.create({ data: { branchId, code: "Q1" } })).id;
   const passwordHash = await container.passwords.hash(PASSWORD);
   const since = new Date(Date.now() - 86_400_000);
-  for (const [key, code, role, terminalId] of [
-    ["posA", "DR-POS-A", "POS_STAFF", terminal.q1],
-    ["posB", "DR-POS-B", "POS_STAFF", terminal.q2],
+  for (const [key, code, role, assignedTerminalId] of [
+    ["posA", "DR-POS-A", "POS_STAFF", terminalId],
+    ["posB", "DR-POS-B", "POS_STAFF", terminalId],
     ["mgr", "DR-MGR", "BRANCH_MANAGER", null],
   ] as const) {
     const user = await db.user.create({
@@ -84,19 +83,18 @@ beforeAll(async () => {
         email: `${code.toLowerCase()}@example.test`,
         passwordHash,
         role,
-        assignments: { create: { branchId, terminalId, startedAt: since } },
+        assignments: { create: { branchId, terminalId: assignedTerminalId, startedAt: since } },
       },
     });
     if (key !== "mgr") userId[key] = user.id;
     as[key] = await login(`${code.toLowerCase()}@example.test`);
   }
   as.admin = await login("admin@example.test");
-  for (const terminalId of [terminal.q1, terminal.q2])
-    await request(app)
-      .post(api("/cash-shifts/open"))
-      .set(as.mgr)
-      .send({ terminalId, openingCashVnd: 500_000 })
-      .expect(201);
+  await request(app)
+    .post(api("/cash-shifts/open"))
+    .set(as.mgr)
+    .send({ terminalId, openingCashVnd: 500_000 })
+    .expect(201);
   const variant = await db.productVariant.findUniqueOrThrow({ where: { sku: "TS01-M" } });
   tea = { id: variant.id, price: 0 };
   const quote = await request(app)
@@ -129,7 +127,7 @@ describe("POS-01–06 held carts", () => {
       cupCount: 2,
       subtotalVnd: tea.price * 2,
       heldBy: { id: userId.posA },
-      terminal: { id: terminal.q1, code: "Q1" },
+      terminal: { id: terminalId, code: "Q1" },
       lineCount: 1,
     });
     expect(held.body.data.lines[0]).toMatchObject({
@@ -143,7 +141,7 @@ describe("POS-01–06 held carts", () => {
     expect(again.body.data.id).toBe(draftId);
 
     const list = await request(app)
-      .get(api(`/pos/drafts?terminalId=${terminal.q1}`))
+      .get(api(`/pos/drafts?terminalId=${terminalId}`))
       .set(as.posA)
       .expect(200);
     expect(list.body.meta.total).toBe(1);
@@ -214,23 +212,23 @@ describe("POS-01–06 held carts", () => {
     await db.posDraft.delete({ where: { id } });
   });
 
-  it("AT-DR-03 claims a cart for one counter at a time and releases it on expiry", async () => {
+  it("AT-DR-03 claims a cart for one cashier at a time and releases it on expiry", async () => {
     const resumed = await request(app)
       .post(api(`/pos/drafts/${draftId}/resume`))
       .set(as.posB)
-      .send({ lockVersion: 1, terminalId: terminal.q2 })
+      .send({ lockVersion: 1, terminalId })
       .expect(200);
     expect(resumed.body.data.draft).toMatchObject({
       status: "CLAIMED",
       claimedBy: { id: userId.posB },
-      claimedTerminalId: terminal.q2,
+      claimedTerminalId: terminalId,
       lockVersion: 2,
     });
     expect(resumed.body.data.quote).toMatchObject({ isValid: true, subtotalVnd: tea.price * 3 });
     const taken = await request(app)
       .post(api(`/pos/drafts/${draftId}/resume`))
       .set(as.posA)
-      .send({ lockVersion: 2, terminalId: terminal.q1 })
+      .send({ lockVersion: 2, terminalId })
       .expect(409);
     expect(taken.body.error).toMatchObject({
       code: "OR_DRAFT_CLAIMED",
@@ -254,7 +252,7 @@ describe("POS-01–06 held carts", () => {
     await request(app)
       .post(api(`/pos/drafts/${draftId}/resume`))
       .set(as.posA)
-      .send({ lockVersion: 2, terminalId: terminal.q1 })
+      .send({ lockVersion: 2, terminalId })
       .expect(200);
   });
 
@@ -262,7 +260,7 @@ describe("POS-01–06 held carts", () => {
     const key = randomUUID();
     const body = {
       draft: { id: draftId, lockVersion: 3 },
-      terminalId: terminal.q1,
+      terminalId,
       channel: "COUNTER",
       lines: [line(3, "ít đá")],
       payment: { method: "CASH", tenderedVnd: tea.price * 3 },
@@ -272,7 +270,7 @@ describe("POS-01–06 held carts", () => {
     const refused = await request(app)
       .post(api("/pos/orders"))
       .set({ ...as.posB, "Idempotency-Key": randomUUID() })
-      .send({ ...body, terminalId: terminal.q2 })
+      .send({ ...body, terminalId })
       .expect(409);
     expect(refused.body.error.code).toBe("OR_DRAFT_CLAIMED");
     const sold = await request(app)
@@ -329,7 +327,7 @@ describe("POS-01–06 held carts", () => {
       await db.auditLog.count({ where: { targetId: mine.id, action: "POS_DRAFT_DISCARDED" } }),
     ).toBe(1);
     const active = await request(app)
-      .get(api(`/pos/drafts?terminalId=${terminal.q1}`))
+      .get(api(`/pos/drafts?terminalId=${terminalId}`))
       .set(as.posA)
       .expect(200);
     expect(active.body.meta.total).toBe(0);
