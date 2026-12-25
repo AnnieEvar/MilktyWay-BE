@@ -187,6 +187,33 @@ describe("POS-01–06 held carts", () => {
     });
   });
 
+  it("AT-DR-02b keeps the codes when the field is left out and clears them on []", async () => {
+    const held = await hold({ promotionCodes: ["giam10"], lines: [line()] }).expect(201);
+    const id = held.body.data.id as string;
+    expect(held.body.data.promotionCodes).toEqual(["GIAM10"]);
+    const kept = await request(app)
+      .patch(api(`/pos/drafts/${id}`))
+      .set(as.posA)
+      .send({ lockVersion: 0, label: "Bàn 5" })
+      .expect(200);
+    expect(kept.body.data.promotionCodes).toEqual(["GIAM10"]);
+    const cleared = await request(app)
+      .patch(api(`/pos/drafts/${id}`))
+      .set(as.posA)
+      .send({ lockVersion: 1, promotionCodes: [] })
+      .expect(200);
+    expect(cleared.body.data.promotionCodes).toEqual([]);
+    expect(
+      (
+        await request(app)
+          .get(api(`/pos/drafts/${id}`))
+          .set(as.posA)
+          .expect(200)
+      ).body.data.promotionCodes,
+    ).toEqual([]);
+    await db.posDraft.delete({ where: { id } });
+  });
+
   it("AT-DR-03 claims a cart for one counter at a time and releases it on expiry", async () => {
     const resumed = await request(app)
       .post(api(`/pos/drafts/${draftId}/resume`))
