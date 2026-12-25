@@ -67,6 +67,7 @@ export const purchaseReceive = z
     ...guardSchema.shape,
     code: text(80).transform((value) => value.toUpperCase()),
     document: text(),
+    attachmentFileId: z.uuid().nullable().optional(),
     note,
     lines: z
       .array(
@@ -143,6 +144,12 @@ export const transferReceive = z
     (value) => new Set(value.lines.map((line) => line.id)).size === value.lines.length,
     "Duplicate lines.",
   );
+export const transferResolution = guardSchema
+  .extend({
+    resolution: text(1000),
+  })
+  .strict();
+export const transferReceiveCommand = z.union([transferReceive, transferResolution]);
 export const planCreate = z
   .object({
     code: text(80).transform((value) => value.toUpperCase()),
@@ -195,8 +202,37 @@ export const overrideCreate = z
   })
   .strict()
   .refine((value) => value.endDate >= value.startDate, "Invalid date range.");
+const receivingWindow = z
+  .object({
+    opensAt: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/),
+    closesAt: z.string().regex(/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/),
+  })
+  .strict()
+  .refine(({ opensAt, closesAt }) => opensAt < closesAt);
+const receivingSlot = z.object({ branchId: z.uuid(), shift: text(80) }).strict();
+export const receivingSchedule = z
+  .object({
+    weekly: z
+      .array(
+        receivingSlot.extend({ weekday: z.number().int().min(1).max(7), window: receivingWindow }),
+      )
+      .max(500),
+    exceptions: z
+      .array(receivingSlot.extend({ date: z.iso.date(), window: receivingWindow.nullable() }))
+      .max(500),
+  })
+  .strict()
+  .refine(
+    ({ weekly, exceptions }) =>
+      new Set(weekly.map(({ branchId, shift, weekday }) => `${branchId}/${shift}/${weekday}`))
+        .size === weekly.length &&
+      new Set(exceptions.map(({ branchId, shift, date }) => `${branchId}/${shift}/${date}`))
+        .size === exceptions.length,
+    "Duplicate receiving slots.",
+  );
 export const settingsValue = z
   .object({
+    receivingSchedule: receivingSchedule.optional(),
     fefo: z.enum(["FORCE", "WARN"]).default("FORCE"),
     expiryWarningDays: z.number().int().min(1).max(30).default(7),
     cookedPearlMaxHours: z.union([z.literal(4), z.literal(6)]).default(4),
@@ -209,6 +245,13 @@ export const settingsValue = z
     requireBatchCertificate: z.boolean().default(false),
     procurementFlow: z.enum(["TWO_STEPS", "THREE_STEPS"]).default("THREE_STEPS"),
     deliveryRadiusKm: z.number().int().min(1).max(100).default(5),
+  })
+  .strict();
+export const receivingLookup = z
+  .object({
+    warehouseId: z.uuid(),
+    date: z.iso.date(),
+    shift: text(80),
   })
   .strict();
 export const settingsUpdate = z
@@ -299,6 +342,9 @@ export type Transfer = Omit<TransferInput, "lines"> & {
   receiverId: string | null;
   status: string;
   discrepancyReason: string;
+  discrepancyResolution?: string | null;
+  resolvedAt?: Date | null;
+  resolvedBy?: string | null;
   lockVersion: number;
   sentAt: Date | null;
   receivedAt: Date | null;
@@ -425,6 +471,9 @@ export interface WorkflowRepository {
       senderId?: string;
       receiverId?: string;
       discrepancyReason?: string;
+      discrepancyResolution?: string;
+      resolvedAt?: Date;
+      resolvedBy?: string;
       sentAt?: Date;
       receivedAt?: Date;
     },
@@ -447,6 +496,7 @@ export interface WorkflowRepository {
   createOverride(input: z.infer<typeof overrideCreate>, actorId: string): Promise<PlanOverride>;
   updateOverride(id: string, lockVersion: number, status: string): Promise<PlanOverride>;
   getSettings(): Promise<Settings>;
+  receivingBranchesExist(ids: string[]): Promise<boolean>;
   saveSettings(input: z.infer<typeof settingsUpdate>): Promise<Settings>;
   listReconciliations(scope: StockScope, input: WorkflowQuery): Promise<Page<Reconciliation>>;
   findReconciliation(id: string, scope: StockScope): Promise<Reconciliation | null>;

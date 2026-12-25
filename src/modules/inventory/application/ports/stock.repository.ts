@@ -14,6 +14,7 @@ import type {
   StockBalance,
   StockPolicy,
   StockMovement,
+  MovementQuery,
   ThresholdMute,
 } from "../../domain/stock.js";
 
@@ -49,6 +50,7 @@ export interface StockRepository {
     input: LotQuery,
     today: string,
   ): Promise<{ items: StockLot[]; total: number }>;
+  isIntakeLot(id: string): Promise<boolean>;
   findLot(id: string, scope: StockScope): Promise<StockLot | null>;
   updateLot(
     id: string,
@@ -58,7 +60,9 @@ export interface StockRepository {
       reservedQuantity?: string;
       quality?: "PASS" | "QUARANTINE";
       isLocked?: boolean;
+      certificateFileId?: string | null;
     },
+    actorId?: string,
   ): Promise<StockLot>;
   createReceipt(input: ReceiptInput, actorId: string): Promise<StockReceipt>;
   listReceipts(
@@ -78,7 +82,7 @@ export interface StockRepository {
   addMovement(input: Omit<StockMovement, "id" | "createdAt">): Promise<StockMovement>;
   listMovements(
     scope: StockScope,
-    input: StockQuery & { lotId?: string | undefined },
+    input: MovementQuery,
   ): Promise<{ items: StockMovement[]; total: number }>;
   balances(
     scope: StockScope,

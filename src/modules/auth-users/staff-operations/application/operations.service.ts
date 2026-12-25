@@ -149,6 +149,7 @@ export function createOperationsService(deps: {
         fullName?: string | undefined;
         phone?: string | null | undefined;
         address?: string | undefined;
+        avatarFileId?: string | null | undefined;
       },
       id?: string,
       reason = "Cập nhật hồ sơ cá nhân",
@@ -163,11 +164,17 @@ export function createOperationsService(deps: {
         }
         const before = await repo.profile(targetId);
         if (!before) throw notFound();
-        const after = await repo.updateProfile(targetId, input.profileVersion, {
-          fullName: input.fullName ?? before.fullName,
-          phone: input.phone === undefined ? before.phone : input.phone,
-          address: input.address ?? before.address,
-        });
+        const after = await repo.updateProfile(
+          targetId,
+          input.profileVersion,
+          {
+            fullName: input.fullName ?? before.fullName,
+            phone: input.phone === undefined ? before.phone : input.phone,
+            address: input.address ?? before.address,
+            ...(input.avatarFileId !== undefined ? { avatarFileId: input.avatarFileId } : {}),
+          },
+          actor.id,
+        );
         // Do not copy residential addresses or credentials into the audit trail.
         await repo.audit(actor.id, targetId, "SO_PROFILE_UPDATED", reason, {
           profileVersion: after.profileVersion,

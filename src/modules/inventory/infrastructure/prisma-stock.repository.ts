@@ -22,6 +22,9 @@ const warehouseSelect = {
   isActive: true,
 } as const;
 const conversionInclude = { baseUnit: { select: { code: true, dimension: true } } } as const;
+import { withStaffName, withStaffNames } from "./staff-names.js";
+import { assertFileAttachable } from "../../../shared/infrastructure/storage/private-files.js";
+
 export const lotInclude = {
   inventoryItem: { select: { name: true, baseUnit: { select: { code: true } } } },
   warehouse: { select: { name: true } },
@@ -49,6 +52,7 @@ const conversionView = ({
   dimension: baseUnit.dimension,
   factor: row.factor.toFixed(6),
 });
+const countActors = { countedByName: "countedBy", approvedByName: "approvedBy" } as const;
 const countView = (row: Prisma.InventoryCountGetPayload<object>) => ({
   ...row,
   date: row.date.toISOString().slice(0, 10),
@@ -391,6 +395,9 @@ export function createPrismaStockRepository(db: Database): StockRepository {
       });
       return { items: rows.map(lotView), total: await db.inventoryLot.count({ where }) };
     },
+    async isIntakeLot(id) {
+      return (await db.inventoryReceiptLine.count({ where: { lotId: id } })) > 0;
+    },
     async findLot(id, scope) {
       const row = await db.inventoryLot.findFirst({
         where: { id, warehouse: warehouseWhere(scope) },
@@ -398,7 +405,9 @@ export function createPrismaStockRepository(db: Database): StockRepository {
       });
       return row ? lotView(row) : null;
     },
-    async updateLot(id, lockVersion, patch) {
+    async updateLot(id, lockVersion, patch, actorId) {
+      if (patch.certificateFileId)
+        await assertFileAttachable(db, patch.certificateFileId, actorId ?? "", "LOT_CERTIFICATE");
       const result = await db.inventoryLot.updateMany({
         where: { id, lockVersion },
         data: { ...patch, lockVersion: { increment: 1 } },
@@ -409,11 +418,14 @@ export function createPrismaStockRepository(db: Database): StockRepository {
       );
     },
     async createReceipt(input, actorId) {
+      if (input.attachmentFileId)
+        await assertFileAttachable(db, input.attachmentFileId, actorId, "RECEIPT");
       const receipt = await db.inventoryReceipt.create({
         data: {
           code: input.code,
           warehouseId: input.warehouseId,
           document: input.document,
+          attachmentFileId: input.attachmentFileId ?? null,
           note: input.note,
           receivedBy: actorId,
         },
@@ -487,17 +499,21 @@ export function createPrismaStockRepository(db: Database): StockRepository {
       };
     },
     async createCount(input, actorId) {
-      return countView(
-        await db.inventoryCount.create({
-          data: { ...input, date: date(input.date), countedBy: actorId },
-        }),
+      return await withStaffName(
+        db,
+        countView(
+          await db.inventoryCount.create({
+            data: { ...input, date: date(input.date), countedBy: actorId },
+          }),
+        ),
+        countActors,
       );
     },
     async findCount(id, scope) {
       const row = await db.inventoryCount.findFirst({
         where: { id, lot: { warehouse: warehouseWhere(scope) } },
       });
-      return row ? countView(row) : null;
+      return row ? await withStaffName(db, countView(row), countActors) : null;
     },
     async listCounts(scope, input) {
       const where: Prisma.InventoryCountWhereInput = {
@@ -506,13 +522,17 @@ export function createPrismaStockRepository(db: Database): StockRepository {
         ...(input.q ? { code: { contains: input.q, mode: "insensitive" } } : {}),
       };
       return {
-        items: (
-          await db.inventoryCount.findMany({
-            where,
-            ...page(input),
-            orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-          })
-        ).map(countView),
+        items: await withStaffNames(
+          db,
+          (
+            await db.inventoryCount.findMany({
+              where,
+              ...page(input),
+              orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+            })
+          ).map(countView),
+          countActors,
+        ),
         total: await db.inventoryCount.count({ where }),
       };
     },
@@ -522,7 +542,11 @@ export function createPrismaStockRepository(db: Database): StockRepository {
         data: { status: "APPROVED", approvedBy: actorId, approvedAt: now },
       });
       if (!result.count) throw versionConflict();
-      return countView(await db.inventoryCount.findUniqueOrThrow({ where: { id } }));
+      return await withStaffName(
+        db,
+        countView(await db.inventoryCount.findUniqueOrThrow({ where: { id } })),
+        countActors,
+      );
     },
     async addMovement(input) {
       return movementView(await db.inventoryMovement.create({ data: input }));
@@ -531,15 +555,62 @@ export function createPrismaStockRepository(db: Database): StockRepository {
       const where = {
         lot: stockWhere(scope, input),
         ...(input.lotId ? { lotId: input.lotId } : {}),
+        createdAt: {
+          ...(input.dateFrom ? { gte: new Date(`${input.dateFrom}T00:00:00+07:00`) } : {}),
+          ...(input.dateTo
+            ? { lt: new Date(Date.parse(`${input.dateTo}T00:00:00+07:00`) + 86_400_000) }
+            : {}),
+        },
       };
+      const movements = await db.inventoryMovement.findMany({
+        where,
+        ...page(input),
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        include: {
+          lot: {
+            select: {
+              code: true,
+              warehouseId: true,
+              inventoryItem: {
+                select: { baseUnit: { select: { code: true } } },
+              },
+            },
+          },
+        },
+      });
+      const refs = (kinds: string[]) =>
+        movements.filter((row) => kinds.includes(row.kind)).map((row) => row.referenceId);
+      const [counts, batches, transfers, orders] = await Promise.all([
+        db.inventoryCount.findMany({
+          where: { id: { in: refs(["COUNT"]) } },
+          select: { id: true, shift: true },
+        }),
+        db.inventoryBatch.findMany({
+          where: { id: { in: refs(["PRODUCTION", "PRODUCTION_OUTPUT", "WASTE"]) } },
+          select: { id: true, shift: true },
+        }),
+        db.inventoryTransfer.findMany({
+          where: { id: { in: refs(["TRANSFER_IN", "TRANSFER_OUT"]) } },
+          select: { id: true, shift: true },
+        }),
+        db.order.findMany({
+          where: { id: { in: refs(["USE"]) } },
+          select: { id: true, shiftId: true },
+        }),
+      ]);
+      const shifts = new Map(
+        [...counts, ...batches, ...transfers].map((row) => [row.id, row.shift]),
+      );
+      const cashShifts = new Map(orders.map((row) => [row.id, row.shiftId]));
       return {
-        items: (
-          await db.inventoryMovement.findMany({
-            where,
-            ...page(input),
-            orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-          })
-        ).map(movementView),
+        items: movements.map(({ lot, ...row }) => ({
+          ...movementView(row),
+          warehouseId: lot.warehouseId,
+          lotCode: lot.code,
+          baseUnit: lot.inventoryItem.baseUnit.code,
+          shift: shifts.get(row.referenceId) ?? null,
+          cashShiftId: cashShifts.get(row.referenceId) ?? null,
+        })),
         total: await db.inventoryMovement.count({ where }),
       };
     },
@@ -590,7 +661,28 @@ export function createPrismaStockRepository(db: Database): StockRepository {
     },
     async stockAudit({ actorId, targetId, action, reason, before = null, after }) {
       const details: Prisma.InputJsonValue = JSON.parse(JSON.stringify({ before, after }));
-      await db.auditLog.create({ data: { actorId, targetId, action, reason, details } });
+      const warehouseId =
+        "warehouseId" in after && typeof after.warehouseId === "string" ? after.warehouseId : null;
+      const branchId = warehouseId
+        ? ((
+            await db.warehouse.findUnique({
+              where: { id: warehouseId },
+              select: { branchId: true },
+            })
+          )?.branchId ?? null)
+        : null;
+      await db.auditLog.create({
+        data: {
+          actorId,
+          targetId,
+          targetType: "INVENTORY",
+          warehouseId,
+          branchId,
+          action,
+          reason,
+          details,
+        },
+      });
     },
   };
 }

@@ -38,9 +38,13 @@ export function createPrismaInventoryReports(db: Database): Reports {
       const lots = await db.inventoryLot.findMany({
         where: {
           warehouse: warehouseWhere(scope, input),
+          ...(input.lotId ? { id: input.lotId } : {}),
           ...(input.inventoryItemId ? { inventoryItemId: input.inventoryItemId } : {}),
         },
         select: {
+          id: true,
+          code: true,
+          warehouse: { select: { name: true } },
           warehouseId: true,
           inventoryItemId: true,
           quantity: true,
@@ -87,10 +91,14 @@ export function createPrismaInventoryReports(db: Database): Reports {
       };
       const groups = new Map<string, Totals>();
       for (const lot of lots) {
-        const key = `${lot.warehouseId}/${lot.inventoryItemId}`;
+        const byLot = input.groupBy === "LOT" || Boolean(input.lotId);
+        const key = byLot ? lot.id : `${lot.warehouseId}/${lot.inventoryItemId}`;
         const fact = groups.get(key) ?? {
           row: {
             warehouseId: lot.warehouseId,
+            warehouseName: lot.warehouse.name,
+            lotId: byLot ? lot.id : null,
+            lotCode: byLot ? lot.code : null,
             inventoryItemId: lot.inventoryItemId,
             code: lot.inventoryItem.code,
             name: lot.inventoryItem.name,
@@ -133,6 +141,7 @@ export function createPrismaInventoryReports(db: Database): Reports {
           PRODUCTION: "used",
           WASTE: "wasted",
           SUPPLIER_RETURN: "returned",
+          CUSTOMER_RETURN: "adjustment",
           COUNT: "adjustment",
         } as const;
         for (const movement of lot.movements) {
@@ -163,7 +172,8 @@ export function createPrismaInventoryReports(db: Database): Reports {
         (a, b) =>
           a.warehouseId.localeCompare(b.warehouseId) ||
           a.code.localeCompare(b.code) ||
-          a.inventoryItemId.localeCompare(b.inventoryItemId),
+          a.inventoryItemId.localeCompare(b.inventoryItemId) ||
+          (a.lotId ?? "").localeCompare(b.lotId ?? ""),
       );
       return paginate(rows, input);
     },

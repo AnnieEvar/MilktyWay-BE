@@ -38,6 +38,21 @@ export function createBranchRouter(service: BranchService, auth: AuthService, co
   router.post("/pos-terminals", browserBoundary, protect, controller.createTerminal);
   router.get("/cash-shifts", protect, controller.shifts);
   router.post("/cash-shifts/open", browserBoundary, protect, controller.openShift);
+  router.get("/pos-terminals/:id/status", protect, controller.terminalStatus);
+  router.get("/cash-shifts/:id/handover-preview", protect, controller.handoverPreview);
+  router.post("/cash-shifts/:id/handover/request", browserBoundary, protect, controller.closeShift);
+  router.post(
+    "/cash-shifts/:id/handover/confirm",
+    browserBoundary,
+    protect,
+    controller.confirmHandover,
+  );
+  router.post(
+    "/cash-shifts/:id/handover/withdraw",
+    browserBoundary,
+    protect,
+    controller.withdrawHandover,
+  );
   router.post("/cash-shifts/:id/close", browserBoundary, protect, controller.closeShift);
   router.get("/cash-shifts/:id/summary", protect, controller.summary);
   return router;

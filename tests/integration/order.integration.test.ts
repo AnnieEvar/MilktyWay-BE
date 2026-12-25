@@ -47,6 +47,13 @@ const line = (sku: string, quantity = 1, toppingCodes: string[] = []) => ({
 });
 const key = () => ({ "Idempotency-Key": randomUUID() });
 
+async function closeShiftFixture(id: string, closingCashVnd: number) {
+  const { openedAt, openedById } = await db.cashShift.findUniqueOrThrow({ where: { id } });
+  await db.cashShift.update({
+    where: { id }, data: { closedAt: openedAt, closedById: openedById, closingCashVnd },
+  });
+}
+
 async function staffLogin(email: string) {
   const response = await request(app)
     .post(api("/auth/login"))
@@ -894,11 +901,7 @@ describe("S7 cancel", () => {
 
   it("AT-OR-26 requires a refund once the payment's shift is closed", async () => {
     const sold = await sellAtCounter();
-    await request(app)
-      .post(api(`/cash-shifts/${sold.shiftId}/close`))
-      .set(as.mgrA)
-      .send({ closingCashVnd: 500000 })
-      .expect(200);
+    await closeShiftFixture(sold.shiftId, 500000);
     try {
       const refused = await cancelOrder(sold.id, "CONFIRMED", "STORE_CANCELLED", as.mgrA).expect(
         409,
@@ -1134,22 +1137,14 @@ describe("BR-14 COD shift when a manager completes the delivery (bug 8)", () => 
       const done = await complete(id, second).expect(200);
       expect(done.body.data.payments).toEqual([expect.objectContaining({ shiftId: second })]);
     } finally {
-      await request(app)
-        .post(api(`/cash-shifts/${second}/close`))
-        .set(as.mgrA)
-        .send({ closingCashVnd: 200000 })
-        .expect(200);
+      await closeShiftFixture(second, 200000);
     }
   });
 
   it("refuses to complete a COD order while the branch has no open shift", async () => {
     const id = await delivering();
     const shift = await openShift(terminal.A1);
-    await request(app)
-      .post(api(`/cash-shifts/${shift}/close`))
-      .set(as.mgrA)
-      .send({ closingCashVnd: 500000 })
-      .expect(200);
+    await closeShiftFixture(shift, 500000);
     try {
       const refused = await complete(id).expect(409);
       expect(refused.body.error.code).toBe("OR_SHIFT_NOT_OPEN");

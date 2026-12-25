@@ -234,7 +234,13 @@ export const stockEndpoints: InventoryEndpoint[] = [
     operationId: "listInventoryMovements",
     summary: "Read scoped stock movement ledger",
     query: s.movementsQuery,
-    response: s.movementView,
+    response: s.movementView.extend({
+      warehouseId: z.uuid(),
+      lotCode: z.string(),
+      baseUnit: z.string(),
+      shift: z.string().nullable(),
+      cashShiftId: z.uuid().nullable(),
+    }),
     paginated: true,
     run: (service, auth, req) => {
       const input = s.movementsQuery.parse(req.query);

@@ -7,6 +7,8 @@ import type {
   PaymentUnitOfWork,
 } from "../application/ports/payment.repository.js";
 
+import { postCustomerReturnStock } from "../../inventory/infrastructure/customer-return-stock.js";
+
 type Database = PrismaClient | Prisma.TransactionClient;
 
 export function createPrismaPaymentRepository(db: Database): PaymentRepository {
@@ -60,7 +62,12 @@ export function createPrismaPaymentUnitOfWork(
       for (let attempt = 0; ; attempt++) {
         try {
           return await prisma.$transaction(
-            (tx) => work({ payments: createPrismaPaymentRepository(tx), orders: orders(tx) }),
+            (tx) =>
+              work({
+                payments: createPrismaPaymentRepository(tx),
+                orders: orders(tx),
+                postReturnStock: (input) => postCustomerReturnStock(tx, input),
+              }),
             { isolationLevel: "Serializable", timeout: 15_000 },
           );
         } catch (error) {

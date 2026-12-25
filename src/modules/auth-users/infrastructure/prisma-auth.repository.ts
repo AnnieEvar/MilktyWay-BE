@@ -15,6 +15,72 @@ export function createPrismaAuthRepository(db: Database): AuthRepository {
     ],
   });
   return {
+    async listAudit(input, allowedBranches) {
+      const where: Prisma.AuditLogWhereInput = {
+        AND: [
+          {
+            ...(input.targetId ? { targetId: input.targetId } : {}),
+            ...(input.targetType ? { targetType: input.targetType } : {}),
+            ...(input.actorId ? { actorId: input.actorId } : {}),
+            ...(input.action ? { action: input.action } : {}),
+            ...(input.branchId ? { branchId: input.branchId } : {}),
+            ...(input.warehouseId ? { warehouseId: input.warehouseId } : {}),
+          },
+          ...(input.scope === "CHAIN"
+            ? [{ targetType: { not: null }, branchId: null, warehouseId: null }]
+            : []),
+          ...(input.scope === "BRANCH" ? [{ branchId: { not: null }, warehouseId: null }] : []),
+          ...(input.scope === "WAREHOUSE" ? [{ warehouseId: { not: null } }] : []),
+          ...(allowedBranches === null ? [] : [{ branchId: { in: allowedBranches } }]),
+        ],
+      };
+      const rows = await db.auditLog.findMany({
+        where,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        skip: (input.page - 1) * input.pageSize,
+        take: input.pageSize,
+        omit: { details: true },
+      });
+      const actors = await db.user.findMany({
+        where: { id: { in: [...new Set(rows.map((row) => row.actorId))] } },
+        select: { id: true, fullName: true },
+      });
+      const names = new Map(actors.map((actor) => [actor.id, actor.fullName]));
+      return {
+        items: rows.map((row) => ({ ...row, actorName: names.get(row.actorId) ?? null })),
+        total: await db.auditLog.count({ where }),
+      };
+    },
+    async readPermissionMatrix() {
+      const row = await db.permissionMatrix.findUniqueOrThrow({ where: { id: "staff" } });
+      return { lockVersion: row.lockVersion, overrides: row.overrides as Record<string, boolean> };
+    },
+    async savePermissionMatrix(lockVersion, overrides) {
+      const result = await db.permissionMatrix.updateMany({
+        where: { id: "staff", lockVersion },
+        data: { overrides, lockVersion: { increment: 1 } },
+      });
+      if (!result.count)
+        throw new AppError(409, "AU_MATRIX_CONFLICT", "Reload the permission matrix.");
+    },
+    async createStaffPasswordReset(input) {
+      await db.staffPasswordReset.upsert({
+        where: { userId: input.userId },
+        create: input,
+        update: input,
+      });
+    },
+    findStaffPasswordReset: (userId) => db.staffPasswordReset.findUnique({ where: { userId } }),
+    async finishStaffPasswordReset(id, now, success) {
+      const result = await db.staffPasswordReset.updateMany({
+        where: { id, consumedAt: null, expiresAt: { gt: now }, attempts: { lt: 5 } },
+        data: success ? { consumedAt: now } : { attempts: { increment: 1 } },
+      });
+      return result.count === 1;
+    },
+    async updateStaffPassword(id, passwordHash) {
+      await db.user.update({ where: { id }, data: { passwordHash } });
+    },
     async staffCreationDestinations(branchIds) {
       const branchWhere = {
         isActive: true,
@@ -62,7 +128,15 @@ export function createPrismaAuthRepository(db: Database): AuthRepository {
           ? {}
           : {
               role: { in: ["POS_STAFF", "INVENTORY_STAFF"] },
-              assignments: { some: { ...activeAssignments(now), branchId: { in: branchIds } } },
+              OR: [
+                {
+                  assignments: { some: { ...activeAssignments(now), branchId: { in: branchIds } } },
+                },
+                {
+                  reassignmentBranchId: { in: branchIds },
+                  assignments: { none: activeAssignments(now) },
+                },
+              ],
             };
       const users = await db.user.findMany({
         where,

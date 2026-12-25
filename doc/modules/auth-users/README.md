@@ -65,7 +65,13 @@ Khi tích hợp:
 4. Sau 201, cập nhật danh sách từ response/GET users; lỗi không được tạo thêm bản ghi demo hoặc thông báo thành công.
 5. Tài khoản kho phải chọn warehouse UUID hợp lệ từ `GET /users/creation-options`; không tự gán quyền toàn chuỗi từ branchId null. Nếu chưa có kho phù hợp, cần cấu hình kho trước khi tạo nhân viên kho.
 
-Thông báo FE “buộc đổi mật khẩu ở lần đăng nhập đầu tiên” hiện chưa được BE thực thi. Đợt này chưa thêm API đổi/reset mật khẩu hoặc trạng thái bắt buộc đổi; khi nối FE phải thể hiện đúng khả năng hiện có, hoặc triển khai workflow đổi mật khẩu thành một lát riêng.
+Thông báo FE “buộc đổi mật khẩu ở lần đăng nhập đầu tiên” hiện chưa được BE thực thi. Khôi phục mật khẩu qua email là luồng riêng.
+
+### Khôi phục mật khẩu nhân viên qua SMTP
+
+Giữ nguyên hai endpoint `POST /api/v1/auth/password-reset/request` và `POST /api/v1/auth/password-reset/confirm`. Nhân viên yêu cầu mã qua email đã đăng ký, rồi gửi email, mã và mật khẩu mới để xác nhận. Mã có hiệu lực 5 phút và dùng một lần. Khi xác nhận thành công, BE thu hồi các phiên cũ.
+
+Khai báo `SMTP_HOST` theo dạng `smtp.gmail.com:587`, `SMTP_USERNAME` là email gửi và `SMTP_PASSWORD` là App Password của tài khoản Gmail. Đặt cả ba biến để dùng SMTP cho email khôi phục nhân viên. Nếu để trống cả ba, hệ thống dùng mailbox hoặc webhook theo `OTP_PROVIDER`. `OTP_FIXED_ENABLED` và `OTP_PROVIDER` tiếp tục điều khiển OTP khách hàng.
 
 ## 4. Database và kiểm chứng
 

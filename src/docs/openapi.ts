@@ -10,6 +10,8 @@ import { reportOpenApi } from "../modules/report/index.js";
 import { paymentOpenApi } from "../modules/payment/index.js";
 import { jsonSchema, schemaRef } from "../shared/http/openapi.js";
 
+import { fileOpenApi } from "../modules/files/files.js";
+
 export const openApiDocument = {
   openapi: "3.1.0",
   info: {
@@ -34,10 +36,12 @@ export const openApiDocument = {
     { name: "RP - Reports" },
     { name: "IN - Inventory" },
     { name: "AU - Staff operations" },
+    { name: "Files" },
     { name: "Health" },
   ],
   paths: {
     ...authOpenApi.paths,
+    ...fileOpenApi,
     ...branchOpenApi.paths,
     ...catalogOpenApi.paths,
     ...orderOpenApi.paths,

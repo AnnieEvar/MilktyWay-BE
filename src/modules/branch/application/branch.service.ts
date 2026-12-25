@@ -1,9 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { AppError, forbidden, notFound } from "../../../shared/application/errors.js";
 import type { AuthContext } from "../../../shared/application/auth-context.js";
 import { assertBranchPermission, hasPermission, type Principal } from "../../auth-users/index.js";
 import {
   visibleTerminalIds,
   type BranchInput,
+  type CashShift,
+  type HandoverCheck,
   type DeliveryZoneInput,
   type PageInput,
 } from "../domain/branch.js";
@@ -28,6 +31,34 @@ export function createBranchService(deps: {
     if (!branch) throw notFound();
     if (!branch.isActive) throw new AppError(409, "BR_BRANCH_INACTIVE", "The branch is inactive.");
     return branch;
+  }
+
+  function assertTerminalScope(principal: Principal, branchId: string, terminalId: string) {
+    const terminalIds = visibleTerminalIds(principal, branchId);
+    if (terminalIds && !terminalIds.includes(terminalId)) throw forbidden();
+  }
+
+  async function scopedShift(repo: BranchRepository, principal: Principal, id: string) {
+    const shift = await repo.findShift(id);
+    if (!shift) throw notFound();
+    assertTerminalScope(principal, shift.branchId, shift.terminalId);
+    return shift;
+  }
+
+  async function cashPreview(repo: BranchRepository, shift: CashShift) {
+    const facts = await repo.shiftCashFacts(shift.id);
+    return {
+      ...facts,
+      expectedCashVnd: shift.openingCashVnd + facts.cashReceivedVnd - facts.cashRefundedVnd,
+    };
+  }
+
+  function conflict() {
+    return new AppError(
+      409,
+      "BR_HANDOVER_CONFLICT",
+      "Refresh the shift and its handover before continuing.",
+    );
   }
 
   return {
@@ -121,20 +152,146 @@ export function createBranchService(deps: {
     async closeShift(
       context: AuthContext,
       id: string,
-      input: { closingCashVnd: number; note: string | null },
+      input: {
+        closingCashVnd: number;
+        reviewerId: string;
+        note: string | null;
+        inventory: HandoverCheck[];
+      },
     ) {
       const principal = await identity.me(context);
       if (!hasPermission(principal, "shifts.close") || principal.kind !== "STAFF")
         throw forbidden();
       return unitOfWork.run(async (repo) => {
-        const shift = await repo.findShift(id);
-        if (!shift) throw notFound();
+        const shift = await scopedShift(repo, principal, id);
         assertBranchPermission(principal, "shifts.close", shift.branchId);
-        const terminalIds = visibleTerminalIds(principal, shift.branchId);
-        if (terminalIds && !terminalIds.includes(shift.terminalId)) throw forbidden();
-        if (shift.closedAt)
-          throw new AppError(409, "BR_SHIFT_CLOSED", "The shift is already closed.");
-        return repo.closeShift(id, { ...input, closedById: principal.user.id, closedAt: clock() });
+        if (shift.closedAt || shift.handover) throw conflict();
+        if (input.reviewerId === principal.user.id) throw forbidden();
+        if (shift.openedById !== principal.user.id && !input.note)
+          throw new AppError(
+            422,
+            "BR_HANDOVER_REASON_REQUIRED",
+            "A different closer must give a reason.",
+          );
+        const now = clock();
+        const reviewer = await repo.findHandoverReviewer(input.reviewerId, shift.branchId, now);
+        if (!reviewer)
+          throw new AppError(
+            422,
+            "BR_INVALID_REVIEWER",
+            "Choose an active manager at this branch.",
+          );
+        const preview = await cashPreview(repo, shift);
+        if (preview.pendingCount) throw conflict();
+        if (
+          input.inventory.length !==
+          (await repo.handoverLots(
+            shift.branchId,
+            input.inventory.map((line) => line.lotId),
+          ))
+        )
+          throw new AppError(
+            422,
+            "BR_INVALID_HANDOVER_LOTS",
+            "Check the inventory lots for this branch.",
+          );
+        const handover = {
+          ...input,
+          expectedCashVnd: preview.expectedCashVnd,
+          cashReceivedVnd: preview.cashReceivedVnd,
+          cashRefundedVnd: preview.cashRefundedVnd,
+          id: randomUUID(),
+          requesterId: principal.user.id,
+          requesterName: principal.user.fullName,
+          requestedAt: now.toISOString(),
+          reviewerName: reviewer.fullName,
+          confirmedAt: null,
+        };
+        const updated = await repo.saveHandover(id, handover);
+        await repo.auditHandover(shift, principal.user.id, "CASH_HANDOVER_REQUESTED", handover);
+        return updated;
+      });
+    },
+    async terminalStatus(context: AuthContext, id: string) {
+      const principal = await identity.me(context);
+      return unitOfWork.run(async (repo) => {
+        const terminal = await repo.findTerminal(id);
+        if (!terminal) throw notFound();
+        assertTerminalScope(principal, terminal.branchId, id);
+        const shift = await repo.findActiveShift(id);
+        const status =
+          !terminal.isActive || !terminal.branchIsActive
+            ? "INACTIVE"
+            : shift?.handover
+              ? "HANDOVER_PENDING"
+              : shift
+                ? "OPEN"
+                : "AVAILABLE";
+        return { terminal, status, shift };
+      });
+    },
+    async handoverPreview(context: AuthContext, id: string) {
+      const principal = await identity.me(context);
+      return unitOfWork.run(async (repo) => {
+        const shift = await scopedShift(repo, principal, id);
+        return { shift, ...(await cashPreview(repo, shift)) };
+      });
+    },
+    async confirmHandover(
+      context: AuthContext,
+      id: string,
+      input: {
+        handoverId: string;
+        confirmCash: true;
+        confirmInventory: true;
+        confirmRecount: boolean;
+      },
+    ) {
+      const principal = await identity.me(context);
+      if (principal.kind !== "STAFF" || principal.user.role !== "BRANCH_MANAGER") throw forbidden();
+      return unitOfWork.run(async (repo) => {
+        const shift = await scopedShift(repo, principal, id);
+        assertBranchPermission(principal, "shifts.verifyHandover", shift.branchId);
+        const handover = shift.handover;
+        if (shift.closedAt || !handover || handover.id !== input.handoverId) throw conflict();
+        if (handover.reviewerId !== principal.user.id || handover.requesterId === principal.user.id)
+          throw forbidden();
+        const preview = await cashPreview(repo, shift);
+        if (
+          preview.pendingCount ||
+          preview.cashReceivedVnd !== handover.cashReceivedVnd ||
+          preview.cashRefundedVnd !== handover.cashRefundedVnd
+        )
+          throw conflict();
+        if (
+          Math.abs(preview.expectedCashVnd - handover.closingCashVnd) > 20_000 &&
+          !input.confirmRecount
+        )
+          throw new AppError(422, "BR_HANDOVER_RECOUNT_REQUIRED", "Confirm the cash recount.");
+        const now = clock();
+        const confirmed = { ...handover, confirmedAt: now.toISOString() };
+        await repo.saveHandover(id, confirmed);
+        const closed = await repo.closeShift(id, {
+          closedAt: now,
+          closedById: principal.user.id,
+          closingCashVnd: handover.closingCashVnd,
+          note: handover.note,
+        });
+        await repo.auditHandover(shift, principal.user.id, "CASH_HANDOVER_CONFIRMED", confirmed);
+        return closed;
+      });
+    },
+    async withdrawHandover(context: AuthContext, id: string, handoverId: string) {
+      const principal = await identity.me(context);
+      if (principal.kind !== "STAFF") throw forbidden();
+      return unitOfWork.run(async (repo) => {
+        const shift = await scopedShift(repo, principal, id);
+        const handover = shift.handover;
+        if (shift.closedAt || !handover || handover.id !== handoverId) throw conflict();
+        if (handover.requesterId !== principal.user.id) throw forbidden();
+        const updated = await repo.saveHandover(id, null);
+        await repo.auditHandover(shift, principal.user.id, "CASH_HANDOVER_WITHDRAWN", handover);
+        return updated;
       });
     },
     async shiftSummary(context: AuthContext, id: string) {

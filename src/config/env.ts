@@ -22,11 +22,18 @@ const schema = z.object({
   COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
   OTP_FIXED_ENABLED: boolean.default(true),
   ALLOW_OTP_RATE_LIMITER: boolean.default(false),
-  OTP_FIXED_CODE: z.string().length(6).regex(/^[0-9]{6}$/).default("123456"),
+  OTP_FIXED_CODE: z
+    .string()
+    .length(6)
+    .regex(/^[0-9]{6}$/)
+    .default("123456"),
   OTP_PROVIDER: z.enum(["development", "webhook"]).default("development"),
   OTP_MAILBOX_DIR: z.string().default(".data/otp"),
   OTP_WEBHOOK_URL: z.string().default(""),
   OTP_WEBHOOK_TOKEN: z.string().default(""),
+  SMTP_HOST: z.string().trim().default(""),
+  SMTP_USERNAME: z.string().trim().default(""),
+  SMTP_PASSWORD: z.string().default(""),
   // BR-15: price lists and recipes must be approved by someone other than their author.
   CATALOG_REQUIRE_SEPARATE_APPROVER: boolean.default(false),
   // Orders (doc/modules/order): BR-16 confirmation timeout and sweep, BR-08 delivery fee.
@@ -43,6 +50,7 @@ const schema = z.object({
   REPORT_LOW_MARGIN_MONTHS: z.coerce.number().int().min(1).max(12).default(3),
   R2_ENABLED: boolean.default(false),
   R2_ENDPOINT: z.string().trim().default(""),
+  R2_PRIVATE_BUCKET: z.string().trim().default(""),
   R2_BUCKET: z.string().trim().default(""),
   R2_ACCESS_KEY_ID: z.string().default(""),
   R2_SECRET_ACCESS_KEY: z.string().default(""),
@@ -54,6 +62,25 @@ const schema = z.object({
     .max(10 * 1024 * 1024)
     .default(5 * 1024 * 1024),
 });
+
+function staffSmtpConfig(
+  config: Pick<z.infer<typeof schema>, "SMTP_HOST" | "SMTP_USERNAME" | "SMTP_PASSWORD">,
+) {
+  const { SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD } = config;
+  if (!SMTP_HOST && !SMTP_USERNAME && !SMTP_PASSWORD.trim()) return null;
+  if (!SMTP_HOST || !SMTP_USERNAME || !SMTP_PASSWORD.trim())
+    throw new Error("Configure SMTP_HOST, SMTP_USERNAME and SMTP_PASSWORD together.");
+
+  const parts = /^([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)(?::([0-9]{1,5}))?$/i.exec(SMTP_HOST);
+  const host = parts?.[1]?.toLowerCase();
+  const port = Number(parts?.[2] ?? 587);
+  if (!host || host.includes("..") || port < 1 || port > 65535)
+    throw new Error("SMTP_HOST must be a hostname with an optional port.");
+  if (!z.email().safeParse(SMTP_USERNAME).success)
+    throw new Error("SMTP_USERNAME must be the sender's email address.");
+  const password = host === "smtp.gmail.com" ? SMTP_PASSWORD.replace(/\s+/g, "") : SMTP_PASSWORD;
+  return { host, port, username: SMTP_USERNAME, password };
+}
 
 export function loadConfig(environment: NodeJS.ProcessEnv) {
   const parsed = schema.safeParse(environment);
@@ -105,6 +132,13 @@ export function loadConfig(environment: NodeJS.ProcessEnv) {
     (!config.OTP_WEBHOOK_URL.startsWith("https://") || config.OTP_WEBHOOK_TOKEN.length < 16)
   )
     throw new Error("OTP webhook requires a trusted HTTPS URL and an authorization token.");
+  if (
+    config.R2_PRIVATE_BUCKET &&
+    (!config.R2_ENABLED ||
+      config.R2_PRIVATE_BUCKET === config.R2_BUCKET ||
+      !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(config.R2_PRIVATE_BUCKET))
+  )
+    throw new Error("R2_PRIVATE_BUCKET must be a separate private bucket with R2_ENABLED=true.");
   if (config.R2_ENABLED) {
     const required = [
       "R2_ENDPOINT",
@@ -148,7 +182,7 @@ export function loadConfig(environment: NodeJS.ProcessEnv) {
     if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(config.R2_BUCKET))
       throw new Error("R2_BUCKET must be a valid bucket name.");
   }
-  return { ...config, origins };
+  return { ...config, origins, staffSmtp: staffSmtpConfig(config) };
 }
 
 export type Config = ReturnType<typeof loadConfig>;

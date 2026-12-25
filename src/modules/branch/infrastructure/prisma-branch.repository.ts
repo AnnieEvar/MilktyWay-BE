@@ -1,13 +1,15 @@
 import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { AppError, notFound } from "../../../shared/application/errors.js";
 import type { BranchRepository, BranchUnitOfWork } from "../application/ports/branch.repository.js";
-import type { CashShift } from "../domain/branch.js";
+import type { CashShift, CashShiftHandover } from "../domain/branch.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
 const terminalProjection = { branchId: true, code: true } as const;
-type ShiftRecord = Prisma.CashShiftGetPayload<{
-  include: { terminal: { select: typeof terminalProjection } };
-}>;
+const shiftInclude = {
+  terminal: { select: terminalProjection },
+  openedBy: { select: { fullName: true } },
+} as const;
+type ShiftRecord = Prisma.CashShiftGetPayload<{ include: typeof shiftInclude }>;
 
 function toShift(record: ShiftRecord): CashShift {
   return {
@@ -16,6 +18,8 @@ function toShift(record: ShiftRecord): CashShift {
     branchId: record.terminal.branchId,
     terminalCode: record.terminal.code,
     openedById: record.openedById,
+    openedByName: record.openedBy.fullName,
+    handover: record.handover as unknown as CashShiftHandover | null,
     closedById: record.closedById,
     openedAt: record.openedAt,
     closedAt: record.closedAt,
@@ -97,7 +101,7 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
       };
       const records = await db.cashShift.findMany({
         where,
-        include: { terminal: { select: terminalProjection } },
+        include: shiftInclude,
         orderBy: [{ openedAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -107,15 +111,80 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
     async findShift(id) {
       const shift = await db.cashShift.findUnique({
         where: { id },
-        include: { terminal: { select: terminalProjection } },
+        include: shiftInclude,
       });
       return shift ? toShift(shift) : null;
+    },
+    async findActiveShift(terminalId) {
+      const shift = await db.cashShift.findFirst({
+        where: { terminalId, closedAt: null },
+        include: shiftInclude,
+      });
+      return shift ? toShift(shift) : null;
+    },
+    async shiftCashFacts(id) {
+      const payments = await db.payment.aggregate({
+        where: { shiftId: id, status: "SUCCEEDED", method: { in: ["CASH", "COD"] } },
+        _sum: { amountVnd: true },
+      });
+      const refunds = await db.refund.aggregate({
+        where: { shiftId: id, payment: { method: { in: ["CASH", "COD"] } } },
+        _sum: { amountVnd: true },
+      });
+      const pendingCount = await db.payment.count({ where: { shiftId: id, status: "PENDING" } });
+      return {
+        cashReceivedVnd: payments._sum.amountVnd ?? 0,
+        cashRefundedVnd: refunds._sum.amountVnd ?? 0,
+        pendingCount,
+      };
+    },
+    handoverLots: (branchId, ids) =>
+      db.inventoryLot.count({
+        where: { id: { in: ids }, warehouse: { branchId, isActive: true } },
+      }),
+    findHandoverReviewer: (id, branchId, now) =>
+      db.user.findFirst({
+        where: {
+          id,
+          role: "BRANCH_MANAGER",
+          status: "ACTIVE",
+          assignments: {
+            some: { branchId, startedAt: { lte: now }, endedAt: null, branch: { isActive: true } },
+          },
+        },
+        select: { id: true, fullName: true },
+      }),
+    async saveHandover(id, handover) {
+      return toShift(
+        await db.cashShift.update({
+          where: { id, closedAt: null },
+          data: {
+            handover: handover
+              ? { ...handover, inventory: handover.inventory.map((line) => ({ ...line })) }
+              : Prisma.DbNull,
+          },
+          include: shiftInclude,
+        }),
+      );
+    },
+    async auditHandover(shift, actorId, action, handover) {
+      await db.auditLog.create({
+        data: {
+          actorId,
+          action,
+          targetId: shift.id,
+          targetType: "CASH_SHIFT",
+          branchId: shift.branchId,
+          reason: handover.note ?? action,
+          details: { ...handover, inventory: handover.inventory.map((line) => ({ ...line })) },
+        },
+      });
     },
     async openShift(input) {
       return toShift(
         await db.cashShift.create({
           data: input,
-          include: { terminal: { select: terminalProjection } },
+          include: shiftInclude,
         }),
       );
     },
@@ -125,7 +194,7 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
       return toShift(
         await db.cashShift.findUniqueOrThrow({
           where: { id },
-          include: { terminal: { select: terminalProjection } },
+          include: shiftInclude,
         }),
       );
     },

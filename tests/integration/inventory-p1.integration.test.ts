@@ -406,7 +406,11 @@ describe("P1 inventory gaps", () => {
     await receive(order, "2", "PASS", z.number().parse(refreshed.body.data.lockVersion));
     const other = await purchase();
     const failed = await receive(other, "3", "QUARANTINE");
-    const returned = await returnDraft(other.id, failed.lineId, "3");
+    await request(app).post(`${api}/supplier-returns`).set(warehouse).send({
+      code: key("RT"), purchaseOrderId: other.id, settlement: "CREDIT", reason: "Rejected intake",
+      lines: [{ receiptLineId: failed.lineId, quantity: "3" }],
+    }).expect(422);
+    const returned = await returnDraft(other.id, failed.lineId, "3", "RETURN_ONLY");
     const confirmed = await request(app)
       .post(`${api}/supplier-returns/${returned}/confirm`)
       .set(admin)

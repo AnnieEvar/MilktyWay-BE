@@ -52,6 +52,8 @@ import {
   createPrismaOrderUnitOfWork,
 } from "../modules/order/infrastructure/prisma-order.repository.js";
 
+import { createFiles } from "../modules/files/files.js";
+
 export async function createContainer(
   config: Config,
   prisma: PrismaClient,
@@ -177,6 +179,7 @@ export async function createContainer(
     ],
   });
   return {
+    files: createFiles(config, prisma, service),
     operationsService,
     service,
     branchService,

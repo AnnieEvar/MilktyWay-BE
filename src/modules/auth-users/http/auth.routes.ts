@@ -30,6 +30,22 @@ export function createAuthRouter(service: AuthService, config: Config) {
   });
   router.post("/auth/login", browserBoundary, publicLimit, controller.login);
   router.post("/auth/refresh", browserBoundary, publicLimit, controller.refresh);
+  router.post(
+    "/auth/password-reset/request",
+    browserBoundary,
+    publicLimit,
+    controller.requestPasswordReset,
+  );
+  router.post(
+    "/auth/password-reset/confirm",
+    browserBoundary,
+    publicLimit,
+    controller.confirmPasswordReset,
+  );
+  router.get("/audit-logs", protect, controller.audit);
+  router.get("/permissions/matrix", protect, controller.matrix);
+  router.patch("/permissions/matrix", browserBoundary, protect, controller.patchMatrix);
+  router.post("/permissions/matrix/reset", browserBoundary, protect, controller.resetMatrix);
   router.get("/auth/csrf", browserBoundary, publicLimit, controller.csrf);
   router.post("/auth/logout", browserBoundary, protect, controller.logout);
   router.get("/auth/me", protect, controller.me);

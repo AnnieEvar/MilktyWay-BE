@@ -4,9 +4,12 @@ import { inventoryNameKey } from "../domain/inventory.js";
 import { decimal, scaled, type StockScope, type StockQuery } from "../domain/stock.js";
 import { settingsValue, type WorkflowRepository, type PrepRecipe } from "../domain/workflows.js";
 import type { WorkflowQuery } from "../domain/workflows.js";
+import { assertFileAttachable } from "../../../shared/infrastructure/storage/private-files.js";
 import { lotInclude, lotView, receiptInclude, receiptView } from "./prisma-stock.repository.js";
 import { z } from "zod";
 import { purchaseBalance } from "../domain/p1.js";
+
+import { withStaffName, withStaffNames } from "./staff-names.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
 const date = (value: string) => new Date(`${value}T00:00:00.000Z`);
@@ -69,6 +72,9 @@ const purchaseView = (
     ...line,
     orderedQuantity: line.orderedQuantity.toFixed(3),
     receivedQuantity: line.receivedQuantity.toFixed(3),
+    remainingQuantity: decimal(
+      scaled(line.orderedQuantity.toFixed(3), 3) - scaled(line.receivedQuantity.toFixed(3), 3),
+    ),
     unitPrice: line.unitPrice.toFixed(6),
   })),
 });
@@ -105,6 +111,12 @@ const transferView = (
     proposedQuantity: line.proposedQuantity.toFixed(3),
     sentQuantity: line.sentQuantity.toFixed(3),
     receivedQuantity: line.receivedQuantity?.toFixed(3) ?? null,
+    shortQuantity:
+      line.receivedQuantity === null
+        ? null
+        : decimal(
+            scaled(line.sentQuantity.toFixed(3), 3) - scaled(line.receivedQuantity.toFixed(3), 3),
+          ),
   })),
 });
 const planInclude = { lines: { orderBy: { id: "asc" as const } } } as const;
@@ -133,6 +145,17 @@ const reconciliationView = (row: Prisma.InventoryReconciliationGetPayload<object
 });
 
 export function createPrismaWorkflowRepository(db: Database): WorkflowRepository {
+  const batchActors = { operatorName: "operatorId", approverName: "approverId" } as const;
+  const transferActors = {
+    senderName: "senderId",
+    receiverName: "receiverId",
+    resolverName: "resolvedBy",
+  } as const;
+  const reconciliationActors = {
+    openerName: "openerId",
+    countedByName: "countedBy",
+    approvedByName: "approvedBy",
+  } as const;
   return {
     async listSuppliers(input) {
       const where = input.q
@@ -237,12 +260,15 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
       );
     },
     async receivePurchase(order, input, actorId) {
+      if (input.attachmentFileId)
+        await assertFileAttachable(db, input.attachmentFileId, actorId, "RECEIPT");
       const receipt = await db.inventoryReceipt.create({
         data: {
           code: input.code,
           warehouseId: order.warehouseId,
           purchaseOrderId: order.id,
           document: input.document,
+          attachmentFileId: input.attachmentFileId ?? null,
           note: input.note,
           receivedBy: actorId,
         },
@@ -344,14 +370,18 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
       };
       dateRange(input);
       return {
-        items: (
-          await db.inventoryBatch.findMany({
-            where,
-            ...page(input),
-            include: batchInclude,
-            orderBy: [{ startedAt: "desc" }, { id: "asc" }],
-          })
-        ).map(batchView),
+        items: await withStaffNames(
+          db,
+          (
+            await db.inventoryBatch.findMany({
+              where,
+              ...page(input),
+              include: batchInclude,
+              orderBy: [{ startedAt: "desc" }, { id: "asc" }],
+            })
+          ).map(batchView),
+          batchActors,
+        ),
         total: await db.inventoryBatch.count({ where }),
       };
     },
@@ -360,7 +390,7 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         where: { id, ...inScope(scope) },
         include: batchInclude,
       });
-      return row ? batchView(row) : null;
+      return row ? await withStaffName(db, batchView(row), batchActors) : null;
     },
     async traceBatch(id, scope) {
       const batch = await db.inventoryBatch.findFirst({
@@ -395,15 +425,19 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
       return {
         inputLots: inputLots.map(lotView),
         outputLot: batch.outputLot ? lotView(batch.outputLot) : null,
-        transfers: transfers.map(transferView),
+        transfers: await withStaffNames(db, transfers.map(transferView), transferActors),
       };
     },
     async createBatch({ sourceWarehouseId: _source, inputs, recipeSnapshot: snapshot, ...input }) {
-      return batchView(
-        await db.inventoryBatch.create({
-          data: { ...input, recipeSnapshot: { ...snapshot }, inputs: { create: inputs } },
-          include: batchInclude,
-        }),
+      return await withStaffName(
+        db,
+        batchView(
+          await db.inventoryBatch.create({
+            data: { ...input, recipeSnapshot: { ...snapshot }, inputs: { create: inputs } },
+            include: batchInclude,
+          }),
+        ),
+        batchActors,
       );
     },
     async updateBatch(id, lockVersion, patch) {
@@ -416,8 +450,12 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         },
       });
       if (!result.count) throw conflict();
-      return batchView(
-        await db.inventoryBatch.findUniqueOrThrow({ where: { id }, include: batchInclude }),
+      return await withStaffName(
+        db,
+        batchView(
+          await db.inventoryBatch.findUniqueOrThrow({ where: { id }, include: batchInclude }),
+        ),
+        batchActors,
       );
     },
     async completeBatchInputs(batchId) {
@@ -465,14 +503,18 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         ...(input.q ? { code: { contains: input.q, mode: "insensitive" as const } } : {}),
       };
       return {
-        items: (
-          await db.inventoryTransfer.findMany({
-            where,
-            ...page(input),
-            include: transferInclude,
-            orderBy: [{ date: "desc" }, { id: "asc" }],
-          })
-        ).map(transferView),
+        items: await withStaffNames(
+          db,
+          (
+            await db.inventoryTransfer.findMany({
+              where,
+              ...page(input),
+              include: transferInclude,
+              orderBy: [{ date: "desc" }, { id: "asc" }],
+            })
+          ).map(transferView),
+          transferActors,
+        ),
         total: await db.inventoryTransfer.count({ where }),
       };
     },
@@ -491,14 +533,18 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         },
         include: transferInclude,
       });
-      return row ? transferView(row) : null;
+      return row ? await withStaffName(db, transferView(row), transferActors) : null;
     },
     async createTransfer({ lines, ...input }) {
-      return transferView(
-        await db.inventoryTransfer.create({
-          data: { ...input, date: date(input.date), lines: { create: lines } },
-          include: transferInclude,
-        }),
+      return await withStaffName(
+        db,
+        transferView(
+          await db.inventoryTransfer.create({
+            data: { ...input, date: date(input.date), lines: { create: lines } },
+            include: transferInclude,
+          }),
+        ),
+        transferActors,
       );
     },
     async updateTransfer(id, lockVersion, patch) {
@@ -507,8 +553,15 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         data: { ...patch, lockVersion: { increment: 1 } },
       });
       if (!result.count) throw conflict();
-      return transferView(
-        await db.inventoryTransfer.findUniqueOrThrow({ where: { id }, include: transferInclude }),
+      return await withStaffName(
+        db,
+        transferView(
+          await db.inventoryTransfer.findUniqueOrThrow({
+            where: { id },
+            include: transferInclude,
+          }),
+        ),
+        transferActors,
       );
     },
     async dispatchTransferLines(transferId) {
@@ -681,6 +734,9 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         ? { ...row, value: settingsValue.parse(row.value) }
         : { id: "inventory", value: settingsValue.parse({}), lockVersion: null };
     },
+    async receivingBranchesExist(ids) {
+      return (await db.branch.count({ where: { id: { in: ids }, isActive: true } })) === ids.length;
+    },
     async saveSettings({ lockVersion, value }) {
       if (lockVersion === null) {
         const row = await db.inventorySettings.create({ data: { id: "inventory", value } });
@@ -701,23 +757,33 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         ...(input.status ? { status: input.status } : {}),
       };
       return {
-        items: (
-          await db.inventoryReconciliation.findMany({
-            where,
-            ...page(input),
-            orderBy: [{ date: "desc" }, { id: "asc" }],
-          })
-        ).map(reconciliationView),
+        items: await withStaffNames(
+          db,
+          (
+            await db.inventoryReconciliation.findMany({
+              where,
+              ...page(input),
+              orderBy: [{ date: "desc" }, { id: "asc" }],
+            })
+          ).map(reconciliationView),
+          reconciliationActors,
+        ),
         total: await db.inventoryReconciliation.count({ where }),
       };
     },
     async findReconciliation(id, scope) {
       const row = await db.inventoryReconciliation.findFirst({ where: { id, ...inScope(scope) } });
-      return row ? reconciliationView(row) : null;
+      return row ? await withStaffName(db, reconciliationView(row), reconciliationActors) : null;
     },
     async createReconciliation(input) {
-      return reconciliationView(
-        await db.inventoryReconciliation.create({ data: { ...input, date: date(input.date) } }),
+      return await withStaffName(
+        db,
+        reconciliationView(
+          await db.inventoryReconciliation.create({
+            data: { ...input, date: date(input.date) },
+          }),
+        ),
+        reconciliationActors,
       );
     },
     async updateReconciliation(id, lockVersion, status, approvedBy) {
@@ -726,8 +792,10 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         data: { status, ...(approvedBy ? { approvedBy } : {}), lockVersion: { increment: 1 } },
       });
       if (!result.count) throw conflict();
-      return reconciliationView(
-        await db.inventoryReconciliation.findUniqueOrThrow({ where: { id } }),
+      return await withStaffName(
+        db,
+        reconciliationView(await db.inventoryReconciliation.findUniqueOrThrow({ where: { id } })),
+        reconciliationActors,
       );
     },
     async staffAssignedToWarehouse(userId, warehouseId) {
@@ -761,8 +829,10 @@ export function createPrismaWorkflowRepository(db: Database): WorkflowRepository
         data: { ...input, lockVersion: { increment: 1 } },
       });
       if (!changed.count) throw conflict();
-      return reconciliationView(
-        await db.inventoryReconciliation.findUniqueOrThrow({ where: { id } }),
+      return await withStaffName(
+        db,
+        reconciliationView(await db.inventoryReconciliation.findUniqueOrThrow({ where: { id } })),
+        reconciliationActors,
       );
     },
     async deleteReconciliation(id, lockVersion) {

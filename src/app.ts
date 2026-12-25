@@ -28,6 +28,7 @@ import {
 
 export function createApp(deps: {
   config: Config;
+  files?: { router: express.Router };
   service: AuthService;
   branchService: BranchService;
   catalogService: CatalogService;
@@ -91,6 +92,7 @@ export function createApp(deps: {
       res.status(503).json({ status: "unavailable" });
     }
   });
+  if (deps.files) app.use("/api/v1", deps.files.router);
   app.use("/api/v1", createAuthRouter(service, config));
   app.use("/api/v1", createBranchRouter(branchService, service, config));
   app.use("/api/v1", createCatalogRouter(catalogService, service, config));

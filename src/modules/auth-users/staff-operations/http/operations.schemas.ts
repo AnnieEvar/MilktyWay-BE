@@ -12,6 +12,7 @@ export const page = {
 export const profilePatch = z
   .object({
     profileVersion: version,
+    avatarFileId: id.nullable().optional(),
     fullName: z.string().trim().min(2).max(150).optional(),
     phone: z
       .string()
@@ -23,7 +24,10 @@ export const profilePatch = z
   .strict()
   .refine(
     (value) =>
-      value.fullName !== undefined || value.phone !== undefined || value.address !== undefined,
+      value.fullName !== undefined ||
+      value.phone !== undefined ||
+      value.address !== undefined ||
+      value.avatarFileId !== undefined,
     "Provide at least one profile field.",
   );
 export const managedProfilePatch = profilePatch.safeExtend({ reason });
@@ -48,6 +52,7 @@ export const profileView = z.object({
   status: z.string(),
   createdAt: timestamp,
   profileVersion: version,
+  avatarFileId: id.nullable(),
 });
 export const sessionView = z.object({
   id,

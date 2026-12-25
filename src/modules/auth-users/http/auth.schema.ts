@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { staffRoles, creatableStaffRoles } from "../domain/identity.js";
 
+import { defaultPermissions, type Permission } from "../domain/permissions.js";
+
 const name = z.string().trim().min(1).max(120);
 const email = z.string().trim().toLowerCase().email().max(254);
 const reason = z.string().trim().min(5).max(500);
@@ -8,6 +10,37 @@ export const sessionKindSchema = z.enum(["STAFF", "CUSTOMER"]);
 export const loginSchema = z
   .object({ email, password: z.string().min(1).max(256), remember: z.boolean().default(false) })
   .strict();
+export const passwordResetRequestSchema = z.object({ email }).strict();
+export const passwordResetConfirmSchema = z
+  .object({
+    email,
+    code: z.string().regex(/^[0-9]{6}$/),
+    password: z.string().min(12).max(256),
+  })
+  .strict();
+export const matrixVersionSchema = z
+  .object({ lockVersion: z.number().int().nonnegative(), reason })
+  .strict();
+export const matrixPatchSchema = matrixVersionSchema
+  .extend({
+    changes: z
+      .array(
+        z
+          .object({
+            role: z.enum(staffRoles),
+            permission: z.enum(Object.keys(defaultPermissions) as Permission[]),
+            allowed: z.boolean(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(Object.keys(defaultPermissions).length * staffRoles.length),
+  })
+  .refine(
+    ({ changes }) =>
+      new Set(changes.map(({ role, permission }) => `${role}:${permission}`)).size ===
+      changes.length,
+  );
 export const refreshSchema = z.object({ kind: sessionKindSchema }).strict();
 export const csrfQuerySchema = z.object({ kind: sessionKindSchema }).strict();
 export const listUsersSchema = z
@@ -17,6 +50,15 @@ export const listUsersSchema = z
   })
   .strict();
 export const idSchema = z.uuid();
+export const auditQuerySchema = listUsersSchema.extend({
+  actorId: idSchema.optional(),
+  targetId: idSchema.optional(),
+  targetType: z.string().trim().min(1).max(80).optional(),
+  action: z.string().trim().min(1).max(120).optional(),
+  branchId: idSchema.optional(),
+  warehouseId: idSchema.optional(),
+  scope: z.enum(["CHAIN", "BRANCH", "WAREHOUSE"]).optional(),
+});
 export const createStaffSchema = z
   .object({
     employeeCode: z

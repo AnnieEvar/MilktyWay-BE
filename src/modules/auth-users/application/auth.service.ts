@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { AppError, forbidden, notFound, unauthorized } from "../../../shared/application/errors.js";
 import {
   assertAssignmentScope,
@@ -7,7 +7,7 @@ import {
   managedBranchIds,
 } from "../domain/user-access.policy.js";
 import type { CreateStaffInput } from "../domain/identity.js";
-import { creatableStaffRoles } from "../domain/identity.js";
+import { creatableStaffRoles, staffRoles } from "../domain/identity.js";
 import type {
   AuthContext,
   Customer,
@@ -19,7 +19,19 @@ import type {
   Staff,
   StaffRole,
 } from "../domain/identity.js";
-import type { AssignmentInput, AuthRepository, AuthUnitOfWork } from "./ports/auth.repository.js";
+import {
+  defaultPermissions,
+  hasPermission,
+  permissionsFor,
+  type Permission,
+} from "../domain/permissions.js";
+import type {
+  AuditQuery,
+  PermissionMatrixRecord,
+  AssignmentInput,
+  AuthRepository,
+  AuthUnitOfWork,
+} from "./ports/auth.repository.js";
 import type {
   AuthSettings,
   OtpGateway,
@@ -58,6 +70,38 @@ export function createAuthService(dependencies: {
     }
   }
 
+  function matrixView(matrix: PermissionMatrixRecord) {
+    return {
+      lockVersion: matrix.lockVersion,
+      entries: (Object.keys(defaultPermissions) as Permission[]).flatMap((permission) =>
+        staffRoles.map((role) => {
+          const roles: readonly StaffRole[] = defaultPermissions[permission];
+          const defaultAllowed = roles.includes(role);
+          return {
+            role,
+            permission,
+            defaultAllowed,
+            allowed: matrix.overrides[`${role}:${permission}`] ?? defaultAllowed,
+            editable: permission !== "inventory.purchaseManage" || role === "ADMIN",
+          };
+        }),
+      ),
+    };
+  }
+
+  async function staffPrincipal(
+    repo: AuthRepository,
+    user: Staff,
+  ): Promise<Principal & { kind: "STAFF" }> {
+    const matrix = await repo.readPermissionMatrix();
+    const permissionOverrides = Object.fromEntries(
+      Object.entries(matrix.overrides)
+        .filter(([key]) => key.startsWith(`${user.role}:`))
+        .map(([key, allowed]) => [key.slice(user.role.length + 1), allowed]),
+    );
+    return { kind: "STAFF", user: { ...user, permissionOverrides } };
+  }
+
   async function livePrincipal(
     repo: AuthRepository,
     session: Session,
@@ -68,7 +112,7 @@ export function createAuthService(dependencies: {
     if (session.kind === "STAFF" && session.userId) {
       const user = await repo.findStaffById(session.userId, now);
       if (user?.status !== "ACTIVE") throw unauthorized();
-      return { kind: "STAFF", user };
+      return staffPrincipal(repo, user);
     }
     if (session.kind === "CUSTOMER" && session.customerId) {
       const customer = await repo.findCustomer(session.customerId);
@@ -126,7 +170,9 @@ export function createAuthService(dependencies: {
     const ttl = lookup
       ? Math.max(1, Math.floor((session.expiresAt.getTime() - now.getTime()) / 1000))
       : settings.accessTtlSeconds;
+    const principal = session.kind === "STAFF" ? await livePrincipal(repo, session, now) : null;
     return {
+      ...(principal ? { permissions: permissionsFor(principal) } : {}),
       accessToken: await tokens.sign(
         { sessionId: session.id, subjectId, kind: session.kind },
         now,
@@ -172,6 +218,116 @@ export function createAuthService(dependencies: {
 
   return {
     limit,
+    async listAudit(context: AuthContext, query: AuditQuery) {
+      return unitOfWork.run(async (repo) => {
+        const actor = await staffActor(repo, context, clock());
+        if (!hasPermission({ kind: "STAFF", user: actor }, "audit.read")) throw forbidden();
+        return repo.listAudit(query, managedBranchIds(actor));
+      });
+    },
+    async permissionMatrix(context: AuthContext) {
+      const actor = await staffActor(repository, context, clock());
+      if (actor.role !== "ADMIN") throw forbidden();
+      return matrixView(await repository.readPermissionMatrix());
+    },
+    async savePermissionMatrix(
+      context: AuthContext,
+      input: {
+        lockVersion: number;
+        reason: string;
+        changes?: { role: StaffRole; permission: Permission; allowed: boolean }[];
+      },
+    ) {
+      return unitOfWork.run(async (repo) => {
+        const actor = await staffActor(repo, context, clock());
+        if (actor.role !== "ADMIN") throw forbidden();
+        const before = await repo.readPermissionMatrix();
+        const overrides = input.changes ? { ...before.overrides } : {};
+        for (const change of input.changes ?? []) {
+          if (change.permission === "inventory.purchaseManage" && change.role !== "ADMIN")
+            throw forbidden();
+          const key = `${change.role}:${change.permission}`;
+          const roles: readonly StaffRole[] = defaultPermissions[change.permission];
+          if (roles.includes(change.role) === change.allowed) delete overrides[key];
+          else overrides[key] = change.allowed;
+        }
+        await repo.savePermissionMatrix(input.lockVersion, overrides);
+        await repo.audit({
+          actorId: actor.id,
+          targetId: actor.id,
+          action: input.changes ? "PERMISSION_MATRIX_UPDATED" : "PERMISSION_MATRIX_RESET",
+          targetType: "PERMISSION_MATRIX",
+          reason: input.reason,
+          details: { before: JSON.stringify(before.overrides), after: JSON.stringify(overrides) },
+        });
+        return matrixView({ lockVersion: input.lockVersion + 1, overrides });
+      });
+    },
+    async requestPasswordReset(email: string) {
+      await limit(`staff-reset-send-minute:${email}`, 1, OTP_RESEND_SECONDS);
+      await limit(`staff-reset-send-hour:${email}`, 5, 3600);
+      const now = clock();
+      const id = randomUUID();
+      const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+      const expiresAt = after(now, 300);
+      const address = await unitOfWork.run(async (repo) => {
+        const user = await repo.findStaffByEmail(email, now);
+        if (user?.status !== "ACTIVE") return null;
+        await repo.createStaffPasswordReset({
+          id,
+          userId: user.id,
+          codeHash: tokens.hashOtp(id, code),
+          expiresAt,
+          consumedAt: null,
+          attempts: 0,
+        });
+        return user.email;
+      });
+      if (address) {
+        try {
+          if (!otp.deliverStaffReset) throw new Error("Staff reset delivery is unavailable.");
+          await otp.deliverStaffReset({ challengeId: id, email: address, code, expiresAt });
+        } catch {
+          await unitOfWork.run((repo) => repo.finishStaffPasswordReset(id, clock(), true));
+        }
+      }
+    },
+    async confirmPasswordReset(input: { email: string; code: string; password: string }) {
+      await limit(`staff-reset-confirm:${input.email}`, 5, 300);
+      const now = clock();
+      const user = await repository.findStaffByEmail(input.email, now);
+      const challenge =
+        user?.status === "ACTIVE" ? await repository.findStaffPasswordReset(user.id) : null;
+      if (
+        !user ||
+        !challenge ||
+        challenge.expiresAt <= now ||
+        challenge.consumedAt ||
+        challenge.attempts >= 5
+      )
+        throw new AppError(401, "AUTH_INVALID_OTP", "Invalid or expired verification code.");
+      const valid = tokens.equal(challenge.codeHash, tokens.hashOtp(challenge.id, input.code));
+      const passwordHash = valid ? await passwords.hash(input.password) : null;
+      const changed = await unitOfWork.run(async (repo) => {
+        const current = await repo.findStaffById(user.id, clock());
+        if (current?.status !== "ACTIVE" || current.email !== input.email) return false;
+        if (!(await repo.finishStaffPasswordReset(challenge.id, clock(), valid)) || !passwordHash)
+          return false;
+        await repo.updateStaffPassword(user.id, passwordHash);
+        await repo.revokeStaffSessions(user.id, clock());
+        await repo.audit({
+          actorId: user.id,
+          targetId: user.id,
+          action: "STAFF_PASSWORD_RESET",
+          targetType: "STAFF",
+          reason: "Verified email recovery",
+          details: {},
+        });
+        return true;
+      });
+      if (!changed)
+        throw new AppError(401, "AUTH_INVALID_OTP", "Invalid or expired verification code.");
+    },
     async login(input: { email: string; password: string; remember: boolean }) {
       await limit(`login:${input.email}`, 10, 900);
       const candidate = await repository.findStaffByEmail(input.email, clock());
@@ -246,6 +402,7 @@ export function createAuthService(dependencies: {
       return unitOfWork.run(async (repo) => {
         const now = clock();
         const actor = await staffActor(repo, context, now);
+        if (!hasPermission({ kind: "STAFF", user: actor }, "users.read")) throw forbidden();
         return repo.listStaff({ ...input, branchIds: managedBranchIds(actor), now });
       });
     },
@@ -310,6 +467,7 @@ export function createAuthService(dependencies: {
         const actor = await staffActor(repo, context, now);
         const target = await repo.findStaffById(input.userId, now);
         if (!target) throw notFound();
+        if (!hasPermission({ kind: "STAFF", user: actor }, "users.updateAccess")) throw forbidden();
         assertCanManageStaff(actor, target, input.role);
         if (
           target.role === "ADMIN" &&
@@ -325,9 +483,22 @@ export function createAuthService(dependencies: {
         }
         const nextRole = input.role ?? target.role;
         // A role transition must not reinterpret an old warehouse/terminal assignment.
-        if (nextRole !== target.role) await repo.endAssignments(target.id, now);
+        const roleChanged = nextRole !== target.role;
+        const previousBranches = new Set(
+          target.assignments.map((assignment) => assignment.branchId),
+        );
+        const reassignmentBranchId =
+          nextRole === "POS_STAFF" || nextRole === "INVENTORY_STAFF"
+            ? previousBranches.size === 1
+              ? (target.assignments[0]?.branchId ?? null)
+              : !target.assignments.length
+                ? (target.reassignmentBranchId ?? null)
+                : null
+            : null;
+        if (roleChanged) await repo.endAssignments(target.id, now);
         await repo.updateAccess(target.id, {
           ...(input.role ? { role: input.role } : {}),
+          ...(roleChanged ? { reassignmentBranchId } : {}),
           ...(input.status ? { status: input.status } : {}),
         });
         await repo.revokeStaffSessions(target.id, now);
@@ -335,6 +506,8 @@ export function createAuthService(dependencies: {
           actorId: actor.id,
           targetId: target.id,
           action: "USER_ACCESS_UPDATED",
+          targetType: "STAFF",
+          ...(reassignmentBranchId ? { branchId: reassignmentBranchId } : {}),
           reason: input.reason,
           details: {
             previousRole: target.role,
@@ -354,6 +527,8 @@ export function createAuthService(dependencies: {
         const actor = await staffActor(repo, context, now);
         const target = await repo.findStaffById(input.userId, now);
         if (!target) throw notFound();
+        if (!hasPermission({ kind: "STAFF", user: actor }, "staffAssignments.create"))
+          throw forbidden();
         assertAssignmentScope(actor, target, input);
         if (!(await repo.validateDestination(input)))
           throw new AppError(
@@ -362,11 +537,16 @@ export function createAuthService(dependencies: {
             "Assignment locations must be active and belong to the same branch.",
           );
         const assignment = await repo.replaceAssignment(input, now);
+        if (target.reassignmentBranchId)
+          await repo.updateAccess(target.id, { reassignmentBranchId: null });
         await repo.revokeStaffSessions(target.id, now);
         await repo.audit({
           actorId: actor.id,
           targetId: target.id,
           action: "STAFF_ASSIGNED",
+          targetType: "STAFF",
+          ...(input.branchId ? { branchId: input.branchId } : {}),
+          ...(input.warehouseId ? { warehouseId: input.warehouseId } : {}),
           reason: input.reason,
           details: {
             branchId: input.branchId,

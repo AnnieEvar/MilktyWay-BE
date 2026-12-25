@@ -11,6 +11,7 @@ export function staffResponse(user: Staff) {
     role: user.role,
     status: user.status,
     scopes: staffScopes(user),
+    reassignmentBranchId: user.reassignmentBranchId ?? null,
     assignments: user.assignments.map((assignment) => ({
       id: assignment.id,
       branchId: assignment.branchId,

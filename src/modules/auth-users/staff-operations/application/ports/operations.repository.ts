@@ -23,7 +23,13 @@ export interface OperationsRepository {
   updateProfile(
     id: string,
     version: number,
-    value: { fullName: string; phone: string | null; address: string },
+    value: {
+      fullName: string;
+      phone: string | null;
+      address: string;
+      avatarFileId?: string | null;
+    },
+    actorId: string,
   ): Promise<StaffProfile>;
   replacePassword(id: string, expectedHash: string, hash: string, now: Date): Promise<void>;
   sessions(userId: string, now: Date): Promise<SessionView[]>;

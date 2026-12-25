@@ -50,6 +50,7 @@ export interface UpdateConversion {
   isActive?: boolean | undefined;
 }
 export interface StockLot {
+  certificateFileId?: string | null;
   id: string;
   code: string;
   inventoryItemId: string;
@@ -68,6 +69,7 @@ export interface StockLot {
   warehouseName: string;
 }
 export interface ReceiptInput {
+  attachmentFileId?: string | null | undefined;
   code: string;
   warehouseId: string;
   document: string;
@@ -84,6 +86,7 @@ export interface ReceiptInput {
   }>;
 }
 export interface StockReceipt {
+  attachmentFileId?: string | null;
   id: string;
   code: string;
   warehouseId: string;
@@ -165,6 +168,11 @@ export interface StockPolicy {
   minimum: string;
   lockVersion: number;
 }
+export interface MovementQuery extends StockQuery {
+  lotId?: string | undefined;
+  dateFrom?: string | undefined;
+  dateTo?: string | undefined;
+}
 export interface StockMovement {
   id: string;
   lotId: string;
@@ -209,7 +217,7 @@ export function lotAvailable(
 }
 
 export function validateLotDates(
-  line: ReceiptInput["lines"][number],
+  line: Pick<ReceiptInput["lines"][number], "manufactureDate" | "expiryDate" | "quality" | "note">,
   requiresExpiry: boolean,
   today: string,
 ) {

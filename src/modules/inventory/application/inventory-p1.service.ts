@@ -5,7 +5,7 @@ import { hasPermission, type Principal } from "../../auth-users/index.js";
 import { decimal, scaled, type StockScope } from "../domain/stock.js";
 import * as p from "../domain/p1.js";
 import type { InventoryRepository, InventoryUnitOfWork } from "./ports/inventory.repository.js";
-import { createInventoryAccess } from "./inventory-access.js";
+import { assertInventoryPermission, createInventoryAccess } from "./inventory-access.js";
 
 type Deps = {
   identity: { me(context: AuthContext): Promise<Principal> };
@@ -14,9 +14,6 @@ type Deps = {
 };
 export function createInventoryP1Service(deps: Deps) {
   const { scoped, audit, warehouse, now } = createInventoryAccess(deps);
-  const manager = (actor: { role: string }) => {
-    if (actor.role !== "ADMIN" && actor.role !== "BRANCH_MANAGER") throw forbidden();
-  };
   async function shortageAccess<T>(
     context: AuthContext,
     work: (
@@ -77,6 +74,7 @@ export function createInventoryP1Service(deps: Deps) {
     receiptLineId: string,
     quantity: string,
     orderId: string,
+    settlement: string,
   ) {
     const source = await repo.findReturnSource(receiptLineId);
     if (!source || source.purchaseOrderId !== orderId || !source.purchaseLineId || !source.lotId)
@@ -90,6 +88,12 @@ export function createInventoryP1Service(deps: Deps) {
         409,
         "IN_RECEIPT_QUALITY_UNKNOWN",
         "Dòng kiểm nhận lịch sử chưa có bằng chứng chất lượng ban đầu; cần đối soát trước khi trả.",
+      );
+    if ((source.qualityAtReceipt === "QUARANTINE") !== (settlement === "RETURN_ONLY"))
+      throw new AppError(
+        422,
+        "IN_RETURN_SETTLEMENT_INVALID",
+        "Use RETURN_ONLY for quarantined intake and a financial settlement for accepted intake.",
       );
     if (scaled(quantity, 3) > scaled(source.quantity, 3) - scaled(source.returnedQuantity, 3))
       throw new AppError(
@@ -167,6 +171,7 @@ export function createInventoryP1Service(deps: Deps) {
             line.receiptLineId,
             line.quantity,
             order.id,
+            input.settlement,
           );
           lots[line.receiptLineId] = source.lot.id;
         }
@@ -190,7 +195,8 @@ export function createInventoryP1Service(deps: Deps) {
       }),
     confirmSupplierReturn: (context: AuthContext, id: string, input: { lockVersion: number }) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        manager(actor);
+        if (actor.role !== "ADMIN") throw forbidden();
+        assertInventoryPermission(actor, "inventory.purchaseManage");
         const before = await repo.findSupplierReturn(id, scope);
         if (!before)
           throw new AppError(404, "IN_SUPPLIER_RETURN_NOT_FOUND", "Không thấy phiếu trả NCC.");
@@ -216,6 +222,7 @@ export function createInventoryP1Service(deps: Deps) {
             line.receiptLineId,
             line.quantity,
             order.id,
+            before.settlement,
           );
           const balanceAfter = decimal(scaled(lot.quantity, 3) - scaled(line.quantity, 3));
           await repo.updateLot(lot.id, lot.lockVersion, { quantity: balanceAfter });
@@ -331,7 +338,8 @@ export function createInventoryP1Service(deps: Deps) {
       input: z.infer<typeof p.supplierRefundCreate>,
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        manager(actor);
+        if (actor.role !== "ADMIN") throw forbidden();
+        assertInventoryPermission(actor, "inventory.purchaseManage");
         const order = await repo.findPurchase(orderId, scope);
         if (!order) throw new AppError(404, "IN_PURCHASE_NOT_FOUND", "Không thấy PO.");
         await warehouse(repo, scope, order.warehouseId);
@@ -360,7 +368,7 @@ export function createInventoryP1Service(deps: Deps) {
           throw new AppError(404, "IN_PURCHASE_NOT_FOUND", "Không thấy PO.");
         return repo.listSupplierRefunds(orderId);
       }),
-    inventoryPeriodReport: (context: AuthContext, input: p.ReportQuery) =>
+    inventoryPeriodReport: (context: AuthContext, input: z.infer<typeof p.stockPeriodQuery>) =>
       scoped(context, input, (repo, scope) => repo.inventoryPeriodReport(scope, input)),
     receiptsReport: (context: AuthContext, input: p.ReportQuery) =>
       scoped(context, input, (repo, scope) => repo.receiptsReport(scope, input)),

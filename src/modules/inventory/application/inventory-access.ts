@@ -2,7 +2,13 @@ import type { AuthContext } from "../../../shared/application/auth-context.js";
 import { AppError, forbidden } from "../../../shared/application/errors.js";
 import { hasPermission, type Principal } from "../../auth-users/index.js";
 import type { InventoryRepository, InventoryUnitOfWork } from "./ports/inventory.repository.js";
+import type { Permission } from "../../auth-users/domain/permissions.js";
+import type { Staff } from "../../auth-users/domain/identity.js";
 import type { StockScope } from "../domain/stock.js";
+
+export function assertInventoryPermission(actor: Staff, permission: Permission) {
+  if (!hasPermission({ kind: "STAFF", user: actor }, permission)) throw forbidden();
+}
 
 export function createInventoryAccess(deps: {
   identity: { me(context: AuthContext): Promise<Principal> };
