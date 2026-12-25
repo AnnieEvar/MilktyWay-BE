@@ -26,8 +26,9 @@ export function assertCanManageStaff(
     throw forbidden();
   }
   if (
-    !target.assignments.length ||
-    target.assignments.some((a) => !a.branchId || !branches.includes(a.branchId))
+    target.assignments.length
+      ? target.assignments.some((a) => !a.branchId || !branches.includes(a.branchId))
+      : !target.reassignmentBranchId || !branches.includes(target.reassignmentBranchId)
   ) {
     throw notFound();
   }

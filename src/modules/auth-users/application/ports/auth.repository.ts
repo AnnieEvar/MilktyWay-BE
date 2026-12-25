@@ -19,6 +19,20 @@ export interface OtpChallenge {
   consumedAt: Date | null;
 }
 
+export interface StaffPasswordReset {
+  userId: string;
+  id: string;
+  codeHash: string;
+  expiresAt: Date;
+  consumedAt: Date | null;
+  attempts: number;
+}
+
+export interface PermissionMatrixRecord {
+  lockVersion: number;
+  overrides: Record<string, boolean>;
+}
+
 export interface AssignmentInput {
   userId: string;
   branchId: string | null;
@@ -26,7 +40,42 @@ export interface AssignmentInput {
   terminalId: string | null;
 }
 
+export interface AuditQuery {
+  page: number;
+  pageSize: number;
+  targetId?: string | undefined;
+  targetType?: string | undefined;
+  actorId?: string | undefined;
+  action?: string | undefined;
+  branchId?: string | undefined;
+  warehouseId?: string | undefined;
+  scope?: "CHAIN" | "BRANCH" | "WAREHOUSE" | undefined;
+}
+
+export interface AuditView {
+  id: string;
+  actorId: string;
+  actorName: string | null;
+  targetId: string;
+  targetType: string | null;
+  branchId: string | null;
+  warehouseId: string | null;
+  action: string;
+  reason: string;
+  createdAt: Date;
+}
+
 export interface AuthRepository {
+  listAudit(
+    query: AuditQuery,
+    allowedBranches: string[] | null,
+  ): Promise<{ items: AuditView[]; total: number }>;
+  readPermissionMatrix(): Promise<PermissionMatrixRecord>;
+  savePermissionMatrix(version: number, overrides: Record<string, boolean>): Promise<void>;
+  createStaffPasswordReset(input: StaffPasswordReset): Promise<void>;
+  findStaffPasswordReset(userId: string): Promise<StaffPasswordReset | null>;
+  finishStaffPasswordReset(id: string, now: Date, success: boolean): Promise<boolean>;
+  updateStaffPassword(id: string, passwordHash: string): Promise<void>;
   staffCreationDestinations(branchIds: string[] | null): Promise<StaffCreationDestinations>;
   createStaff(input: {
     employeeCode: string;
@@ -47,7 +96,11 @@ export interface AuthRepository {
   countActiveAdmins(): Promise<number>;
   updateAccess(
     id: string,
-    change: { role?: StaffRole; status?: "ACTIVE" | "LOCKED" },
+    change: {
+      role?: StaffRole;
+      status?: "ACTIVE" | "LOCKED";
+      reassignmentBranchId?: string | null;
+    },
   ): Promise<void>;
   endAssignments(userId: string, now: Date): Promise<void>;
   validateDestination(
@@ -97,6 +150,9 @@ export interface AuthRepository {
     action: string;
     reason: string;
     details: Record<string, string | null>;
+    targetType?: string;
+    branchId?: string;
+    warehouseId?: string;
   }): Promise<void>;
 }
 

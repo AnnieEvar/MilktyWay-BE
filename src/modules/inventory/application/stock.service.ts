@@ -20,7 +20,8 @@ import type {
 } from "../domain/stock.js";
 import type { InventoryUnitOfWork } from "./ports/inventory.repository.js";
 import type { InventoryRepository } from "./ports/inventory.repository.js";
-import { createInventoryAccess } from "./inventory-access.js";
+import type { MovementQuery } from "../domain/stock.js";
+import { assertInventoryPermission, createInventoryAccess } from "./inventory-access.js";
 import { assertCountApprover, assertFefo, validateReceivingPolicy } from "./stock-rules.js";
 
 export function createStockService(deps: {
@@ -206,28 +207,55 @@ export function createStockService(deps: {
       input: {
         lockVersion: number;
         quality: "PASS" | "QUARANTINE";
+        certificateFileId?: string | null | undefined;
         isLocked: boolean;
         reason: string;
       },
     ) {
       return scoped(context, {}, async (repo, scope, actor) => {
-        if (actor.role !== "ADMIN" && actor.role !== "INVENTORY_STAFF") throw forbidden();
+        assertInventoryPermission(actor, "inventory.receive");
         const before = await repo.findLot(id, scope);
         if (!before) throw new AppError(404, "IN_LOT_NOT_FOUND", "Không tìm thấy lô.");
         await warehouse(repo, scope, before.warehouseId);
         if (input.quality === "PASS" && before.expiryDate && before.expiryDate <= today())
           throw new AppError(422, "IN_LOT_EXPIRED", "Không thể giải phóng lô đã hết hạn.");
-        const after = await repo.updateLot(id, input.lockVersion, {
-          quality: input.quality,
-          isLocked: input.isLocked,
-        });
+        if (
+          input.quality === "PASS" &&
+          before.quality === "QUARANTINE" &&
+          (await repo.isIntakeLot(id))
+        ) {
+          const item = await repo.findItem(before.inventoryItemId);
+          validateLotDates(
+            { ...before, quality: "PASS", note: "" },
+            item?.shelfLifeDays != null,
+            today(),
+          );
+          await validateReceivingPolicy(
+            repo,
+            { ...before, quality: "PASS" },
+            item?.shelfLifeDays ?? null,
+            today(),
+          );
+        }
+        const after = await repo.updateLot(
+          id,
+          input.lockVersion,
+          {
+            quality: input.quality,
+            isLocked: input.isLocked,
+            ...(input.certificateFileId !== undefined
+              ? { certificateFileId: input.certificateFileId }
+              : {}),
+          },
+          actor.id,
+        );
         await audit(repo, actor.id, id, "IN_LOT_QUALITY_UPDATED", input.reason, after, before);
         return after;
       });
     },
     async receiveStock(context: AuthContext, input: ReceiptInput) {
       return scoped(context, input, async (repo, scope, actor) => {
-        if (actor.role !== "ADMIN" && actor.role !== "INVENTORY_STAFF") throw forbidden();
+        assertInventoryPermission(actor, "inventory.receive");
         const destination = await warehouse(repo, scope, input.warehouseId);
         if (destination.kind !== "CENTRAL")
           throw new AppError(
@@ -257,7 +285,7 @@ export function createStockService(deps: {
       scoped(context, input, (repo, scope) => repo.balances(scope, input, today())),
     summary: (context: AuthContext, input: { warehouseId?: string | undefined }) =>
       scoped(context, input, (repo, scope) => repo.summary(scope, input.warehouseId, today())),
-    listMovements: (context: AuthContext, input: StockQuery & { lotId?: string | undefined }) =>
+    listMovements: (context: AuthContext, input: MovementQuery) =>
       scoped(context, input, (repo, scope) => repo.listMovements(scope, input)),
     async consumeStock(
       context: AuthContext,
@@ -270,7 +298,7 @@ export function createStockService(deps: {
       },
     ) {
       return scoped(context, {}, async (repo, scope, actor) => {
-        if (actor.role !== "ADMIN" && actor.role !== "INVENTORY_STAFF") throw forbidden();
+        assertInventoryPermission(actor, "inventory.receive");
         const lot = await repo.findLot(input.lotId, scope);
         if (!lot) throw new AppError(404, "IN_LOT_NOT_FOUND", "Không tìm thấy lô.");
         await warehouse(repo, scope, lot.warehouseId);
@@ -298,6 +326,7 @@ export function createStockService(deps: {
     },
     async createCount(context: AuthContext, input: CountInput) {
       return scoped(context, {}, async (repo, scope, actor) => {
+        assertInventoryPermission(actor, "inventory.count");
         const lot = await repo.findLot(input.lotId, scope);
         if (!lot) throw new AppError(404, "IN_LOT_NOT_FOUND", "Không tìm thấy lô.");
         await warehouse(repo, scope, lot.warehouseId);
@@ -332,7 +361,7 @@ export function createStockService(deps: {
     ) => scoped(context, input, (repo, scope) => repo.listCounts(scope, input)),
     async approveCount(context: AuthContext, id: string) {
       return scoped(context, {}, async (repo, scope, actor) => {
-        if (actor.role !== "ADMIN" && actor.role !== "BRANCH_MANAGER") throw forbidden();
+        assertInventoryPermission(actor, "inventory.approveCount");
         const count = await repo.findCount(id, scope);
         await assertCountApprover(repo, actor.role);
         if (!count) throw new AppError(404, "IN_COUNT_NOT_FOUND", "Không tìm thấy phiếu kiểm kê.");

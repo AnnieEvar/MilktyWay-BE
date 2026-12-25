@@ -1,7 +1,7 @@
 import { forbidden } from "../../../shared/application/errors.js";
 import type { Principal, StaffRole } from "./identity.js";
 
-const permissions = {
+export const defaultPermissions = {
   "users.read": ["ADMIN", "BRANCH_MANAGER"],
   "users.create": ["ADMIN", "BRANCH_MANAGER"],
   "users.updateAccess": ["ADMIN", "BRANCH_MANAGER"],
@@ -25,7 +25,16 @@ const permissions = {
   "catalog.branchAvailability": ["ADMIN", "BRANCH_MANAGER"],
   "inventory.read": ["ADMIN", "BRANCH_MANAGER", "INVENTORY_STAFF"],
   "inventory.manageItems": ["ADMIN", "BRANCH_MANAGER"],
-  "inventory.receive": ["INVENTORY_STAFF"],
+  "inventory.receive": ["ADMIN", "INVENTORY_STAFF"],
+  "inventory.count": ["ADMIN", "BRANCH_MANAGER", "INVENTORY_STAFF"],
+  "inventory.reconcile": ["ADMIN", "BRANCH_MANAGER", "INVENTORY_STAFF"],
+  "inventory.transferDispatch": ["ADMIN", "BRANCH_MANAGER", "INVENTORY_STAFF"],
+  "inventory.transferReceive": ["ADMIN", "BRANCH_MANAGER", "INVENTORY_STAFF"],
+  "inventory.production": ["ADMIN", "INVENTORY_STAFF"],
+  "inventory.purchaseManage": ["ADMIN"],
+  "shifts.verifyHandover": ["BRANCH_MANAGER"],
+  "files.use": ["ADMIN", "BRANCH_MANAGER", "POS_STAFF", "INVENTORY_STAFF"],
+  "audit.read": ["ADMIN", "BRANCH_MANAGER"],
   "inventory.approveCount": ["ADMIN", "BRANCH_MANAGER"],
   "inventory.reportShortage": ["POS_STAFF", "INVENTORY_STAFF"],
   "orders.pos": ["POS_STAFF"],
@@ -50,19 +59,33 @@ const permissions = {
   "reports.inventory": ["ADMIN", "BRANCH_MANAGER", "INVENTORY_STAFF"],
 } as const satisfies Record<string, readonly StaffRole[]>;
 
-export type Permission = keyof typeof permissions;
+export type Permission = keyof typeof defaultPermissions;
+
+const inventoryReadRequired = new Set<Permission>([
+  "inventory.receive",
+  "inventory.count",
+  "inventory.reconcile",
+  "inventory.approveCount",
+  "inventory.transferDispatch",
+  "inventory.transferReceive",
+  "inventory.production",
+  "inventory.purchaseManage",
+]);
 
 export function hasPermission(principal: Principal, permission: Permission): boolean {
-  const roles: readonly StaffRole[] = permissions[permission];
+  if (principal.kind !== "STAFF" || principal.user.status !== "ACTIVE") return false;
+  const { role, permissionOverrides } = principal.user;
+  const allowed = (key: Permission) => {
+    const roles: readonly StaffRole[] = defaultPermissions[key];
+    return permissionOverrides?.[key] ?? roles.includes(role);
+  };
   return (
-    principal.kind === "STAFF" &&
-    principal.user.status === "ACTIVE" &&
-    roles.includes(principal.user.role)
+    allowed(permission) && (!inventoryReadRequired.has(permission) || allowed("inventory.read"))
   );
 }
 
 export function permissionsFor(principal: Principal): Permission[] {
-  return (Object.keys(permissions) as Permission[]).filter((permission) =>
+  return (Object.keys(defaultPermissions) as Permission[]).filter((permission) =>
     hasPermission(principal, permission),
   );
 }

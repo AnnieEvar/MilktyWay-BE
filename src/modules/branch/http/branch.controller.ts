@@ -7,7 +7,7 @@ import * as schemas from "./branch.schema.js";
 
 const shiftResponse = (shift: CashShift) => ({
   ...shift,
-  status: shift.closedAt ? "CLOSED" : "OPEN",
+  status: shift.closedAt ? "CLOSED" : shift.handover ? "HANDOVER_PENDING" : "OPEN",
 });
 function sendPage<T>(res: Response, result: Page<T>, input: PageInput) {
   res.json({
@@ -81,6 +81,43 @@ export function createBranchController(service: BranchService) {
             context(res),
             schemas.idSchema.parse(req.params.id),
             schemas.closeShiftSchema.parse(req.body),
+          ),
+        ),
+      });
+    },
+    async terminalStatus(req: Request, res: Response) {
+      const result = await service.terminalStatus(
+        context(res),
+        schemas.idSchema.parse(req.params.id),
+      );
+      res.json({ data: { ...result, shift: result.shift ? shiftResponse(result.shift) : null } });
+    },
+    async handoverPreview(req: Request, res: Response) {
+      const result = await service.handoverPreview(
+        context(res),
+        schemas.idSchema.parse(req.params.id),
+      );
+      res.json({ data: { ...result, shift: shiftResponse(result.shift) } });
+    },
+    async confirmHandover(req: Request, res: Response) {
+      res.json({
+        data: shiftResponse(
+          await service.confirmHandover(
+            context(res),
+            schemas.idSchema.parse(req.params.id),
+            schemas.confirmHandoverSchema.parse(req.body),
+          ),
+        ),
+      });
+    },
+    async withdrawHandover(req: Request, res: Response) {
+      const { handoverId } = schemas.withdrawHandoverSchema.parse(req.body);
+      res.json({
+        data: shiftResponse(
+          await service.withdrawHandover(
+            context(res),
+            schemas.idSchema.parse(req.params.id),
+            handoverId,
           ),
         ),
       });

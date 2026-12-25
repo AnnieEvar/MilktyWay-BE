@@ -14,6 +14,8 @@ import {
   type SalesSettings,
 } from "../domain/operations.js";
 
+import { assertFileAttachable } from "../../../../shared/infrastructure/storage/private-files.js";
+
 type Database = PrismaClient | Prisma.TransactionClient;
 const profileSelect = {
   id: true,
@@ -26,6 +28,7 @@ const profileSelect = {
   status: true,
   createdAt: true,
   profileVersion: true,
+  avatarFileId: true,
 } as const;
 const sessionSelect = {
   id: true,
@@ -99,7 +102,9 @@ export function createPrismaOperationsRepository(
   const repo: OperationsRepository = {
     staff: (id, now) => createPrismaAuthRepository(db).findStaffById(id, now),
     profile: (id) => db.user.findUnique({ where: { id }, select: profileSelect }),
-    async updateProfile(id, version, value) {
+    async updateProfile(id, version, value, actorId) {
+      if (value.avatarFileId)
+        await assertFileAttachable(db, value.avatarFileId, actorId, "PROFILE");
       const changed = await db.user.updateMany({
         where: { id, profileVersion: version },
         data: { ...value, profileVersion: { increment: 1 } },
@@ -269,6 +274,15 @@ export function createPrismaOperationsRepository(
       };
     },
     async saveSettings(group, lockVersion, value, updatedBy) {
+      if (group === "general" && "companyName" in value) {
+        if (value.logoFileId)
+          await assertFileAttachable(db, value.logoFileId, updatedBy, "CHAIN_SETTINGS");
+        if (value.logoFileId === undefined) {
+          const current = await repo.settings("general");
+          if ("logoFileId" in current.value && current.value.logoFileId)
+            value = { ...value, logoFileId: current.value.logoFileId };
+        }
+      }
       if (lockVersion === null)
         await db.operationSettings.create({ data: { id: group, value, updatedBy } });
       else if (

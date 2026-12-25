@@ -50,7 +50,7 @@ export const supplierReturnCreate = z
   .object({
     code: z.string().trim().toUpperCase().min(1).max(80),
     purchaseOrderId: id,
-    settlement: z.enum(["REPLACEMENT", "CREDIT"]),
+    settlement: z.enum(["REPLACEMENT", "CREDIT", "RETURN_ONLY"]),
     reason,
     lines: z
       .array(z.object({ receiptLineId: id, quantity }).strict())
@@ -142,7 +142,16 @@ export interface SupplierRefund {
 }
 export type P1Query = z.infer<typeof p1Query>;
 export type ReportQuery = z.infer<typeof reportQuery>;
+export const stockPeriodQuery = reportQuery
+  .omit({ supplierId: true, purchaseOrderId: true })
+  .extend({
+    lotId: id.optional(),
+    groupBy: z.enum(["ITEM", "LOT"]).default("ITEM"),
+  });
 export interface PeriodRow {
+  lotId?: string | null;
+  lotCode?: string | null;
+  warehouseName?: string;
   warehouseId: string;
   inventoryItemId: string;
   code: string;
@@ -233,7 +242,10 @@ export interface P1Repository {
     actorId: string,
   ): Promise<SupplierRefund>;
   listSupplierRefunds(orderId: string): Promise<SupplierRefund[]>;
-  inventoryPeriodReport(scope: StockScope, input: ReportQuery): Promise<Page<PeriodRow>>;
+  inventoryPeriodReport(
+    scope: StockScope,
+    input: ReportQuery & { lotId?: string | undefined; groupBy?: "ITEM" | "LOT" },
+  ): Promise<Page<PeriodRow>>;
   receiptsReport(scope: StockScope, input: ReportQuery): Promise<Page<ReceiptReportRow>>;
   supplierScorecards(scope: StockScope, input: ReportQuery): Promise<Page<SupplierScorecard>>;
 }

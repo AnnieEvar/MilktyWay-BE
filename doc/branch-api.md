@@ -36,10 +36,10 @@ A POS assignment with a branch but no terminal restriction permits all terminals
 
 - `GET /cash-shifts?branchId=UUID`: ADMIN, assigned BRANCH_MANAGER, or assigned POS_STAFF. POS terminal restrictions apply to rows and totals. Supports `page`, `pageSize`, and optional `status=OPEN` or `status=CLOSED`.
 - `POST /cash-shifts/open`: assigned BRANCH_MANAGER only. Body: `{ "terminalId": "UUID", "openingCashVnd": 500000 }`. The terminal and branch must be active. The database permits only one open shift per terminal.
-- `POST /cash-shifts/{id}/close`: assigned BRANCH_MANAGER or POS_STAFF assigned to that terminal. Body: `{ "closingCashVnd": 750000, "note": "End of demo shift" }`. The note is optional. Already closed shifts return 409. A new shift can open after closure.
-- `GET /cash-shifts/{id}/summary`: ADMIN or assigned BRANCH_MANAGER. Returns shift identifiers, OPEN/CLOSED status, opening/closing staff IDs, timestamps, recorded opening/closing cash, and the closing note.
-
-The authenticated session supplies the opening/closing staff identity. Payloads cannot choose it. Opening and closing cash are recorded counts; they do not calculate sales or reconcile expected cash. Payment totals, unresolved-payment checks, inventory handover, and discrepancy approvals require later OR/PA/IN integration.
+- `GET /pos-terminals/{id}/status` returns terminal availability and its active shift. `GET /cash-shifts/{id}/handover-preview` returns opening cash, cash payments, cash refunds, expected cash and the pending payment count.
+- `POST /cash-shifts/{id}/handover/request` and the existing `/close` route submit the same request. Send `closingCashVnd`, `reviewerId`, an optional `note` and optional `inventory` rows with `lotId` and decimal `countedQuantity`. A requester other than the opener must include a note. The shift returns `HANDOVER_PENDING`.
+- `POST /cash-shifts/{id}/handover/confirm` accepts `handoverId`, `confirmCash: true`, `confirmInventory: true` and `confirmRecount`. The designated branch manager signs in separately. The API requires a recount acknowledgment when the cash difference exceeds 20,000 VND. Pending payments or changed cash totals block closure.
+- `POST /cash-shifts/{id}/handover/withdraw` accepts `handoverId` and lets the requester reopen the handover for editing. `GET /cash-shifts/{id}/summary` includes the opener's name and the recorded handover.
 
 ## Errors and setup
 

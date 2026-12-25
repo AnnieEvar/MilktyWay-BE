@@ -419,6 +419,28 @@ describe("inventory workflow acceptance", () => {
     expect(await db.inventoryLot.findUnique({ where: { id: source.id } })).not.toBeNull();
   });
 
+  it("finalizes a QC-failed batch and leaves its output quarantined", async () => {
+    await lot("50");
+    const created = await request(app).post(`${prefix}/batches`).set(admin).send({
+      code: key("FAILED"), recipeId, sourceWarehouseId: centralId, warehouseId: kitchenId, shift: "AM", plannedQuantity: "40",
+    }).expect(201);
+    const id = z.uuid().parse(created.body.data.id);
+    const done = await request(app).post(`${prefix}/batches/${id}/complete`).set(admin).send({
+      lockVersion: 0, actualQuantity: "30", wasteQuantity: "10", expiryDate: later(2), quality: "FAIL", reason: "QC failed",
+    }).expect(200);
+    expect(done.body.data).toMatchObject({ status: "FAILED", quality: "FAIL", actualQuantity: "30.000" });
+    expect((await db.inventoryLot.findUniqueOrThrow({ where: { id: done.body.data.outputLotId } })).quality).toBe("QUARANTINE");
+    await request(app).post(`${prefix}/batches/${id}/hold`).set(admin)
+      .send({ lockVersion: 1, hold: false, reason: "Check repeat handling" }).expect(409);
+  });
+
+  it("checks minimum shelf life when releasing a quarantined intake lot", async () => {
+    const received = await lot("2", { quality: "QUARANTINE", expiryDate: later(1), note: "Near expiry" });
+    const response = await request(app).patch(`${prefix}/lots/${received.id}/quality`).set(admin)
+      .send({ lockVersion: received.lockVersion, quality: "PASS", isLocked: false, reason: "Release intake" }).expect(422);
+    expect(response.body.error.code).toBe("IN_RECEIVING_SHELF_LIFE");
+  });
+
   it("releases reservations on cancellation and rolls back failed batch creation", async () => {
     await lot("50");
     const input = {

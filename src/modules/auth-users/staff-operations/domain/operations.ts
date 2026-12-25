@@ -4,6 +4,7 @@ export const settingsGroups = ["general", "sales", "notifications"] as const;
 export type SettingsGroup = (typeof settingsGroups)[number];
 export const generalSettings = z
   .object({
+    logoFileId: z.uuid().nullable().optional(),
     companyName: z.string().trim().min(1).max(200).default("MilktyWay"),
     taxVat: z.string().trim().max(30).default(""),
     supportEmail: z.union([z.email(), z.literal("")]).default(""),
@@ -78,6 +79,7 @@ export interface StaffProfile {
   status: string;
   createdAt: Date;
   profileVersion: number;
+  avatarFileId: string | null;
 }
 export interface SessionView {
   id: string;

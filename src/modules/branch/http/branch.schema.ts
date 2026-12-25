@@ -84,5 +84,29 @@ export const openShiftSchema = z
   .object({ terminalId: idSchema, openingCashVnd: moneyVnd.optional() })
   .strict();
 export const closeShiftSchema = z
-  .object({ closingCashVnd: moneyVnd, note: z.string().trim().max(1000).nullable().default(null) })
+  .object({
+    closingCashVnd: moneyVnd,
+    reviewerId: idSchema,
+    note: z.string().trim().min(1).max(1000).nullable().default(null),
+    inventory: z
+      .array(
+        z
+          .object({
+            lotId: idSchema,
+            countedQuantity: z.string().regex(/^\d{1,9}(\.\d{1,3})?$/),
+          })
+          .strict(),
+      )
+      .max(100)
+      .default([]),
+  })
   .strict();
+export const confirmHandoverSchema = z
+  .object({
+    handoverId: idSchema,
+    confirmCash: z.literal(true),
+    confirmInventory: z.literal(true),
+    confirmRecount: z.boolean().default(false),
+  })
+  .strict();
+export const withdrawHandoverSchema = z.object({ handoverId: idSchema }).strict();

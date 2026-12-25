@@ -124,3 +124,7 @@ npm run build
 ```
 
 Integration dùng PostgreSQL tạm, áp dụng toàn bộ migration và chạy với role runtime hạn chế quyền; không đụng DB trong `.env`. Test PA kiểm tra QR/link, capability, chi nhánh, bấm đồng thời, retry, tiền mặt, đối chiếu, xác minh, hoàn vượt số thu và hết hạn. [payment.http](payment.http) có walkthrough cho REST Client; dùng Scalar cũng được.
+
+## Customer return integration
+
+Call `paymentService.settleCustomerReturn` after the Order module approves a return. Pass the payment ID, immutable return ID, integer refund amount, reason, cash shift when applicable, and approved stock rows. Each stock row gives the original issued lot ID and a decimal quantity. For a stock-only return, call `recordCustomerReturnStock` with the order ID and the same return and stock identifiers. Use the same stock rows on retry or across payments for a single return. The refund and stock posting are atomic for a single payment. The stock posting is recorded once per return, and cumulative restock is limited to stock issued to the order.

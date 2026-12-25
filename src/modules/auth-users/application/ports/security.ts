@@ -16,8 +16,22 @@ export interface PasswordHasher {
   dummyHash: string;
 }
 
+export interface StaffResetDelivery {
+  purpose?: "STAFF_PASSWORD_RESET";
+  challengeId: string;
+  email: string;
+  code: string;
+  expiresAt: Date;
+}
+
 export interface OtpGateway {
-  deliver(input: { challengeId: string; phone: string; code: string; expiresAt: Date }): Promise<void>;
+  deliverStaffReset?(input: StaffResetDelivery): Promise<void>;
+  deliver(input: {
+    challengeId: string;
+    phone: string;
+    code: string;
+    expiresAt: Date;
+  }): Promise<void>;
 }
 
 export interface AuthSettings {
@@ -39,4 +53,5 @@ export interface SessionCredentials {
   expiresAt: Date;
   kind: SessionKind;
   scope: "FULL" | "LOOKUP";
+  permissions?: readonly string[];
 }

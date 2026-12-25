@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { SignJWT } from "jose";
 import { createPasswordHasher, createTokenGateway } from "../../src/modules/auth-users/infrastructure/security.js";
@@ -70,6 +70,41 @@ describe("token and credential adapters", () => {
     expect(() => loadConfig(production)).toThrow();
     expect(loadConfig({ ...production, OTP_FIXED_ENABLED: "false" }).OTP_FIXED_ENABLED).toBe(false);
     expect(() => loadConfig({ ...production, OTP_FIXED_ENABLED: "false", ALLOW_OTP_RATE_LIMITER: "true" })).toThrow();
+  });
+  it("delivers staff recovery by email even when customer OTP is fixed", async () => {
+    const environment = {
+      DATABASE_URL: "postgresql://localhost/test",
+      ACCESS_TOKEN_SECRET: accessSecret,
+      OTP_HMAC_SECRET: "b".repeat(64),
+      OTP_FIXED_ENABLED: "true",
+      OTP_PROVIDER: "webhook",
+    };
+    const config = loadConfig({
+      ...environment,
+      OTP_WEBHOOK_URL: "https://otp.example.test",
+      OTP_WEBHOOK_TOKEN: "c".repeat(32),
+    });
+    const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const input = { challengeId: randomUUID(), code: "735291", expiresAt: new Date() };
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const gateway = createOtpGateway(config);
+      await gateway.deliver({ ...input, phone: "0900000000" });
+      expect(fetch).not.toHaveBeenCalled();
+
+      await gateway.deliverStaffReset?.({ ...input, email: "staff@example.test" });
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(config.OTP_WEBHOOK_URL, expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ ...input, email: "staff@example.test", purpose: "STAFF_PASSWORD_RESET" }),
+      }));
+
+      const unconfigured = createOtpGateway(loadConfig(environment));
+      await expect(unconfigured.deliverStaffReset?.({ ...input, email: "staff@example.test" }))
+        .rejects.toThrow("OTP webhook requires");
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it("rejects unsafe production configuration and placeholder secrets", () => {
     const environment = { DATABASE_URL: "postgresql://localhost/test", ACCESS_TOKEN_SECRET: accessSecret, OTP_HMAC_SECRET: "b".repeat(64), OTP_PROVIDER: "development" };

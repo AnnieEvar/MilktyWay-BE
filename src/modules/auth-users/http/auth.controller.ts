@@ -41,6 +41,7 @@ export function createAuthController(service: AuthService, config: Config) {
         csrfToken: value.csrfToken,
         sessionKind: value.kind,
         scope: value.scope,
+        ...(value.permissions ? { permissions: value.permissions } : {}),
       },
     });
   };
@@ -59,6 +60,38 @@ export function createAuthController(service: AuthService, config: Config) {
         res,
         await service.refresh(cookie(req, kind), kind, req.get("x-csrf-token") ?? ""),
       );
+    },
+    async requestPasswordReset(req: Request, res: Response) {
+      await service.requestPasswordReset(schemas.passwordResetRequestSchema.parse(req.body).email);
+      res.status(202).json({ data: { expiresIn: 300, resendAfterSeconds: 60 } });
+    },
+    async confirmPasswordReset(req: Request, res: Response) {
+      await service.confirmPasswordReset(schemas.passwordResetConfirmSchema.parse(req.body));
+      res.status(204).end();
+    },
+    async audit(req: Request, res: Response) {
+      const query = schemas.auditQuerySchema.parse(req.query);
+      const { items, total } = await service.listAudit(context(res), query);
+      res.json({ data: items, meta: { page: query.page, pageSize: query.pageSize, total } });
+    },
+    async matrix(_req: Request, res: Response) {
+      res.json({ data: await service.permissionMatrix(context(res)) });
+    },
+    async patchMatrix(req: Request, res: Response) {
+      res.json({
+        data: await service.savePermissionMatrix(
+          context(res),
+          schemas.matrixPatchSchema.parse(req.body),
+        ),
+      });
+    },
+    async resetMatrix(req: Request, res: Response) {
+      res.json({
+        data: await service.savePermissionMatrix(
+          context(res),
+          schemas.matrixVersionSchema.parse(req.body),
+        ),
+      });
     },
     async csrf(req: Request, res: Response) {
       const { kind } = schemas.csrfQuerySchema.parse(req.query);

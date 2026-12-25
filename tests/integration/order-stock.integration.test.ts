@@ -26,6 +26,7 @@ const config = loadConfig({
 });
 
 let app: ReturnType<typeof createApp>;
+let container: Awaited<ReturnType<typeof createContainer>>;
 let mgr: Record<string, string> = {};
 let branchId = "";
 let warehouseId = "";
@@ -84,7 +85,7 @@ const complete = (orderId: string) =>
     .expect(200);
 
 beforeAll(async () => {
-  const container = await createContainer(config, runtime);
+  container = await createContainer(config, runtime);
   app = createApp({
     config,
     service: container.service,
@@ -224,5 +225,48 @@ describe("OR-3 stock issue on completion", () => {
     const order = await db.order.findUniqueOrThrow({ where: { id: orderId } });
     expect(order.status).toBe("COMPLETED");
     expect(order.costOfGoodsVnd).toBeNull();
+  });
+  it("posts the refund and approved stock in one transaction and replays each once", async () => {
+    const orderId = await deliveringOrder("O3", 1);
+    const order = await db.order.update({
+      where: { id: orderId },
+      data: { paymentMethod: "BANK_TRANSFER" },
+    });
+    const payment = await db.payment.create({
+      data: {
+        orderId,
+        method: "BANK_TRANSFER",
+        status: "SUCCEEDED",
+        amountVnd: order.totalVnd,
+        completedAt: new Date(),
+      },
+    });
+    await complete(orderId);
+    const issued = await db.inventoryMovement.findFirstOrThrow({
+      where: { referenceId: orderId, kind: "USE" },
+    });
+    const before = await db.inventoryLot.findUniqueOrThrow({ where: { id: issued.lotId } });
+    const context = await container.service.authenticate(mgr.Authorization?.slice(7) ?? "");
+    const refund = {
+      returnId: randomUUID(),
+      reason: "Approved return",
+      amountVnd: 100,
+      items: [{ lotId: issued.lotId, quantity: "0.001" }],
+    };
+    const settle = () =>
+      container.paymentService.settleCustomerReturn({ context }, payment.id, refund);
+    const results = await Promise.all([settle(), settle()]);
+    expect(results.map((result) => result.created).sort()).toEqual([false, true]);
+    await expect(
+      container.paymentService.settleCustomerReturn({ context }, payment.id, {
+        ...refund,
+        returnId: randomUUID(),
+        items: [{ lotId: issued.lotId, quantity: "999999999" }],
+      }),
+    ).rejects.toMatchObject({ code: "IN_RETURN_POSTING_QUANTITY" });
+    expect(await db.refund.count({ where: { paymentId: payment.id } })).toBe(1);
+    expect(await db.inventoryMovement.count({ where: { referenceId: refund.returnId } })).toBe(1);
+    const after = await db.inventoryLot.findUniqueOrThrow({ where: { id: issued.lotId } });
+    expect(after.quantity.minus(before.quantity).toFixed(3)).toBe("0.001");
   });
 });

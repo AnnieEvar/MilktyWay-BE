@@ -1,3 +1,4 @@
+import type { CustomerReturnStockInput } from "../../../inventory/index.js";
 import type { OrderRepository } from "../../../order/index.js";
 import type { PaymentMethod, PaymentOutcome } from "../../domain/payment.js";
 
@@ -20,6 +21,7 @@ export interface Payment {
   voidedAt: Date | null;
 }
 export interface Refund {
+  returnReferenceId?: string | null;
   id: string;
   paymentId: string;
   amountVnd: number;
@@ -61,6 +63,7 @@ export interface PaymentRepository {
 export interface PaymentWork {
   payments: PaymentRepository;
   orders: OrderRepository;
+  postReturnStock: (input: CustomerReturnStockInput) => Promise<void>;
 }
 export interface PaymentUnitOfWork {
   run<T>(work: (repos: PaymentWork) => Promise<T>): Promise<T>;

@@ -37,6 +37,13 @@ const mailbox = new Map<string, { code: string }>();
 const api = (path: string) => `/api/v1${path}`;
 const key = () => ({ "Idempotency-Key": randomUUID() });
 const lines = () => [{ variantId, quantity: 1 }];
+async function closeShiftFixture(id: string, closingCashVnd: number) {
+  const { openedAt, openedById } = await db.cashShift.findUniqueOrThrow({ where: { id } });
+  await db.cashShift.update({
+    where: { id }, data: { closedAt: openedAt, closedById: openedById, closingCashVnd },
+  });
+}
+
 async function login(email: string) {
   const result = await request(app)
     .post(api("/auth/login"))
@@ -567,11 +574,7 @@ describe("simulated payments", () => {
         .send({ method: "CASH" })
         .expect(201)
     ).body.data;
-    await request(app)
-      .post(api(`/cash-shifts/${shiftId}/close`))
-      .set(pos)
-      .send({ closingCashVnd: 100_000 })
-      .expect(200);
+    await closeShiftFixture(shiftId, 100_000);
     const late = await request(app)
       .post(api(`/payments/${payment.id}/confirm`))
       .set(pos)
@@ -603,11 +606,7 @@ describe("simulated payments", () => {
       .set(pos)
       .send({ tenderedVnd: order.totalVnd })
       .expect(200);
-    await request(app)
-      .post(api(`/cash-shifts/${shiftId}/close`))
-      .set(pos)
-      .send({ closingCashVnd: 200_000 + order.totalVnd })
-      .expect(200);
+    await closeShiftFixture(shiftId, 200_000 + order.totalVnd);
     await request(app)
       .post(api(`/orders/${order.id}/cancel`))
       .set(manager)

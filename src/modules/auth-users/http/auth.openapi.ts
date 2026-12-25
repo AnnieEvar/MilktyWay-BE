@@ -27,6 +27,7 @@ const staff = z.object({
   role: z.enum(staffRoles),
   status: z.enum(["ACTIVE", "LOCKED"]),
   scopes: z.array(scope),
+  reassignmentBranchId: uuid.nullable(),
   assignments: z.array(assignment),
 });
 const customer = z.object({
@@ -40,6 +41,22 @@ const customer = z.object({
 });
 const credentials = dataResponse(schemaRef("SessionCredentials"));
 const customerData = dataResponse(schemaRef("Customer"));
+const matrixResponse = dataResponse(
+  jsonSchema(
+    z.object({
+      lockVersion: z.number().int(),
+      entries: z.array(
+        z.object({
+          role: z.enum(staffRoles),
+          permission: z.string(),
+          defaultAllowed: z.boolean(),
+          allowed: z.boolean(),
+          editable: z.boolean(),
+        }),
+      ),
+    }),
+  ),
+);
 const authOperation = operation.bind(undefined, "AU - Authentication & users");
 
 export const authOpenApi = {
@@ -72,6 +89,7 @@ export const authOpenApi = {
         accessToken: z.string(),
         tokenType: z.literal("Bearer"),
         expiresIn: z.number().int(),
+        permissions: z.array(z.string()).optional(),
         csrfToken: z.string(),
         sessionKind: schemas.sessionKindSchema,
         scope: z
@@ -102,6 +120,66 @@ export const authOpenApi = {
         ],
         description:
           "Requires the matching STAFF/CUSTOMER refresh cookie and CSRF token. Browser cookies are sent automatically from the same origin.",
+      }),
+    },
+    "/api/v1/auth/password-reset/request": {
+      post: authOperation("requestStaffPasswordReset", "Request staff password recovery by email", {
+        public: true,
+        browser: true,
+        body: schemas.passwordResetRequestSchema,
+        status: 202,
+        response: dataResponse(
+          jsonSchema(
+            z.object({ expiresIn: z.number().int(), resendAfterSeconds: z.number().int() }),
+          ),
+        ),
+      }),
+    },
+    "/api/v1/auth/password-reset/confirm": {
+      post: authOperation("confirmStaffPasswordReset", "Confirm staff password recovery", {
+        public: true,
+        browser: true,
+        body: schemas.passwordResetConfirmSchema,
+        status: 204,
+      }),
+    },
+    "/api/v1/audit-logs": {
+      get: authOperation("listAuditLogs", "List audit events in the actor's scope", {
+        query: schemas.auditQuerySchema,
+        response: dataResponse(
+          jsonSchema(
+            z.object({
+              id: uuid,
+              actorId: uuid,
+              actorName: z.string().nullable(),
+              targetId: uuid,
+              targetType: z.string().nullable(),
+              branchId: uuid.nullable(),
+              warehouseId: uuid.nullable(),
+              action: z.string(),
+              reason: z.string(),
+              createdAt: date,
+            }),
+          ),
+          true,
+        ),
+      }),
+    },
+    "/api/v1/permissions/matrix": {
+      get: authOperation("getPermissionMatrix", "Read the staff permission matrix (ADMIN)", {
+        response: matrixResponse,
+      }),
+      patch: authOperation("updatePermissionMatrix", "Update staff permission entries (ADMIN)", {
+        browser: true,
+        body: schemas.matrixPatchSchema,
+        response: matrixResponse,
+      }),
+    },
+    "/api/v1/permissions/matrix/reset": {
+      post: authOperation("resetPermissionMatrix", "Reset staff permissions (ADMIN)", {
+        browser: true,
+        body: schemas.matrixVersionSchema,
+        response: matrixResponse,
       }),
     },
     "/api/v1/auth/csrf": {

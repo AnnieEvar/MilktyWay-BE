@@ -69,6 +69,7 @@ export const quality = z
   .object({
     lockVersion: version,
     quality: z.enum(["PASS", "QUARANTINE"]),
+    certificateFileId: z.uuid().nullable().optional(),
     isLocked: z.boolean(),
     reason: text(1000),
   })
@@ -89,6 +90,7 @@ export const receipt = z
   .object({
     code: text(80).transform((value) => value.toUpperCase()),
     warehouseId: idSchema,
+    attachmentFileId: z.uuid().nullable().optional(),
     document: text(160),
     note,
     lines: z.array(receiptLine).min(1).max(100),
@@ -113,7 +115,13 @@ export const count = z
   })
   .strict();
 export const countQuery = stockQuery.extend({ status: z.enum(["PENDING", "APPROVED"]).optional() });
-export const movementsQuery = stockQuery.extend({ lotId: idSchema.optional() });
+export const movementsQuery = stockQuery
+  .extend({
+    lotId: idSchema.optional(),
+    dateFrom: z.iso.date().optional(),
+    dateTo: z.iso.date().optional(),
+  })
+  .refine((input) => !input.dateFrom || !input.dateTo || input.dateFrom <= input.dateTo);
 export const consume = z
   .object({
     lotId: idSchema,
@@ -167,6 +175,7 @@ export const conversionView = z.object({
   lockVersion: version,
 });
 export const lotView = z.object({
+  certificateFileId: z.uuid().nullable(),
   id: idSchema,
   code: z.string(),
   inventoryItemId: idSchema,
@@ -185,6 +194,7 @@ export const lotView = z.object({
   warehouseName: z.string(),
 });
 export const receiptView = z.object({
+  attachmentFileId: z.uuid().nullable(),
   id: idSchema,
   code: z.string(),
   warehouseId: idSchema,
@@ -217,6 +227,8 @@ export const countView = z.object({
   reason: z.string(),
   note: z.string(),
   countedBy: idSchema,
+  countedByName: z.string().nullable(),
+  approvedByName: z.string().nullable(),
   approvedBy: idSchema.nullable(),
   approvedAt: timestamp.nullable(),
   status: z.enum(["PENDING", "APPROVED"]),

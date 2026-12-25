@@ -248,21 +248,33 @@ describe("branch operations through HTTP and PostgreSQL", () => {
     expect(list.body.meta.total).toBe(1);
     await request(app).get(`/api/v1/cash-shifts/${id}/summary`).set(pos).expect(403);
     await request(app).get(`/api/v1/cash-shifts/${id}/summary`).set(manager).expect(200);
-    const closed = await request(app)
+    const pending = await request(app)
       .post(`/api/v1/cash-shifts/${id}/close`)
       .set(pos)
-      .send({ closingCashVnd: 750000, note: "End of demo shift" })
+      .send({ closingCashVnd: 750000, note: "End of demo shift", reviewerId: managerId })
       .expect(200);
+    expect(pending.body.data).toMatchObject({ status: "HANDOVER_PENDING", closedAt: null });
+    await request(app)
+      .get(`/api/v1/pos-terminals/${terminalId}/status`)
+      .set(pos)
+      .expect(200)
+      .expect(({ body }) => expect(body.data.status).toBe("HANDOVER_PENDING"));
+    const handover = { handoverId: pending.body.data.handover.id, confirmCash: true,
+      confirmInventory: true, confirmRecount: true };
+    await request(app).post(`/api/v1/cash-shifts/${id}/handover/confirm`).set(pos).send(handover).expect(403);
+    const closed = await request(app)
+      .post(`/api/v1/cash-shifts/${id}/handover/confirm`).set(manager).send(handover).expect(200);
+    await request(app).post(`/api/v1/cash-shifts/${id}/handover/confirm`).set(manager).send(handover).expect(409);
     expect(closed.body.data).toMatchObject({
       status: "CLOSED",
-      closedById: posId,
+      closedById: managerId,
       openingCashVnd: 500000,
       closingCashVnd: 750000,
     });
     await request(app)
       .post(`/api/v1/cash-shifts/${id}/close`)
       .set(pos)
-      .send({ closingCashVnd: 750000 })
+      .send({ closingCashVnd: 750000, reviewerId: managerId })
       .expect(409);
     await request(app)
       .post("/api/v1/cash-shifts/open")
@@ -290,7 +302,7 @@ describe("branch operations through HTTP and PostgreSQL", () => {
     await request(app)
       .post(`/api/v1/cash-shifts/${other.body.data.id}/close`)
       .set(pos)
-      .send({ closingCashVnd: 0 })
+      .send({ closingCashVnd: 0, reviewerId: managerId })
       .expect(403);
     await request(app)
       .post("/api/v1/cash-shifts/open")

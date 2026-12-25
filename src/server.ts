@@ -21,8 +21,10 @@ try {
     operationsService,
     paymentService,
     imageStorage,
+    files,
   } = await createContainer(config, prisma);
   const app = createApp({
+    files,
     config,
     service,
     branchService,
@@ -89,6 +91,7 @@ try {
     const deadline = setTimeout(() => process.exit(1), 10_000).unref();
     server.close(() => {
       imageStorage?.close();
+      files.close();
       void prisma.$disconnect().then(() => {
         clearTimeout(deadline);
       });

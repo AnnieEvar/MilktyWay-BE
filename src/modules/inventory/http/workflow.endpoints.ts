@@ -58,6 +58,7 @@ const purchase = z.object({
       inventoryItemId: z.uuid(),
       orderedQuantity: z.string(),
       receivedQuantity: z.string(),
+      remainingQuantity: z.string(),
       unitPrice: z.string(),
     }),
   ),
@@ -72,9 +73,11 @@ const batch = z.object({
   actualQuantity: z.string().nullable(),
   wasteQuantity: z.string().nullable(),
   expiryDate: z.iso.date().nullable(),
-  status: z.enum(["PROCESSING", "HELD", "COMPLETED", "CANCELLED"]),
+  status: z.enum(["PROCESSING", "HELD", "COMPLETED", "FAILED", "CANCELLED"]),
   quality: z.enum(["UNCHECKED", "PASS", "FAIL"]),
   operatorId: z.uuid(),
+  operatorName: z.string().nullable(),
+  approverName: z.string().nullable(),
   approverId: z.uuid().nullable(),
   lockVersion: s.version,
   outputLotId: z.uuid().nullable(),
@@ -106,9 +109,15 @@ const transfer = z.object({
   date: z.iso.date(),
   shift: z.string(),
   senderId: z.uuid(),
+  senderName: z.string().nullable(),
+  receiverName: z.string().nullable(),
+  resolverName: z.string().nullable(),
   receiverId: z.uuid().nullable(),
   status: z.enum(["DRAFT", "PENDING_DISPATCH", "IN_TRANSIT", "RECEIVED", "DISCREPANCY"]),
   discrepancyReason: z.string(),
+  discrepancyResolution: z.string().nullable(),
+  resolvedAt: timestamp.nullable(),
+  resolvedBy: z.uuid().nullable(),
   lockVersion: s.version,
   sentAt: timestamp.nullable(),
   receivedAt: timestamp.nullable(),
@@ -119,6 +128,7 @@ const transfer = z.object({
       proposedQuantity: z.string(),
       sentQuantity: z.string(),
       receivedQuantity: z.string().nullable(),
+      shortQuantity: z.string().nullable(),
       destinationLotId: z.uuid().nullable(),
     }),
   ),
@@ -154,6 +164,8 @@ const override = w.overrideCreate.safeExtend({
 const settings = z.object({
   id: z.string(),
   value: w.settingsValue,
+  receivingWindow: z.object({ opensAt: z.string(), closesAt: z.string() }).nullable().optional(),
+  receivingException: z.boolean().optional(),
   lockVersion: s.version.nullable(),
 });
 const reconciliation = z.object({
@@ -162,6 +174,9 @@ const reconciliation = z.object({
   date: z.iso.date(),
   shift: z.string(),
   openerId: z.uuid(),
+  openerName: z.string().nullable(),
+  countedByName: z.string().nullable(),
+  approvedByName: z.string().nullable(),
   countedBy: z.uuid(),
   approvedBy: z.uuid().nullable(),
   status: z.enum(["DRAFT", "PENDING", "APPROVED"]),
@@ -179,7 +194,7 @@ const purchaseQuery = workflowQuery.extend({
   supplierId: z.uuid().optional(),
 });
 const batchQuery = workflowQuery.extend({
-  status: z.enum(["PROCESSING", "HELD", "COMPLETED", "CANCELLED"]).optional(),
+  status: z.enum(["PROCESSING", "HELD", "COMPLETED", "FAILED", "CANCELLED"]).optional(),
 });
 const transferQuery = workflowQuery.extend({
   status: z.enum(["DRAFT", "PENDING_DISPATCH", "IN_TRANSIT", "RECEIVED", "DISCREPANCY"]).optional(),
@@ -505,10 +520,10 @@ export const workflowEndpoints: InventoryEndpoint[] = [
     path: "/inventory/transfers/:id/receive",
     operationId: "receiveInventoryTransfer",
     summary: "Receive actual quantities at destination with discrepancy reasons",
-    body: w.transferReceive,
+    body: w.transferReceiveCommand,
     response: transfer,
     run: (service, auth, req) =>
-      data(service.receiveTransfer(auth, id(req), w.transferReceive.parse(req.body))),
+      data(service.receiveTransfer(auth, id(req), w.transferReceiveCommand.parse(req.body))),
   },
   {
     method: "get",
@@ -616,7 +631,14 @@ export const workflowEndpoints: InventoryEndpoint[] = [
     operationId: "getInventorySettings",
     summary: "Read inventory and purchase configuration",
     response: settings,
-    run: (service, auth) => data(service.getSettings(auth)),
+    query: w.receivingLookup.partial(),
+    run: (service, auth, req) =>
+      data(
+        service.getSettings(
+          auth,
+          Object.keys(req.query).length ? w.receivingLookup.parse(req.query) : undefined,
+        ),
+      ),
   },
   {
     method: "put",

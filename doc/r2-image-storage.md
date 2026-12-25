@@ -58,3 +58,9 @@ Run `npm test`, `npm run lint`, and `npm run build`. Unit tests exercise request
 Next, add a small authenticated upload endpoint for the first consuming module, connect its image key/URL fields, and test image display from the frontend. Keep R2 disabled in environments that are not using image storage yet.
 
 References: [Cloudflare's AWS SDK v3 example](https://developers.cloudflare.com/r2/examples/aws/aws-sdk-js-v3/), [R2 credentials](https://developers.cloudflare.com/r2/api/tokens/), [public buckets](https://developers.cloudflare.com/r2/buckets/public-buckets/), and [AWS checksum configuration](https://docs.aws.amazon.com/sdkref/latest/guide/feature-dataintegrity.html). The client limits automatic request checksums to operations that require them for S3-compatible operation.
+
+## Private staff files
+
+Set `R2_PRIVATE_BUCKET` to a distinct bucket with public access disabled. Give the backend R2 credentials access to this bucket. Upload raw PDF, JPEG, PNG or WebP bytes to `POST /api/v1/files?name=FILE&purpose=PURPOSE`, with the matching content type. Download and delete by the returned ID at `/api/v1/files/{id}`.
+
+Attach `PROFILE` files through `avatarFileId` on the profile patch. Use `logoFileId` in general settings for `CHAIN_SETTINGS`, `attachmentFileId` on intake receipts for `RECEIPT`, and `certificateFileId` on the lot quality patch for `LOT_CERTIFICATE`. Linked downloads follow the record's access scope. Delete returns HTTP 409 while a file is linked. The Expense integration can use the `EXPENSE` purpose and the same attachment validation.

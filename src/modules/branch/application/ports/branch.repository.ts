@@ -2,6 +2,7 @@ import type {
   Branch,
   BranchInput,
   CashShift,
+  CashShiftHandover,
   DeliveryZoneInput,
   Page,
   PageInput,
@@ -28,6 +29,23 @@ export interface BranchRepository {
     },
   ): Promise<Page<CashShift>>;
   findShift(id: string): Promise<CashShift | null>;
+  findActiveShift(terminalId: string): Promise<CashShift | null>;
+  shiftCashFacts(
+    id: string,
+  ): Promise<{ cashReceivedVnd: number; cashRefundedVnd: number; pendingCount: number }>;
+  handoverLots(branchId: string, ids: string[]): Promise<number>;
+  findHandoverReviewer(
+    id: string,
+    branchId: string,
+    now: Date,
+  ): Promise<{ id: string; fullName: string } | null>;
+  saveHandover(id: string, handover: CashShiftHandover | null): Promise<CashShift>;
+  auditHandover(
+    shift: CashShift,
+    actorId: string,
+    action: string,
+    handover: CashShiftHandover,
+  ): Promise<void>;
   openShift(input: {
     terminalId: string;
     openedById: string;

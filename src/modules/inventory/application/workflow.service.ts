@@ -12,7 +12,7 @@ import {
 } from "../domain/stock.js";
 import * as w from "../domain/workflows.js";
 import type { InventoryUnitOfWork, InventoryRepository } from "./ports/inventory.repository.js";
-import { createInventoryAccess } from "./inventory-access.js";
+import { assertInventoryPermission, createInventoryAccess } from "./inventory-access.js";
 import { assertCountApprover, assertFefo, validateReceivingPolicy } from "./stock-rules.js";
 
 type Deps = {
@@ -24,9 +24,6 @@ export function createWorkflowService(deps: Deps) {
   const { scoped, warehouse, audit, today, now } = createInventoryAccess(deps);
   const admin = (actor: { role: string }) => {
     if (actor.role !== "ADMIN") throw forbidden();
-  };
-  const operator = (actor: { role: string }) => {
-    if (actor.role !== "ADMIN" && actor.role !== "INVENTORY_STAFF") throw forbidden();
   };
   const manager = (actor: { role: string }) => {
     if (actor.role !== "ADMIN" && actor.role !== "BRANCH_MANAGER") throw forbidden();
@@ -212,6 +209,7 @@ export function createWorkflowService(deps: Deps) {
       input: z.infer<typeof w.reconciliationCreate> & { lockVersion: number },
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
+        assertInventoryPermission(actor, "inventory.reconcile");
         const before = await repo.findReconciliation(id, scope);
         state(before, ["DRAFT"], input.lockVersion);
         if (!before) throw forbidden();
@@ -290,6 +288,7 @@ export function createWorkflowService(deps: Deps) {
       input: z.infer<typeof w.guardSchema>,
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
+        assertInventoryPermission(actor, "inventory.reconcile");
         const before = await repo.findReconciliation(id, scope);
         state(before, ["PENDING"], input.lockVersion);
         if (!before) throw forbidden();
@@ -312,6 +311,7 @@ export function createWorkflowService(deps: Deps) {
       input: z.infer<typeof w.guardSchema>,
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
+        assertInventoryPermission(actor, "inventory.reconcile");
         const before = await repo.findReconciliation(id, scope);
         state(before, ["DRAFT", "PENDING"], input.lockVersion);
         if (!before) throw forbidden();
@@ -462,12 +462,60 @@ export function createWorkflowService(deps: Deps) {
         await audit(repo, actor.id, id, "IN_PLAN_OVERRIDE_PROMOTED", before.reason, after, before);
         return after;
       }),
-    getSettings: (context: AuthContext) => scoped(context, {}, (repo) => repo.getSettings()),
+    getSettings: (context: AuthContext, lookup?: z.infer<typeof w.receivingLookup>) =>
+      scoped(context, {}, async (repo, scope) => {
+        const settings = await repo.getSettings();
+        const schedule = settings.value.receivingSchedule;
+        if (schedule && scope.warehouseIds !== null) {
+          const branchIds = new Set((await repo.listWarehouses(scope)).map((row) => row.branchId));
+          settings.value = {
+            ...settings.value,
+            receivingSchedule: {
+              weekly: schedule.weekly.filter((slot) => branchIds.has(slot.branchId)),
+              exceptions: schedule.exceptions.filter((slot) => branchIds.has(slot.branchId)),
+            },
+          };
+        }
+        if (!lookup) return settings;
+        const destination = await warehouse(repo, scope, lookup.warehouseId);
+        const matches = (slot: { branchId: string; shift: string }) =>
+          slot.branchId === destination.branchId && slot.shift === lookup.shift;
+        const exception = schedule?.exceptions.find(
+          (slot) => matches(slot) && slot.date === lookup.date,
+        );
+        const weekday = new Date(`${lookup.date}T00:00:00Z`).getUTCDay() || 7;
+        const weekly = schedule?.weekly.find((slot) => matches(slot) && slot.weekday === weekday);
+        return {
+          ...settings,
+          receivingWindow: exception ? exception.window : (weekly?.window ?? null),
+          receivingException: Boolean(exception),
+        };
+      }),
     saveSettings: (context: AuthContext, input: z.infer<typeof w.settingsUpdate>) =>
       scoped(context, {}, async (repo, _scope, actor) => {
         admin(actor);
         const before = await repo.getSettings();
-        const after = await repo.saveSettings(input);
+        const schedule = input.value.receivingSchedule;
+        if (schedule) {
+          const ids = [
+            ...new Set([...schedule.weekly, ...schedule.exceptions].map((slot) => slot.branchId)),
+          ];
+          if (!(await repo.receivingBranchesExist(ids)))
+            throw new AppError(
+              422,
+              "IN_SCHEDULE_BRANCH_INVALID",
+              "Receiving schedules require active branches.",
+            );
+        }
+        const after = await repo.saveSettings({
+          ...input,
+          value: {
+            ...(before.value.receivingSchedule
+              ? { receivingSchedule: before.value.receivingSchedule }
+              : {}),
+            ...input.value,
+          },
+        });
         await audit(
           repo,
           actor.id,
@@ -493,6 +541,7 @@ export function createWorkflowService(deps: Deps) {
       }),
     createReconciliation: (context: AuthContext, input: z.infer<typeof w.reconciliationCreate>) =>
       scoped(context, input, async (repo, scope, actor) => {
+        assertInventoryPermission(actor, "inventory.reconcile");
         await counter(repo, scope, input.warehouseId);
         if (input.date !== today())
           throw new AppError(
@@ -564,6 +613,7 @@ export function createWorkflowService(deps: Deps) {
       input: z.infer<typeof w.guardSchema>,
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
+        assertInventoryPermission(actor, "inventory.reconcile");
         const before = await repo.findReconciliation(id, scope);
         state(before, ["DRAFT"], input.lockVersion);
         if (!before) throw forbidden();
@@ -586,6 +636,7 @@ export function createWorkflowService(deps: Deps) {
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
         manager(actor);
+        assertInventoryPermission(actor, "inventory.approveCount");
         const before = await repo.findReconciliation(id, scope);
         state(before, ["PENDING"], input.lockVersion);
         if (!before) throw forbidden();
@@ -622,7 +673,7 @@ export function createWorkflowService(deps: Deps) {
       }),
     createBatch: (context: AuthContext, input: w.BatchInput) =>
       scoped(context, input, async (repo, scope, actor) => {
-        operator(actor);
+        assertInventoryPermission(actor, "inventory.production");
         const kitchen = await warehouse(repo, scope, input.warehouseId);
         const source = await warehouse(repo, scope, input.sourceWarehouseId);
         if (kitchen.kind !== "KITCHEN" || !["CENTRAL", "KITCHEN"].includes(source.kind))
@@ -702,7 +753,7 @@ export function createWorkflowService(deps: Deps) {
       input: z.infer<typeof w.guardSchema> & { hold: boolean; reason: string },
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        operator(actor);
+        assertInventoryPermission(actor, "inventory.production");
         const before = await repo.findBatch(id, scope);
         state(before, input.hold ? ["PROCESSING"] : ["HELD"], input.lockVersion);
         if (!before) throw forbidden();
@@ -725,7 +776,7 @@ export function createWorkflowService(deps: Deps) {
       input: z.infer<typeof w.guardSchema> & { reason: string },
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        operator(actor);
+        assertInventoryPermission(actor, "inventory.production");
         const before = await repo.findBatch(id, scope);
         state(before, ["PROCESSING", "HELD"], input.lockVersion);
         if (!before) throw forbidden();
@@ -747,7 +798,7 @@ export function createWorkflowService(deps: Deps) {
       }),
     completeBatch: (context: AuthContext, id: string, input: z.infer<typeof w.batchComplete>) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        operator(actor);
+        assertInventoryPermission(actor, "inventory.production");
         const before = await repo.findBatch(id, scope);
         state(before, ["PROCESSING"], input.lockVersion);
         if (!before) throw forbidden();
@@ -804,7 +855,7 @@ export function createWorkflowService(deps: Deps) {
         });
         await repo.completeBatchInputs(id);
         const after = await repo.updateBatch(id, input.lockVersion, {
-          status: input.quality === "PASS" ? "COMPLETED" : "HELD",
+          status: input.quality === "PASS" ? "COMPLETED" : "FAILED",
           quality: input.quality,
           actualQuantity: input.actualQuantity,
           wasteQuantity: input.wasteQuantity,
@@ -827,12 +878,7 @@ export function createWorkflowService(deps: Deps) {
       }),
     createTransfer: (context: AuthContext, input: w.TransferInput) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        if (
-          actor.role !== "ADMIN" &&
-          actor.role !== "INVENTORY_STAFF" &&
-          actor.role !== "BRANCH_MANAGER"
-        )
-          throw forbidden();
+        assertInventoryPermission(actor, "inventory.transferDispatch");
         const source = await warehouse(repo, scope, input.sourceId);
         const destination = await warehouse(repo, { warehouseIds: null }, input.destinationId);
         if (
@@ -885,12 +931,7 @@ export function createWorkflowService(deps: Deps) {
       }),
     requestTransfer: (context: AuthContext, id: string, input: z.infer<typeof w.guardSchema>) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        if (
-          actor.role !== "ADMIN" &&
-          actor.role !== "INVENTORY_STAFF" &&
-          actor.role !== "BRANCH_MANAGER"
-        )
-          throw forbidden();
+        assertInventoryPermission(actor, "inventory.transferDispatch");
         const before = await repo.findTransfer(id, scope);
         state(before, ["DRAFT"], input.lockVersion);
         if (!before) throw forbidden();
@@ -911,12 +952,7 @@ export function createWorkflowService(deps: Deps) {
       }),
     dispatchTransfer: (context: AuthContext, id: string, input: z.infer<typeof w.guardSchema>) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        if (
-          actor.role !== "ADMIN" &&
-          actor.role !== "INVENTORY_STAFF" &&
-          actor.role !== "BRANCH_MANAGER"
-        )
-          throw forbidden();
+        assertInventoryPermission(actor, "inventory.transferDispatch");
         const before = await repo.findTransfer(id, scope);
         state(before, ["PENDING_DISPATCH"], input.lockVersion);
         if (!before) throw forbidden();
@@ -972,12 +1008,36 @@ export function createWorkflowService(deps: Deps) {
         await audit(repo, actor.id, id, "IN_TRANSFER_DISPATCHED", before.code, after, before);
         return after;
       }),
-    receiveTransfer: (context: AuthContext, id: string, input: z.infer<typeof w.transferReceive>) =>
+    receiveTransfer: (
+      context: AuthContext,
+      id: string,
+      input: z.infer<typeof w.transferReceiveCommand>,
+    ) =>
       scoped(context, {}, async (repo, scope, actor) => {
+        assertInventoryPermission(actor, "inventory.transferReceive");
         const before = await repo.findTransfer(id, scope);
-        state(before, ["IN_TRANSIT"], input.lockVersion);
+        state(before, "resolution" in input ? ["DISCREPANCY"] : ["IN_TRANSIT"], input.lockVersion);
         if (!before) throw forbidden();
         await warehouse(repo, scope, before.destinationId);
+        if ("resolution" in input) {
+          manager(actor);
+          const after = await repo.updateTransfer(id, input.lockVersion, {
+            status: "RECEIVED",
+            discrepancyResolution: input.resolution,
+            resolvedAt: now(),
+            resolvedBy: actor.id,
+          });
+          await audit(
+            repo,
+            actor.id,
+            id,
+            "IN_TRANSFER_DISCREPANCY_RESOLVED",
+            input.resolution,
+            after,
+            before,
+          );
+          return after;
+        }
         if (input.lines.length !== before.lines.length)
           throw new AppError(422, "IN_TRANSFER_LINES_REQUIRED", "Cần kiểm nhận đủ các dòng phiếu.");
         let mismatch = false;
@@ -1087,7 +1147,8 @@ export function createWorkflowService(deps: Deps) {
       }),
     createPurchase: (context: AuthContext, input: w.PurchaseInput) =>
       scoped(context, input, async (repo, scope, actor) => {
-        manager(actor);
+        admin(actor);
+        assertInventoryPermission(actor, "inventory.purchaseManage");
         const destination = await warehouse(repo, scope, input.warehouseId);
         if (destination.kind !== "CENTRAL")
           throw new AppError(422, "IN_RECEIPT_CENTRAL_ONLY", "Đơn mua phải nhận tại kho tổng.");
@@ -1134,7 +1195,8 @@ export function createWorkflowService(deps: Deps) {
       }),
     placePurchase: (context: AuthContext, id: string, input: z.infer<typeof w.guardSchema>) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        manager(actor);
+        admin(actor);
+        assertInventoryPermission(actor, "inventory.purchaseManage");
         const before = await repo.findPurchase(id, scope);
         state(before, ["DRAFT"], input.lockVersion);
         if (!before) throw forbidden();
@@ -1151,7 +1213,8 @@ export function createWorkflowService(deps: Deps) {
       input: z.infer<typeof w.guardSchema> & { reason: string },
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        manager(actor);
+        admin(actor);
+        assertInventoryPermission(actor, "inventory.purchaseManage");
         const before = await repo.findPurchase(id, scope);
         state(before, ["DRAFT", "PLACED"], input.lockVersion);
         if (!before) throw forbidden();
@@ -1171,7 +1234,8 @@ export function createWorkflowService(deps: Deps) {
       input: z.infer<typeof w.guardSchema> & { paid: string; reason: string },
     ) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        manager(actor);
+        admin(actor);
+        assertInventoryPermission(actor, "inventory.purchaseManage");
         const before = await repo.findPurchase(id, scope);
         state(before, ["PLACED", "PARTIAL", "RECEIVED"], input.lockVersion);
         if (!before) throw forbidden();
@@ -1204,7 +1268,7 @@ export function createWorkflowService(deps: Deps) {
       }),
     receivePurchase: (context: AuthContext, id: string, input: z.infer<typeof w.purchaseReceive>) =>
       scoped(context, {}, async (repo, scope, actor) => {
-        operator(actor);
+        assertInventoryPermission(actor, "inventory.receive");
         const order = await repo.findPurchase(id, scope);
         state(order, ["PLACED", "PARTIAL"], input.lockVersion);
         if (!order) throw forbidden();
@@ -1234,9 +1298,6 @@ export function createWorkflowService(deps: Deps) {
             {
               ...line,
               note: line.note || input.note,
-              inventoryItemId: item.id,
-              quantity: line.receivedQuantity,
-              unitCost: ordered.unitPrice,
             },
             item.shelfLifeDays !== null,
             today(),

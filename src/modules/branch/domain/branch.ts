@@ -31,12 +31,35 @@ export interface PosTerminal {
   isActive: boolean;
 }
 
+export interface HandoverCheck {
+  lotId: string;
+  countedQuantity: string;
+}
+
+export interface CashShiftHandover {
+  id: string;
+  requesterId: string;
+  requesterName: string;
+  requestedAt: string;
+  reviewerId: string;
+  reviewerName: string;
+  confirmedAt: string | null;
+  expectedCashVnd: number;
+  cashReceivedVnd: number;
+  cashRefundedVnd: number;
+  closingCashVnd: number;
+  note: string | null;
+  inventory: HandoverCheck[];
+}
+
 export interface CashShift {
   id: string;
   terminalId: string;
   branchId: string;
   terminalCode: string;
   openedById: string;
+  openedByName: string;
+  handover: CashShiftHandover | null;
   closedById: string | null;
   openedAt: Date;
   closedAt: Date | null;

@@ -1,3 +1,4 @@
+import type { CustomerReturnStockItems } from "../../inventory/index.js";
 import type { AuthContext } from "../../../shared/application/auth-context.js";
 import { forbidden, notFound } from "../../../shared/application/errors.js";
 import { assertBranchPermission, type Permission, type Principal } from "../../auth-users/index.js";
@@ -247,6 +248,137 @@ export function createPaymentService(deps: {
     return result;
   }
 
+  async function refund(
+    access: PaymentAccess,
+    id: string,
+    key: string,
+    input: { amountVnd: number; reason: string; shiftId?: string | undefined },
+    customerReturn?: { id: string; items: CustomerReturnStockItems },
+  ) {
+    return unitOfWork.run(async (repos) => {
+      const payment = await repos.payments.find(id);
+      if (!payment) throw notFound();
+      const order = await loadOrder(repos, payment.orderId);
+      const staff = assertStaff(
+        await authorize(order, access, "payments.refund"),
+        order,
+        "payments.refund",
+      );
+      const previous = await repos.payments.refundByKey(key);
+      if (previous) {
+        if (
+          previous.paymentId !== id ||
+          previous.amountVnd !== input.amountVnd ||
+          previous.reason !== input.reason ||
+          previous.approvedById !== staff.user.id ||
+          previous.shiftId !== (input.shiftId ?? null) ||
+          (previous.returnReferenceId ?? null) !== (customerReturn?.id ?? null)
+        )
+          throw paError("PA_IDEMPOTENCY_CONFLICT", "Mã hoàn tiền đã dùng với nội dung khác.");
+        if (customerReturn) {
+          await repos.postReturnStock({
+            returnId: customerReturn.id,
+            items: customerReturn.items,
+            branchId: order.branchId,
+            orderId: order.id,
+            actorId: staff.user.id,
+            reason: input.reason,
+            now: clock(),
+          });
+        }
+        return { refund: refundView(previous), created: false };
+      }
+      if (payment.status !== "SUCCEEDED")
+        throw paError("PA_REFUND_NOT_ALLOWED", "Chỉ hoàn giao dịch đã thu thành công.");
+      const refunded = (await repos.payments.refunds(id)).reduce(
+        (sum, row) => sum + row.amountVnd,
+        0,
+      );
+      if (input.amountVnd > payment.amountVnd - refunded)
+        throw paError("PA_REFUND_EXCEEDS_PAYMENT", "Tiền hoàn vượt số tiền còn lại.", 422);
+      const cancelActive = !["COMPLETED", "CANCELLED"].includes(order.status);
+      if (customerReturn && order.status !== "COMPLETED")
+        throw paError(
+          "PA_RETURN_REQUIRES_COMPLETED_ORDER",
+          "Customer returns require a completed order.",
+        );
+      if (cancelActive && input.amountVnd !== payment.amountVnd - refunded)
+        throw paError("PA_REFUND_NOT_ALLOWED", "Đơn chưa kết thúc phải hoàn toàn bộ và hủy đơn.");
+      const cash = ["CASH", "COD"].includes(payment.method);
+      if (cash || input.shiftId) await shiftFor(repos, staff, order, input.shiftId);
+      const now = clock();
+      const refund = await repos.payments.createRefund({
+        paymentId: id,
+        returnReferenceId: customerReturn?.id ?? null,
+        amountVnd: input.amountVnd,
+        reason: input.reason,
+        shiftId: input.shiftId ?? null,
+        approvedById: staff.user.id,
+        idempotencyKey: key,
+        createdAt: now,
+      });
+      if (customerReturn) {
+        await repos.postReturnStock({
+          returnId: customerReturn.id,
+          items: customerReturn.items,
+          branchId: order.branchId,
+          orderId: order.id,
+          actorId: staff.user.id,
+          reason: input.reason,
+          now,
+        });
+      }
+      let totalRefunded = 0;
+      for (const row of (await repos.payments.list(order.id)).filter(
+        (p) => p.status === "SUCCEEDED",
+      ))
+        totalRefunded += (await repos.payments.refunds(row.id)).reduce(
+          (sum, item) => sum + item.amountVnd,
+          0,
+        );
+      const full = totalRefunded >= order.totalVnd;
+      if (
+        !(await repos.orders.transition(order.id, order.status, {
+          status: cancelActive ? "CANCELLED" : order.status,
+          paymentStatus: full ? "REFUNDED" : "PARTIALLY_REFUNDED",
+          ...(cancelActive
+            ? { cancelReason: "STORE_CANCELLED", cancelNote: input.reason, cancelledAt: now }
+            : {}),
+        }))
+      )
+        throw paError("PA_STATE_CHANGED", "Đơn hàng đã thay đổi.");
+      if (cancelActive) {
+        await repos.orders.addEvent(order.id, {
+          fromStatus: order.status,
+          toStatus: "CANCELLED",
+          actorType: "STAFF",
+          actorId: staff.user.id,
+          reason: "PAYMENT_REFUNDED",
+          note: input.reason,
+          at: now,
+        });
+        await repos.orders.releaseForOrder(order.id, now);
+        await repos.orders.closePendingCancelRequests(order.id, input.reason, now);
+        await repos.orders.cancelPendingPayments(order.id, now);
+      }
+      if (full) await repos.orders.revokeEarnedPoints(order.id, now);
+      await repos.orders.audit({
+        actorId: staff.user.id,
+        targetId: refund.id,
+        action: "PAYMENT_REFUNDED",
+        reason: input.reason,
+        details: {
+          orderId: order.id,
+          paymentId: id,
+          amountVnd: input.amountVnd,
+          simulated: true,
+          ...(customerReturn ? { returnReferenceId: customerReturn.id } : {}),
+        },
+      });
+      return { refund: refundView(refund), created: true };
+    });
+  }
+
   return {
     async create(access: PaymentAccess, orderId: string, key: string, input: CreatePaymentInput) {
       return unitOfWork.run(async (repos) => {
@@ -401,103 +533,53 @@ export function createPaymentService(deps: {
         return { ...view(result, false), orderCode: order.code };
       });
     },
-    async refund(
+    refund,
+    settleCustomerReturn(
       access: PaymentAccess,
-      id: string,
-      key: string,
-      input: { amountVnd: number; reason: string; shiftId?: string | undefined },
+      paymentId: string,
+      input: {
+        returnId: string;
+        amountVnd: number;
+        reason: string;
+        shiftId?: string;
+        items: CustomerReturnStockItems;
+      },
+    ) {
+      if (!Number.isSafeInteger(input.amountVnd) || input.amountVnd <= 0)
+        throw paError(
+          "PA_INVALID_REFUND_AMOUNT",
+          "The refund must be a positive integer amount.",
+          422,
+        );
+      return refund(access, paymentId, `customer-return:${input.returnId}:${paymentId}`, input, {
+        id: input.returnId,
+        items: input.items,
+      });
+    },
+    async recordCustomerReturnStock(
+      access: PaymentAccess,
+      orderId: string,
+      input: { returnId: string; reason: string; items: CustomerReturnStockItems },
     ) {
       return unitOfWork.run(async (repos) => {
-        const payment = await repos.payments.find(id);
-        if (!payment) throw notFound();
-        const order = await loadOrder(repos, payment.orderId);
+        const order = await loadOrder(repos, orderId);
         const staff = assertStaff(
           await authorize(order, access, "payments.refund"),
           order,
           "payments.refund",
         );
-        const previous = await repos.payments.refundByKey(key);
-        if (previous) {
-          if (
-            previous.paymentId !== id ||
-            previous.amountVnd !== input.amountVnd ||
-            previous.reason !== input.reason ||
-            previous.approvedById !== staff.user.id ||
-            previous.shiftId !== (input.shiftId ?? null)
-          )
-            throw paError("PA_IDEMPOTENCY_CONFLICT", "Mã hoàn tiền đã dùng với nội dung khác.");
-          return { refund: refundView(previous), created: false };
-        }
-        if (payment.status !== "SUCCEEDED")
-          throw paError("PA_REFUND_NOT_ALLOWED", "Chỉ hoàn giao dịch đã thu thành công.");
-        const refunded = (await repos.payments.refunds(id)).reduce(
-          (sum, row) => sum + row.amountVnd,
-          0,
-        );
-        if (input.amountVnd > payment.amountVnd - refunded)
-          throw paError("PA_REFUND_EXCEEDS_PAYMENT", "Tiền hoàn vượt số tiền còn lại.", 422);
-        const cancelActive = !["COMPLETED", "CANCELLED"].includes(order.status);
-        if (cancelActive && input.amountVnd !== payment.amountVnd - refunded)
-          throw paError("PA_REFUND_NOT_ALLOWED", "Đơn chưa kết thúc phải hoàn toàn bộ và hủy đơn.");
-        const cash = ["CASH", "COD"].includes(payment.method);
-        if (cash || input.shiftId) await shiftFor(repos, staff, order, input.shiftId);
-        const now = clock();
-        const refund = await repos.payments.createRefund({
-          paymentId: id,
-          amountVnd: input.amountVnd,
-          reason: input.reason,
-          shiftId: input.shiftId ?? null,
-          approvedById: staff.user.id,
-          idempotencyKey: key,
-          createdAt: now,
-        });
-        let totalRefunded = 0;
-        for (const row of (await repos.payments.list(order.id)).filter(
-          (p) => p.status === "SUCCEEDED",
-        ))
-          totalRefunded += (await repos.payments.refunds(row.id)).reduce(
-            (sum, item) => sum + item.amountVnd,
-            0,
+        if (order.status !== "COMPLETED")
+          throw paError(
+            "PA_RETURN_REQUIRES_COMPLETED_ORDER",
+            "Customer returns require a completed order.",
           );
-        const full = totalRefunded >= order.totalVnd;
-        if (
-          !(await repos.orders.transition(order.id, order.status, {
-            status: cancelActive ? "CANCELLED" : order.status,
-            paymentStatus: full ? "REFUNDED" : "PARTIALLY_REFUNDED",
-            ...(cancelActive
-              ? { cancelReason: "STORE_CANCELLED", cancelNote: input.reason, cancelledAt: now }
-              : {}),
-          }))
-        )
-          throw paError("PA_STATE_CHANGED", "Đơn hàng đã thay đổi.");
-        if (cancelActive) {
-          await repos.orders.addEvent(order.id, {
-            fromStatus: order.status,
-            toStatus: "CANCELLED",
-            actorType: "STAFF",
-            actorId: staff.user.id,
-            reason: "PAYMENT_REFUNDED",
-            note: input.reason,
-            at: now,
-          });
-          await repos.orders.releaseForOrder(order.id, now);
-          await repos.orders.closePendingCancelRequests(order.id, input.reason, now);
-          await repos.orders.cancelPendingPayments(order.id, now);
-        }
-        if (full) await repos.orders.revokeEarnedPoints(order.id, now);
-        await repos.orders.audit({
+        await repos.postReturnStock({
+          ...input,
           actorId: staff.user.id,
-          targetId: refund.id,
-          action: "PAYMENT_REFUNDED",
-          reason: input.reason,
-          details: {
-            orderId: order.id,
-            paymentId: id,
-            amountVnd: input.amountVnd,
-            simulated: true,
-          },
+          branchId: order.branchId,
+          orderId,
+          now: clock(),
         });
-        return { refund: refundView(refund), created: true };
       });
     },
     async reconciliation(context: AuthContext, id: string) {

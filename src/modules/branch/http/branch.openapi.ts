@@ -21,13 +21,31 @@ const shift = z.object({
   branchId: uuid,
   terminalCode: z.string(),
   openedById: uuid,
+  openedByName: z.string(),
+  handover: z
+    .object({
+      id: uuid,
+      requesterId: uuid,
+      requesterName: z.string(),
+      requestedAt: z.iso.datetime(),
+      reviewerId: uuid,
+      reviewerName: z.string(),
+      confirmedAt: z.iso.datetime().nullable(),
+      expectedCashVnd: z.number().int(),
+      cashReceivedVnd: z.number().int(),
+      cashRefundedVnd: z.number().int(),
+      closingCashVnd: z.number().int(),
+      note: z.string().nullable(),
+      inventory: z.array(z.object({ lotId: uuid, countedQuantity: z.string() })),
+    })
+    .nullable(),
   closedById: uuid.nullable(),
   openedAt: z.iso.datetime(),
   closedAt: z.iso.datetime().nullable(),
   openingCashVnd: z.number().int(),
   closingCashVnd: z.number().int().nullable(),
   note: z.string().nullable(),
-  status: z.enum(["OPEN", "CLOSED"]),
+  status: z.enum(["OPEN", "HANDOVER_PENDING", "CLOSED"]),
 });
 const branchData = dataResponse(schemaRef("Branch"));
 const shiftData = dataResponse(schemaRef("CashShift"));
@@ -111,17 +129,71 @@ export const branchOpenApi = {
           "Only one open shift is allowed per active terminal. Cash amounts are integer VND.",
       }),
     },
-    "/api/v1/cash-shifts/{id}/close": {
+    "/api/v1/pos-terminals/{id}/status": {
+      get: branchOperation("getTerminalStatus", "Read a POS terminal and its active shift", {
+        id: true,
+        response: dataResponse(
+          jsonSchema(
+            z.object({
+              terminal: terminal.extend({ branchIsActive: z.boolean() }),
+              status: z.enum(["INACTIVE", "AVAILABLE", "OPEN", "HANDOVER_PENDING"]),
+              shift: shift.nullable(),
+            }),
+          ),
+        ),
+      }),
+    },
+    "/api/v1/cash-shifts/{id}/handover-preview": {
+      get: branchOperation("getCashHandoverPreview", "Preview cash counts from the shift ledger", {
+        id: true,
+        response: dataResponse(
+          jsonSchema(
+            z.object({
+              shift,
+              expectedCashVnd: z.number().int(),
+              cashReceivedVnd: z.number().int(),
+              cashRefundedVnd: z.number().int(),
+              pendingCount: z.number().int(),
+            }),
+          ),
+        ),
+      }),
+    },
+    "/api/v1/cash-shifts/{id}/handover/request": {
+      post: branchOperation("requestCashHandover", "Request cash shift handover", {
+        id: true,
+        browser: true,
+        body: schemas.closeShiftSchema,
+        response: shiftData,
+      }),
+    },
+    "/api/v1/cash-shifts/{id}/handover/confirm": {
       post: branchOperation(
-        "closeCashShift",
-        "Close a cash shift (assigned manager or POS staff)",
+        "confirmCashHandover",
+        "Confirm cash shift handover as designated reviewer",
         {
           id: true,
           browser: true,
-          body: schemas.closeShiftSchema,
+          body: schemas.confirmHandoverSchema,
           response: shiftData,
         },
       ),
+    },
+    "/api/v1/cash-shifts/{id}/handover/withdraw": {
+      post: branchOperation("withdrawCashHandover", "Withdraw a pending cash shift handover", {
+        id: true,
+        browser: true,
+        body: schemas.withdrawHandoverSchema,
+        response: shiftData,
+      }),
+    },
+    "/api/v1/cash-shifts/{id}/close": {
+      post: branchOperation("closeCashShift", "Request handover through the existing close route", {
+        id: true,
+        browser: true,
+        body: schemas.closeShiftSchema,
+        response: shiftData,
+      }),
     },
     "/api/v1/cash-shifts/{id}/summary": {
       get: branchOperation(

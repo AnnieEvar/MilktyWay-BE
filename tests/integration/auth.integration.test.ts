@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, afterAll, describe, expect, it } from "vitest";
 import request, { type Response } from "supertest";
 import pino from "pino";
 import { z } from "zod";
+import { createFiles } from "../../src/modules/files/files.js";
 import { createApp } from "../../src/app.js";
 import { loadConfig } from "../../src/config/env.js";
 import { createContainer } from "../../src/bootstrap/container.js";
@@ -20,6 +21,7 @@ const headers = { Origin: origin, "X-Requested-With": "MilktyWay" };
 const environment = { NODE_ENV: "test", DATABASE_URL: runtimeUrl, ACCESS_TOKEN_SECRET: "a".repeat(64), OTP_HMAC_SECRET: "b".repeat(64), OTP_PROVIDER: "development" };
 const config = loadConfig({ ...environment, OTP_FIXED_ENABLED: "false" });
 let now = new Date();
+const recovery = new Map<string, string>();
 const mailbox = new Map<string, { code: string; phone: string }>();
 let container: Awaited<ReturnType<typeof createContainer>>;
 let app: ReturnType<typeof createApp>;
@@ -51,11 +53,18 @@ async function otpSession(phone = "0900000011") {
 }
 
 beforeAll(async () => {
-  container = await createContainer(config, runtime, { clock: () => now, otp: { deliver: async (input) => { mailbox.set(input.challengeId, input); } } });
-  app = createApp({ config, service: container.service, branchService: container.branchService, catalogService: container.catalogService, orderService: container.orderService, promotionService: container.promotionService, reportServices: container.reportServices, operationsService: container.operationsService, inventoryService: container.inventoryService, paymentService: container.paymentService, logger: pino({ enabled: false }), ready: async () => { await runtime.$queryRaw`SELECT 1`; } });
+  container = await createContainer(config, runtime, { clock: () => now, otp: { deliver: async (input) => { mailbox.set(input.challengeId, input); }, deliverStaffReset: async (input) => { recovery.set(input.email, input.code); } } });
+  const objects = new Map<string, Buffer>();
+  const files = createFiles(config, runtime, container.service, {
+    put: async (id, bytes) => { objects.set(id, bytes); },
+    read: async (id) => { const bytes = objects.get(id); if (!bytes) throw new Error("Missing file."); return Buffer.from(bytes); },
+    remove: async (id) => { objects.delete(id); },
+    close: () => {},
+  });
+  app = createApp({ config, files, service: container.service, branchService: container.branchService, catalogService: container.catalogService, orderService: container.orderService, promotionService: container.promotionService, reportServices: container.reportServices, operationsService: container.operationsService, inventoryService: container.inventoryService, paymentService: container.paymentService, logger: pino({ enabled: false }), ready: async () => { await runtime.$queryRaw`SELECT 1`; } });
 });
 beforeEach(async () => {
-  now = new Date(); mailbox.clear();
+  now = new Date(); mailbox.clear(); recovery.clear();
   await admin.refreshToken.deleteMany(); await admin.authSession.deleteMany();
   await admin.otpChallenge.deleteMany(); await admin.rateLimitBucket.deleteMany();
   await admin.staffAssignment.deleteMany();
@@ -72,6 +81,78 @@ beforeEach(async () => {
 afterAll(async () => { await runtime.$disconnect(); await admin.$disconnect(); });
 
 describe("HTTP authentication against PostgreSQL", () => {
+  it("keeps staff files private, prevents deleting a linked file, and allows deletion after detaching", async () => {
+    const auth = await login("pos1@example.test");
+    const outsider = await login("pos2@example.test");
+    const own = { ...headers, ...bearer(auth.accessToken) };
+    const pdf = Buffer.from("%PDF-1.7\nTest file");
+    const uploaded = await request(app).post("/api/v1/files?name=doc.pdf&purpose=PROFILE")
+      .set(own).set("Content-Type", "application/pdf").send(pdf).expect(201);
+    const id = z.uuid().parse(uploaded.body.data.id);
+    const download = `/api/v1/files/${id}`;
+    await request(app).get(download).expect(401);
+    await request(app).get(download).set(bearer(outsider.accessToken)).expect(404);
+    await request(app).get(download).set(own).expect("Content-Type", /application\/pdf/).expect(200);
+    const profile = await request(app).get("/api/v1/users/me/profile").set(own).expect(200);
+    const attached = await request(app).patch("/api/v1/users/me/profile").set(own)
+      .send({ profileVersion: profile.body.data.profileVersion, avatarFileId: id }).expect(200);
+    await request(app).delete(download).set(own).expect(409);
+    await request(app).patch("/api/v1/users/me/profile").set(own)
+      .send({ profileVersion: attached.body.data.profileVersion, avatarFileId: null }).expect(200);
+    await request(app).delete(download).set(own).expect(204);
+    await request(app).get(download).set(own).expect(404);
+  });
+  it("uses the same live permission matrix for existing sessions, refresh and login", async () => {
+    const adminAuth = await login();
+    const staffAuth = await login("manager1@example.test");
+    const path = "/api/v1/permissions/matrix";
+    await request(app).get(path).set(bearer(staffAuth.accessToken)).expect(403);
+    const matrix = await request(app).get(path).set(bearer(adminAuth.accessToken)).expect(200);
+    const patch = { lockVersion: matrix.body.data.lockVersion, reason: "Verify live permissions",
+      changes: [{ role: "BRANCH_MANAGER", permission: "users.read", allowed: false }] };
+    const updated = await request(app).patch(path).set(headers).set(bearer(adminAuth.accessToken)).send(patch).expect(200);
+    try {
+      await request(app).patch(path).set(headers).set(bearer(adminAuth.accessToken)).send(patch).expect(409);
+      await request(app).get("/api/v1/users").set(bearer(staffAuth.accessToken)).expect(403);
+      const me = await request(app).get("/api/v1/auth/me").set(bearer(staffAuth.accessToken)).expect(200);
+      expect(me.body.data.permissions).not.toContain("users.read");
+      const refreshed = await request(app).post("/api/v1/auth/refresh").set(headers)
+        .set("Cookie", staffAuth.cookie).set("X-CSRF-Token", staffAuth.csrfToken).send({ kind: "STAFF" }).expect(200);
+      expect(refreshed.body.data.permissions).toEqual(me.body.data.permissions);
+      const signedIn = await request(app).post("/api/v1/auth/login").set(headers)
+        .send({ email: "manager1@example.test", password: "Test-password-2026!" }).expect(200);
+      expect(signedIn.body.data.permissions).toEqual(me.body.data.permissions);
+    } finally {
+      await request(app).post(`${path}/reset`).set(headers).set(bearer(adminAuth.accessToken))
+        .send({ lockVersion: updated.body.data.lockVersion, reason: "Restore defaults after test" }).expect(200);
+    }
+    await request(app).get("/api/v1/users").set(bearer(staffAuth.accessToken)).expect(200);
+  });
+
+  it("recovers a staff password once by email and revokes existing sessions", async () => {
+    const email = "staff-recovery@example.test";
+    const original = "Original-Password-2026!";
+    const password = "Replacement-Password-2026!";
+    await admin.user.create({ data: {
+      email, employeeCode: "AU-RECOVERY", fullName: "Staff Recovery", role: "POS_STAFF",
+      passwordHash: await container.passwords.hash(original),
+    } });
+    const path = "/api/v1/auth/password-reset";
+    const signIn = (value: string) => request(app).post("/api/v1/auth/login").set(headers).send({ email, password: value });
+    const prior = credentials(await signIn(original).expect(200));
+    const known = await request(app).post(`${path}/request`).set(headers).send({ email }).expect(202);
+    const unknown = await request(app).post(`${path}/request`).set(headers).send({ email: "unknown-recovery@example.test" }).expect(202);
+    expect(known.body).toEqual(unknown.body);
+    const code = recovery.get(email);
+    if (!code) throw new Error("The staff OTP was not delivered.");
+    const confirm = () => request(app).post(`${path}/confirm`).set(headers).send({ email, code, password });
+    const results = await Promise.all([confirm(), confirm()]);
+    expect(results.map((result) => result.status).sort()).toEqual([204, 401]);
+    await request(app).get("/api/v1/auth/me").set(bearer(prior.accessToken)).expect(401);
+    await signIn(original).expect(401);
+    await signIn(password).expect(200);
+  });
+
   it("requires bearer authentication, returns canonical scoped identity, and never exposes credentials", async () => {
     await request(app).get("/api/v1/auth/me").expect(401);
     await request(app).get("/api/v1/auth/me").set("Authorization", "Bearer forged-admin-session").expect(401);
@@ -168,10 +249,21 @@ describe("authorization and atomic staff management", () => {
     await request(app).get("/api/v1/auth/me").set(bearer(auth.accessToken)).expect(401);
   });
   it("removes inherited scopes on role change and rejects invalid destination relationships", async () => {
-    const auth = await login(); const target = await user("pos1@example.test");
+    const auth = await login("manager1@example.test"); const target = await user("pos1@example.test");
     await request(app).patch(`/api/v1/users/${target.id}/access`).set(headers).set(bearer(auth.accessToken)).send({ role: "INVENTORY_STAFF", reason: "Change operational role" }).expect(200);
     expect(await admin.staffAssignment.count({ where: { userId: target.id, endedAt: null } })).toBe(0);
-    await request(app).post("/api/v1/staff-assignments").set(headers).set(bearer(auth.accessToken)).send({ userId: target.id, branchId: process.env.TEST_BRANCH_TWO, warehouseId: process.env.TEST_BRANCH_WAREHOUSE, reason: "Mismatched warehouse test" }).expect(422);
+    const reassignment = { userId: target.id, branchId: process.env.TEST_BRANCH_ONE,
+      warehouseId: process.env.TEST_BRANCH_WAREHOUSE, reason: "Assign the correct branch warehouse" };
+    const managerTwo = await login("manager2@example.test");
+    await request(app).post("/api/v1/staff-assignments").set(headers).set(bearer(managerTwo.accessToken))
+      .send(reassignment).expect(404);
+    const visible = await request(app).get("/api/v1/users").set(bearer(auth.accessToken)).expect(200);
+    expect(visible.body.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: target.id, assignments: [], reassignmentBranchId: process.env.TEST_BRANCH_ONE }),
+    ]));
+    await request(app).post("/api/v1/staff-assignments").set(headers).set(bearer(auth.accessToken))
+      .send(reassignment).expect(201);
+    expect((await user("pos1@example.test")).reassignmentBranchId).toBeNull();
   });
   it("rolls user/session changes back when audit persistence fails", async () => {
     const managerAuth = await login("manager1@example.test"); const posAuth = await login("pos1@example.test"); const target = await user("pos1@example.test");

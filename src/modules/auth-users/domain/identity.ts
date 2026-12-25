@@ -42,6 +42,8 @@ export interface Staff {
   role: StaffRole;
   status: "ACTIVE" | "LOCKED";
   assignments: Assignment[];
+  reassignmentBranchId?: string | null;
+  permissionOverrides?: Readonly<Record<string, boolean>>;
 }
 
 export interface Customer {

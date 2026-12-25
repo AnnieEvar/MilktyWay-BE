@@ -22,7 +22,11 @@ const schema = z.object({
   COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
   OTP_FIXED_ENABLED: boolean.default(true),
   ALLOW_OTP_RATE_LIMITER: boolean.default(false),
-  OTP_FIXED_CODE: z.string().length(6).regex(/^[0-9]{6}$/).default("123456"),
+  OTP_FIXED_CODE: z
+    .string()
+    .length(6)
+    .regex(/^[0-9]{6}$/)
+    .default("123456"),
   OTP_PROVIDER: z.enum(["development", "webhook"]).default("development"),
   OTP_MAILBOX_DIR: z.string().default(".data/otp"),
   OTP_WEBHOOK_URL: z.string().default(""),
@@ -43,6 +47,7 @@ const schema = z.object({
   REPORT_LOW_MARGIN_MONTHS: z.coerce.number().int().min(1).max(12).default(3),
   R2_ENABLED: boolean.default(false),
   R2_ENDPOINT: z.string().trim().default(""),
+  R2_PRIVATE_BUCKET: z.string().trim().default(""),
   R2_BUCKET: z.string().trim().default(""),
   R2_ACCESS_KEY_ID: z.string().default(""),
   R2_SECRET_ACCESS_KEY: z.string().default(""),
@@ -105,6 +110,13 @@ export function loadConfig(environment: NodeJS.ProcessEnv) {
     (!config.OTP_WEBHOOK_URL.startsWith("https://") || config.OTP_WEBHOOK_TOKEN.length < 16)
   )
     throw new Error("OTP webhook requires a trusted HTTPS URL and an authorization token.");
+  if (
+    config.R2_PRIVATE_BUCKET &&
+    (!config.R2_ENABLED ||
+      config.R2_PRIVATE_BUCKET === config.R2_BUCKET ||
+      !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(config.R2_PRIVATE_BUCKET))
+  )
+    throw new Error("R2_PRIVATE_BUCKET must be a separate private bucket with R2_ENABLED=true.");
   if (config.R2_ENABLED) {
     const required = [
       "R2_ENDPOINT",

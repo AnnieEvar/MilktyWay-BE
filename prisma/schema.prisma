@@ -38,6 +38,7 @@ model User {
   fullName            String              @map("full_name")
   phone               String?             @db.VarChar(10)
   address             String              @default("")
+  reassignmentBranchId String?            @map("reassignment_branch_id") @db.Uuid
   profileVersion      Int                 @default(0) @map("profile_version")
   passwordHash        String              @map("password_hash")
   role                StaffRole
@@ -45,6 +46,9 @@ model User {
   createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
   assignments         StaffAssignment[]
+  passwordReset       StaffPasswordReset?
+  avatarFileId        String?            @map("avatar_file_id") @db.Uuid
+  avatarFile          SharedFile?        @relation(fields: [avatarFileId], references: [id], onDelete: Restrict)
   sessions            AuthSession[]
   openedCashShifts    CashShift[]         @relation("CashShiftOpener")
   closedCashShifts    CashShift[]         @relation("CashShiftCloser")
@@ -150,6 +154,7 @@ model CashShift {
   id             String      @id @default(uuid()) @map("shift_id") @db.Uuid
   terminalId     String      @map("terminal_id") @db.Uuid
   openedById     String      @map("opened_by_id") @db.Uuid
+  handover       Json?
   closedById     String?     @map("closed_by_id") @db.Uuid
   openedAt       DateTime    @map("opened_at") @db.Timestamptz(3)
   closedAt       DateTime?   @map("closed_at") @db.Timestamptz(3)
@@ -254,6 +259,43 @@ model OtpChallenge {
   @@map("otp_challenges")
 }
 
+model StaffPasswordReset {
+  userId     String    @id @map("user_id") @db.Uuid
+  id         String    @unique @map("challenge_id") @db.Uuid
+  codeHash   String    @map("code_hash")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+  attempts   Int       @default(0)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("staff_password_resets")
+}
+
+model SharedFile {
+  id          String   @id @default(uuid()) @db.Uuid
+  ownerId     String   @map("owner_id") @db.Uuid
+  name        String
+  purpose     String
+  contentType String   @map("content_type")
+  sizeBytes   Int      @map("size_bytes")
+  state       String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  avatars     User[]
+  receipts    InventoryReceipt[]
+  certificates InventoryLot[]
+  expenses    Expense[]
+
+  @@map("shared_files")
+}
+
+model PermissionMatrix {
+  id          String @id @db.VarChar(10)
+  lockVersion Int    @default(0) @map("lock_version")
+  overrides   Json   @default("{}")
+
+  @@map("permission_matrix")
+}
+
 model RateLimitBucket {
   key       String   @id
   count     Int
@@ -270,9 +312,15 @@ model AuditLog {
   action    String
   reason    String
   details   Json
+  targetType String? @map("target_type")
+  branchId String? @map("branch_id") @db.Uuid
+  warehouseId String? @map("warehouse_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([targetId, createdAt])
+  @@index([branchId, createdAt])
+  @@index([warehouseId, createdAt])
+  @@index([actorId, createdAt])
   @@map("audit_logs")
 }
 
@@ -854,6 +902,8 @@ model InventoryLot {
   inventoryItem        InventoryItem           @relation(fields: [inventoryItemId], references: [id])
   warehouse            Warehouse               @relation(fields: [warehouseId], references: [id])
   receiptLine          InventoryReceiptLine?
+  certificateFileId    String?                 @map("certificate_file_id") @db.Uuid
+  certificateFile      SharedFile?             @relation(fields: [certificateFileId], references: [id], onDelete: Restrict)
   movements            InventoryMovement[]
   counts               InventoryCount[]
   batchInputs          InventoryBatchInput[]
@@ -873,6 +923,8 @@ model InventoryReceipt {
   document        String
   note            String                  @default("")
   receivedBy      String                  @map("received_by") @db.Uuid
+  attachmentFileId String?                @map("attachment_file_id") @db.Uuid
+  attachmentFile   SharedFile?            @relation(fields: [attachmentFileId], references: [id], onDelete: Restrict)
   receivedAt      DateTime                @default(now()) @map("received_at") @db.Timestamptz(3)
   warehouse       Warehouse               @relation(fields: [warehouseId], references: [id])
   lines           InventoryReceiptLine[]
@@ -1090,6 +1142,9 @@ model InventoryTransfer {
   senderId          String                  @map("sender_id") @db.Uuid
   receiverId        String?                 @map("receiver_id") @db.Uuid
   status            String                  @default("DRAFT")
+  discrepancyResolution String?              @map("discrepancy_resolution")
+  resolvedAt        DateTime?                  @map("resolved_at") @db.Timestamptz(3)
+  resolvedBy        String?                    @map("resolved_by") @db.Uuid
   discrepancyReason String                  @default("") @map("discrepancy_reason")
   lockVersion       Int                     @default(0) @map("lock_version")
   sentAt            DateTime?               @map("sent_at") @db.Timestamptz(3)
@@ -1551,12 +1606,23 @@ model Payment {
   @@map("payments")
 }
 
+model CustomerReturnStockPosting {
+  id        String   @id @map("return_id") @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  items     Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([orderId])
+  @@map("customer_return_stock_postings")
+}
+
 model Refund {
   id             String     @id @default(uuid()) @map("refund_id") @db.Uuid
   paymentId      String     @map("payment_id") @db.Uuid
   amountVnd      Int        @map("amount_vnd")
   reason         String
   approvedById   String     @map("approved_by_id") @db.Uuid
+  returnReferenceId String? @map("return_reference_id") @db.Uuid
   shiftId        String?    @map("shift_id") @db.Uuid
   idempotencyKey String     @unique @map("idempotency_key")
   createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1566,6 +1632,7 @@ model Refund {
 
   @@index([paymentId])
   @@index([shiftId])
+  @@unique([paymentId, returnReferenceId])
   @@map("refunds")
 }
 
@@ -1752,6 +1819,8 @@ model Expense {
   expenseDate    DateTime        @map("expense_date") @db.Date
   description    String
   attachmentName String?         @map("attachment_name")
+  attachmentFileId String?       @map("attachment_file_id") @db.Uuid
+  attachmentFile SharedFile?     @relation(fields: [attachmentFileId], references: [id], onDelete: Restrict)
   status         ExpenseStatus   @default(PENDING)
   createdById    String          @map("created_by") @db.Uuid
   reviewedById   String?         @map("reviewed_by") @db.Uuid

@@ -28,7 +28,7 @@ const supplierReturn = z.object({
   code: z.string(),
   purchaseOrderId: id,
   warehouseId: id,
-  settlement: z.enum(["REPLACEMENT", "CREDIT"]),
+  settlement: z.enum(["REPLACEMENT", "CREDIT", "RETURN_ONLY"]),
   reason: z.string(),
   status: z.enum(["DRAFT", "CONFIRMED", "CANCELLED"]),
   creditVnd: z.string(),
@@ -56,6 +56,9 @@ const period = z.object({
   code: z.string(),
   name: z.string(),
   baseUnit: z.string(),
+  lotId: id.nullable(),
+  lotCode: z.string().nullable(),
+  warehouseName: z.string(),
   opening: z.string(),
   received: z.string(),
   produced: z.string(),
@@ -186,7 +189,7 @@ export const inventoryP1Endpoints: InventoryEndpoint[] = [
     body: guardSchema,
     response: supplierReturn,
     description:
-      "CREDIT allocates discount and tax to returned merchandise; freight is retained. REPLACEMENT reopens accepted quantities for delivery. Quarantined intake carries no credit.",
+      "CREDIT allocates discount and tax to returned merchandise; freight is retained. REPLACEMENT reopens accepted quantities for delivery. RETURN_ONLY physically returns quarantined intake without changing PO quantities or credit.",
     run: (service, auth, req) =>
       data(
         service.confirmSupplierReturn(auth, id.parse(req.params.id), guardSchema.parse(req.body)),
@@ -234,13 +237,11 @@ export const inventoryP1Endpoints: InventoryEndpoint[] = [
     path: "/inventory/reports/stock",
     operationId: "getInventoryPeriodReport",
     summary: "Read opening, movements and closing stock for a Vietnam date period",
-    query: p.reportQuery.omit({ supplierId: true, purchaseOrderId: true }),
+    query: p.stockPeriodQuery,
     response: period,
     paginated: true,
     run: (service, auth, req) => {
-      const input = p.reportQuery
-        .omit({ supplierId: true, purchaseOrderId: true })
-        .parse(req.query);
+      const input = p.stockPeriodQuery.parse(req.query);
       return paged(service.inventoryPeriodReport(auth, input), input);
     },
   },
