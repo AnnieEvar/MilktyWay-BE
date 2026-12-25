@@ -598,7 +598,7 @@ export const orderOpenApi = {
         body: schemas.updateDraftSchema,
         response: data("PosDraft"),
         description:
-          "orders.pos. A HELD cart by its holder, a CLAIMED one by whoever resumed it (409 OR_DRAFT_NOT_OWNER / OR_DRAFT_CLAIMED). Saving holds it again under the editor and releases the claim. 409 OR_VERSION_CONFLICT (details.current), OR_DRAFT_CLOSED.",
+          "orders.pos. A HELD cart by its holder, a CLAIMED one by whoever resumed it (409 OR_DRAFT_NOT_OWNER / OR_DRAFT_CLAIMED). Omitted fields keep their value; promotionCodes: [] removes every code, an omitted promotionCodes keeps them. Saving holds it again under the editor and releases the claim. 409 OR_VERSION_CONFLICT (details.current), OR_DRAFT_CLOSED.",
       }),
     },
     "/api/v1/pos/drafts/{draftId}/resume": {
