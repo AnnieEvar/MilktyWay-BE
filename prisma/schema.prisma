@@ -127,6 +127,7 @@ model PosTerminal {
   code        String
   branchId    String            @map("branch_id") @db.Uuid
   isActive    Boolean           @default(true) @map("is_active")
+  archivedAt  DateTime?         @map("archived_at") @db.Timestamptz(3)
   branch      Branch            @relation(fields: [branchId], references: [id])
   assignments StaffAssignment[]
   cashShifts  CashShift[]

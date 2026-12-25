@@ -108,6 +108,8 @@ export const branchOpenApi = {
         {
           browser: true,
           body: schemas.createTerminalSchema,
+          description:
+            "Each branch has at most one POS terminal. If one exists, creation returns 409.",
           status: 201,
           response: dataResponse(schemaRef("PosTerminal")),
         },

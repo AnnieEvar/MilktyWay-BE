@@ -142,22 +142,8 @@ export async function seedOrders(prisma: PrismaClient, now = new Date()) {
   for (const branchCode of TERMINAL_BRANCHES) {
     const branch = branches.get(branchCode);
     if (!branch) throw new Error(`Branch ${branchCode} must exist before seeding orders.`);
-    await prisma.posTerminal.upsert({
-      where: { branchId_code: { branchId: branch.id, code: TERMINAL_CODE } },
-      update: {},
-      create: { branchId: branch.id, code: TERMINAL_CODE },
-    });
-    // Databases seeded before 18/12 have Q2/Q3: switch them off (kept for shift/order history)
-    // unless a shift is still open on them.
-    await prisma.posTerminal.updateMany({
-      where: {
-        branchId: branch.id,
-        code: { not: TERMINAL_CODE },
-        isActive: true,
-        cashShifts: { none: { closedAt: null } },
-      },
-      data: { isActive: false },
-    });
+    if (!(await prisma.posTerminal.findFirst({ where: { branchId: branch.id, archivedAt: null } })))
+      await prisma.posTerminal.create({ data: { branchId: branch.id, code: TERMINAL_CODE } });
   }
 
   const customers = new Map<string, { id: string; points: number; member: boolean }>();

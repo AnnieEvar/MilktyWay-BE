@@ -28,9 +28,9 @@ Example create request:
 ## POS terminals
 
 - `GET /pos-terminals?branchId=UUID`: ADMIN sees a branch's terminals; BRANCH_MANAGER sees assigned branches; POS_STAFF sees assigned terminals. Also supports `page` and `pageSize`.
-- `POST /pos-terminals`: BRANCH_MANAGER creates a terminal in an assigned active branch. Body: `{ "branchId": "UUID", "code": "POS-01" }`. The code must be unique within that branch. Creation is manager-only, consistent with the existing AU permission map.
+- `POST /pos-terminals`: BRANCH_MANAGER creates a terminal in an assigned active branch. Body: `{ "branchId": "UUID", "code": "POS-01" }`. Each branch has one current terminal at most. A second create returns `409 BR_TERMINAL_ALREADY_EXISTS`, even if the current terminal is inactive. The terminal list excludes archived terminals.
 
-A POS assignment with a branch but no terminal restriction permits all terminals in that branch. AU staff assignments can narrow access to a specific terminal.
+A POS assignment with a branch but no terminal restriction permits the current terminal in that branch. Migration `202612250004_one_pos_terminal_per_branch` retains the terminal with the open shift, otherwise preferring an active terminal and then Q1. It archives extra terminals and preserves order and shift history. Branches with more than one open shift must close the extra shifts before applying the migration.
 
 ## Cash shifts
 
