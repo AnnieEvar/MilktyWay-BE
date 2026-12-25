@@ -302,13 +302,19 @@ export const createDraftSchema = z
     lines: draftBase.lines,
   })
   .strict();
+/** POS-04: omitted keeps the held codes; [] removes them all. */
+const draftPromotionCodes = z
+  .array(z.string().trim().min(1).max(30))
+  .max(5)
+  .optional()
+  .transform((codes) => (codes === undefined ? undefined : normalizeCodes(codes)));
 export const updateDraftSchema = z
   .object({
     lockVersion: z.number().int().min(0),
     channel: draftBase.channel.optional(),
     label: draftBase.label.optional(),
     customerPhone: phone.nullable().optional(),
-    promotionCodes,
+    promotionCodes: draftPromotionCodes,
     note: draftBase.note.optional(),
     lines: draftBase.lines.optional(),
   })

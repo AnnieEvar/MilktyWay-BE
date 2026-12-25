@@ -28,7 +28,7 @@
 | POS-01 | POST | `/pos/drafts` | `orders.pos` | `{ terminalId, channel?, label?, customerPhone?, promotionCodes?, note?, lines[] }`. Dòng giống `POST /pos/orders`. Mã giỏ `GH-{chi nhánh}-0001` |
 | POS-02 | GET | `/pos/drafts?branchId&terminalId&shiftId&status&q&page&pageSize` | `orders.pos` hoặc `orders.read` | `status` mặc định `ACTIVE` (HELD + CLAIMED). `q` tìm mã, tên gợi nhớ, SĐT, tên món. `meta.total` dùng cho số trên nút "Đơn giữ" |
 | POS-03 | GET | `/pos/drafts/:id` | như POS-02 | Đủ dòng, tùy chọn, ghi chú, mã ưu đãi, phiên bản |
-| POS-04 | PATCH | `/pos/drafts/:id` | `orders.pos` | `{ lockVersion, …trường cần đổi }`. `customerPhone: null` để bỏ hội viên |
+| POS-04 | PATCH | `/pos/drafts/:id` | `orders.pos` | `{ lockVersion, …trường cần đổi }`. `customerPhone: null` để bỏ hội viên. `promotionCodes: []` để bỏ hết mã; không gửi `promotionCodes` thì giữ nguyên mã cũ |
 | POS-05 | POST | `/pos/drafts/:id/resume` | `orders.pos` | `{ lockVersion, terminalId }`. Trả `{ draft, quote }` |
 | POS-06 | POST | `/pos/drafts/:id/discard` | `orders.pos` hoặc `orders.cancel` | `{ lockVersion, reason }` |
 
