@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Config } from "../../../config/env.js";
 import type { OtpGateway, StaffResetDelivery } from "../application/ports/security.js";
+import { createStaffSmtpDelivery } from "./staff-otp-smtp.js";
 
 export function createOtpGateway(config: Config): OtpGateway {
   async function send(input: Parameters<OtpGateway["deliver"]>[0] | StaffResetDelivery) {
@@ -30,10 +31,14 @@ export function createOtpGateway(config: Config): OtpGateway {
     if (!response.ok) throw new Error("OTP gateway rejected delivery.");
     await response.body?.cancel();
   }
+  const deliverStaffReset = config.staffSmtp
+    ? createStaffSmtpDelivery(config.staffSmtp)
+    : undefined;
   return {
     async deliver(input) {
       if (!config.OTP_FIXED_ENABLED) await send(input);
     },
-    deliverStaffReset: (input) => send({ ...input, purpose: "STAFF_PASSWORD_RESET" }),
+    deliverStaffReset:
+      deliverStaffReset ?? ((input) => send({ ...input, purpose: "STAFF_PASSWORD_RESET" })),
   };
 }
