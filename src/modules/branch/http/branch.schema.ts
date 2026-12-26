@@ -76,6 +76,10 @@ export const deliveryZonesSchema = z
   });
 export const terminalListSchema = z.object({ ...page, branchId: idSchema }).strict();
 export const createTerminalSchema = z.object({ branchId: idSchema, code }).strict();
+export const updateTerminalSchema = z.object({ isActive: z.boolean() }).strict();
+export const rejectHandoverSchema = z
+  .object({ handoverId: idSchema, reason: z.string().trim().min(1).max(1000) })
+  .strict();
 export const shiftListSchema = z
   .object({ ...page, branchId: idSchema, status: z.enum(["OPEN", "CLOSED"]).optional() })
   .strict()

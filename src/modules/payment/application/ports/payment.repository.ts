@@ -32,6 +32,8 @@ export interface Refund {
   createdAt: Date;
 }
 export interface PaymentShift {
+  currentTerminal: boolean;
+  handoverPending: boolean;
   id: string;
   branchId: string;
   terminalId: string;
@@ -60,9 +62,85 @@ export interface PaymentRepository {
   shiftPayments(shiftId: string): Promise<Payment[]>;
   shiftRefunds(shiftId: string): Promise<(Refund & { method: PaymentMethod })[]>;
 }
+export interface SalesReturnRecord {
+  id: string;
+  orderId: string;
+  mode: string;
+  reason: string;
+  status: string;
+  lines: unknown;
+  replacementLines: unknown;
+  returnValueVnd: number;
+  replacementValueVnd: number;
+  createdById: string;
+  createdAt: Date;
+  decidedById: string | null;
+  decisionReason: string | null;
+  decidedAt: Date | null;
+  completedById: string | null;
+  completedAt: Date | null;
+  refundIds: string[];
+  replacementOrderId: string | null;
+  lockVersion: number;
+}
+
+type NewReturn = Pick<
+  SalesReturnRecord,
+  "orderId" | "mode" | "reason" | "returnValueVnd" | "replacementValueVnd" | "createdById"
+> & {
+  lines: { orderItemId: string; quantity: number; disposition: string; amountVnd: number }[];
+  replacementLines: {
+    variantId: string;
+    quantity: number;
+    note: string;
+    options: { optionValueId: string; quantity?: number }[];
+  }[];
+};
+export interface ReturnFilter {
+  branchIds: string[] | null;
+  orderCode?: string | undefined;
+  id?: string | undefined;
+  orderId?: string | undefined;
+  status?: string | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+}
+export interface ReturnRepository {
+  active(orderId: string, excludeId?: string): Promise<SalesReturnRecord[]>;
+  find(id: string): Promise<SalesReturnRecord | null>;
+  create(data: NewReturn): Promise<SalesReturnRecord>;
+  list(
+    filter: ReturnFilter,
+    page: number,
+    pageSize: number,
+  ): Promise<{
+    data: SalesReturnRecord[];
+    meta: { page: number; pageSize: number; total: number };
+  }>;
+  update(
+    id: string,
+    lockVersion: number,
+    data: Partial<
+      Pick<
+        SalesReturnRecord,
+        | "status"
+        | "decidedById"
+        | "decisionReason"
+        | "decidedAt"
+        | "completedById"
+        | "completedAt"
+        | "refundIds"
+        | "replacementOrderId"
+      >
+    >,
+  ): Promise<SalesReturnRecord>;
+}
 export interface PaymentWork {
+  returns: ReturnRepository;
   payments: PaymentRepository;
   orders: OrderRepository;
+  stockLotItems(ids: string[]): Promise<{ id: string; inventoryItemId: string }[]>;
+  returnMovements(id: string): Promise<{ id: string; lotId: string; quantity: string }[]>;
   postReturnStock: (input: CustomerReturnStockInput) => Promise<void>;
 }
 export interface PaymentUnitOfWork {

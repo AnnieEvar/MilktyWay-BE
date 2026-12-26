@@ -1,3 +1,4 @@
+import * as returns from "../domain/sales-return.js";
 import { z } from "zod";
 import { dataResponse, jsonSchema, operation, schemaRef } from "../../../shared/http/openapi.js";
 import { paymentMethods } from "../domain/payment.js";
@@ -61,6 +62,40 @@ const op = (id: string, summary: string, options: Parameters<typeof operation>[3
 
 export const paymentOpenApi = {
   schemas: {
+    SalesReturn: jsonSchema(
+      z.object({
+        code: z.string(),
+        differenceVnd: z.int(),
+        stockMovements: z
+          .array(z.object({ id: uuid, lotId: uuid, quantity: z.string() }))
+          .optional(),
+        id: uuid,
+        orderId: uuid,
+        status: z.enum(["PENDING", "APPROVED", "REJECTED", "COMPLETED"]),
+        mode: z.enum(["REFUND", "EXCHANGE"]),
+        reason: z.string(),
+        lines: z.array(returns.returnLine.extend({ amountVnd: money })),
+        replacementLines: z.array(
+          z.object({
+            variantId: uuid,
+            quantity: money,
+            options: z.array(z.object({ optionValueId: uuid, quantity: money.optional() })),
+          }),
+        ),
+        returnValueVnd: money,
+        replacementValueVnd: money,
+        replacementOrderId: uuid.nullable(),
+        refundIds: z.array(uuid),
+        createdById: uuid,
+        decidedById: uuid.nullable(),
+        completedById: uuid.nullable(),
+        decisionReason: z.string().nullable(),
+        createdAt: date,
+        decidedAt: date.nullable(),
+        completedAt: date.nullable(),
+        lockVersion: money,
+      }),
+    ),
     Payment: jsonSchema(payment),
     Refund: jsonSchema(refund),
     PaymentWithRefunds: jsonSchema(payment.extend({ refunds: z.array(refund) })),
@@ -86,6 +121,68 @@ export const paymentOpenApi = {
     ),
   },
   paths: {
+    "/api/v1/orders/{id}/returnable-items": {
+      get: op("returnableItems", "Read remaining quantities and refundable amounts", {
+        id: true,
+        response: dataResponse(
+          jsonSchema(
+            z.array(
+              z.object({
+                orderItemId: uuid,
+                productName: z.string(),
+                sku: z.string(),
+                purchasedQuantity: money,
+                returnedQuantity: money,
+                reservedQuantity: money,
+                remainingQuantity: money,
+                lineBalance: money,
+                maxRefundVnd: money,
+              }),
+            ),
+          ),
+        ),
+      }),
+    },
+    "/api/v1/returns": {
+      get: op("listSalesReturns", "List returns in assigned branches", {
+        query: returns.returnList,
+        response: dataResponse(schemaRef("SalesReturn"), true),
+      }),
+      post: op("createSalesReturn", "Quote a line-item return or exchange", {
+        browser: true,
+        body: returns.createReturn,
+        status: 201,
+        response: data("SalesReturn"),
+      }),
+    },
+    "/api/v1/returns/{id}": {
+      get: op("getSalesReturn", "Read return lines, decision and settlement", {
+        id: true,
+        response: data("SalesReturn"),
+      }),
+    },
+    "/api/v1/returns/{id}/decision": {
+      post: op("decideSalesReturn", "Approve or reject the quoted return", {
+        browser: true,
+        id: true,
+        body: returns.decision,
+        response: data("SalesReturn"),
+      }),
+    },
+    "/api/v1/returns/{id}/complete": {
+      post: op(
+        "completeSalesReturn",
+        "Settle the approved return and issue any replacement order",
+        {
+          browser: true,
+          id: true,
+          body: returns.complete,
+          response: data("SalesReturn"),
+          description:
+            "Requires payments.refund. An exchange also requires payments.collect, shiftId and replacementPayment for the full replacementValueVnd. differenceVnd is the replacement value minus the original refund. For RESTOCK, supply inspected stockItems from lots issued to this order. Retrying a completed return returns the original settlement.",
+        },
+      ),
+    },
     "/api/v1/orders/{orderId}/payments": {
       post: op("createPayment", "Create a simulated payment session", {
         body: schemas.createPaymentSchema,
@@ -161,7 +258,7 @@ export const paymentOpenApi = {
         status: 201,
         response: data("Refund"),
         description:
-          "ADMIN or BRANCH_MANAGER in scope. A succeeded payment only. Active orders require a full refund, which atomically cancels the order and releases promotions; completed orders may be refunded partially. Cash refunds require a current open shiftId. Total refunds cannot exceed the payment, including concurrent requests. Replay returns 200. Order payment status becomes PARTIALLY_REFUNDED/REFUNDED. Full refund revokes earned loyalty points once. All refunds are simulated, with no provider payout.",
+          "Requires payments.refund at the branch. A cashier assigned to the branch can use its current terminal if granted this permission. A succeeded payment only. Active orders require a full refund, which atomically cancels the order and releases promotions; completed orders may be refunded partially. Cash refunds require a current open shiftId. Total refunds cannot exceed the payment, including concurrent requests. Replay returns 200. Order payment status becomes PARTIALLY_REFUNDED/REFUNDED. Full refund revokes earned loyalty points once. All refunds are simulated, with no provider payout.",
       }),
     },
     "/api/v1/cash-shifts/{shiftId}/reconciliation": {

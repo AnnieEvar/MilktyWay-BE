@@ -104,6 +104,12 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
         throw error;
       }
     },
+    updateTerminal: (id, isActive) =>
+      db.posTerminal.update({
+        where: { id, archivedAt: null },
+        data: { isActive },
+        select: terminalPublicFields,
+      }),
     async hasOpenShift(branchId) {
       return (await db.cashShift.count({ where: { terminal: { branchId }, closedAt: null } })) > 0;
     },
@@ -160,17 +166,31 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
       db.inventoryLot.count({
         where: { id: { in: ids }, warehouse: { branchId, isActive: true } },
       }),
-    findHandoverReviewer: (id, branchId, now) =>
-      db.user.findFirst({
+    async eligibleReviewers(branchId, excludeId, now) {
+      const matrix = await db.permissionMatrix.findUniqueOrThrow({ where: { id: "staff" } });
+      if (
+        (matrix.overrides as Record<string, boolean>)["BRANCH_MANAGER:shifts.verifyHandover"] ===
+        false
+      )
+        return [];
+      return db.user.findMany({
         where: {
-          id,
+          id: { not: excludeId },
           role: "BRANCH_MANAGER",
           status: "ACTIVE",
           assignments: {
             some: { branchId, startedAt: { lte: now }, endedAt: null, branch: { isActive: true } },
           },
         },
-        select: { id: true, fullName: true },
+        select: { id: true, fullName: true, employeeCode: true },
+        orderBy: [{ fullName: "asc" }, { id: "asc" }],
+      });
+    },
+    latestHandoverRejection: (id) =>
+      db.auditLog.findFirst({
+        where: { targetType: "CASH_SHIFT", targetId: id, action: "CASH_HANDOVER_REJECTED" },
+        orderBy: { createdAt: "desc" },
+        select: { reason: true, createdAt: true, actorId: true },
       }),
     async saveHandover(id, handover) {
       return toShift(
@@ -185,7 +205,7 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
         }),
       );
     },
-    async auditHandover(shift, actorId, action, handover) {
+    async auditHandover(shift, actorId, action, handover, reason) {
       await db.auditLog.create({
         data: {
           actorId,
@@ -193,7 +213,7 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
           targetId: shift.id,
           targetType: "CASH_SHIFT",
           branchId: shift.branchId,
-          reason: handover.note ?? action,
+          reason: reason ?? handover.note ?? action,
           details: { ...handover, inventory: handover.inventory.map((line) => ({ ...line })) },
         },
       });

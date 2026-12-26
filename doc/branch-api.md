@@ -32,6 +32,8 @@ Example create request:
 
 A POS assignment with a branch but no terminal restriction permits the current terminal in that branch. Migration `202612250004_one_pos_terminal_per_branch` retains the terminal with the open shift, otherwise preferring an active terminal and then Q1. It archives extra terminals and preserves order and shift history. Branches with more than one open shift must close the extra shifts before applying the migration.
 
+- `PATCH /pos-terminals/{id}` accepts `{ "isActive": false }` or `true` with the branch's `terminals.create` permission. Close any open shift before suspending the terminal.
+
 ## Cash shifts
 
 - `GET /cash-shifts?branchId=UUID`: ADMIN, assigned BRANCH_MANAGER, or assigned POS_STAFF. POS terminal restrictions apply to rows and totals. Supports `page`, `pageSize`, and optional `status=OPEN` or `status=CLOSED`.
@@ -40,6 +42,9 @@ A POS assignment with a branch but no terminal restriction permits the current t
 - `POST /cash-shifts/{id}/handover/request` and the existing `/close` route submit the same request. Send `closingCashVnd`, `reviewerId`, an optional `note` and optional `inventory` rows with `lotId` and decimal `countedQuantity`. A requester other than the opener must include a note. The shift returns `HANDOVER_PENDING`.
 - `POST /cash-shifts/{id}/handover/confirm` accepts `handoverId`, `confirmCash: true`, `confirmInventory: true` and `confirmRecount`. The designated branch manager signs in separately. The API requires a recount acknowledgment when the cash difference exceeds 20,000 VND. Pending payments or changed cash totals block closure.
 - `POST /cash-shifts/{id}/handover/withdraw` accepts `handoverId` and lets the requester reopen the handover for editing. `GET /cash-shifts/{id}/summary` includes the opener's name and the recorded handover.
+
+- Handover preview includes `eligibleReviewers[]` with `id`, `fullName` and `employeeCode`. The designated reviewer may send `handoverId` and `reason` to `POST /cash-shifts/{id}/handover/reject`. The shift returns to `OPEN`. The cashier can read `lastRejection.reason` in the preview and submit a new count.
+- Send `expectedShiftId` from the terminal status with `POST /pos/orders` to detect a shift change. A closed, replaced or pending shift returns HTTP 409 before the sale is written. Omitting the field preserves existing POS clients.
 
 ## Errors and setup
 

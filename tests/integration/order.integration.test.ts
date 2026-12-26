@@ -305,6 +305,10 @@ describe("S1 POS orders", () => {
       payment: { method: "CASH", tenderedVnd: priced.totalVnd + 7000 },
       expectedTotalVnd: priced.totalVnd,
     };
+    const staleKey = randomUUID();
+    await request(app).post(api("/pos/orders")).set(as.posA).set({"Idempotency-Key":staleKey})
+      .send({...counterBody, expectedShiftId:randomUUID()}).expect(409);
+    expect(await db.order.count({where:{idempotencyKey:staleKey}})).toBe(0);
     const response = await request(app)
       .post(api("/pos/orders"))
       .set(as.posA)

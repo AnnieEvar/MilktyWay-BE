@@ -269,4 +269,103 @@ describe("OR-3 stock issue on completion", () => {
     const after = await db.inventoryLot.findUniqueOrThrow({ where: { id: issued.lotId } });
     expect(after.quantity.minus(before.quantity).toFixed(3)).toBe("0.001");
   });
+  it("reserves approved quantities and settles concurrent line returns only once", async () => {
+    const orderId = await deliveringOrder("O4", 2);
+    const order = await db.order.update({
+      where: { id: orderId },
+      data: { status: "COMPLETED", paymentMethod: "CARD" },
+      include: { items: true },
+    });
+    await db.payment.create({
+      data: { orderId, method: "CARD", status: "SUCCEEDED", amountVnd: order.totalVnd },
+    });
+    const payload = {
+      orderId,
+      mode: "REFUND",
+      reason: "Item returned",
+      lines: [{ orderItemId: order.items[0]?.id, quantity: 2, disposition: "DISCARD" }],
+    };
+    const create = () => request(app).post(api("/returns")).set(mgr).send(payload).expect(201);
+    const [a, b] = await Promise.all([create(), create()]);
+    const approve = (id: string) =>
+      request(app)
+        .post(api("/returns/" + id + "/decision"))
+        .set(mgr)
+        .send({ decision: "APPROVE", lockVersion: 0, reason: "Checked" });
+    await approve(a.body.data.id).expect(200);
+    await approve(b.body.data.id).expect(409);
+    await request(app)
+      .get(api("/orders/" + orderId + "/returnable-items"))
+      .set(mgr)
+      .expect(200)
+      .expect(({ body }) => expect(body.data[0].remainingQuantity).toBe(0));
+    const finish = () =>
+      request(app)
+        .post(api("/returns/" + a.body.data.id + "/complete"))
+        .set(mgr)
+        .send({ lockVersion: 1 })
+        .expect(200);
+    const [first, second] = await Promise.all([finish(), finish()]);
+    expect(first.body.data.refundIds).toHaveLength(1);
+    expect(second.body.data.refundIds).toEqual(first.body.data.refundIds);
+    expect(await db.refund.count({ where: { returnReferenceId: a.body.data.id } })).toBe(1);
+  });
+
+  it("creates one paid replacement and refund for an approved exchange", async () => {
+    const orderId = await deliveringOrder("O5", 1);
+    const order = await db.order.update({
+      where: { id: orderId },
+      data: { status: "COMPLETED", paymentMethod: "CARD" },
+      include: { items: true },
+    });
+    await db.payment.create({
+      data: { orderId, method: "CARD", status: "SUCCEEDED", amountVnd: order.totalVnd },
+    });
+    const terminal = await db.posTerminal.create({ data: { branchId, code: "EXCHANGE" } });
+    const opened = await request(app)
+      .post(api("/cash-shifts/open"))
+      .set(mgr)
+      .send({ terminalId: terminal.id, openingCashVnd: 0 })
+      .expect(201);
+    const created = await request(app)
+      .post(api("/returns"))
+      .set(mgr)
+      .send({
+        orderId,
+        mode: "EXCHANGE",
+        reason: "Replace the drink",
+        lines: [{ orderItemId: order.items[0]?.id, quantity: 1, disposition: "DISCARD" }],
+        replacementLines: [{ variantId: variant.id, quantity: 1 }],
+      })
+      .expect(201);
+    const path = api("/returns/" + created.body.data.id);
+    await request(app)
+      .post(path + "/decision")
+      .set(mgr)
+      .send({ decision: "APPROVE", reason: "Verified", lockVersion: 0 })
+      .expect(200);
+    const finish = () =>
+      request(app)
+        .post(path + "/complete")
+        .set(mgr)
+        .send({
+          lockVersion: 1,
+          shiftId: opened.body.data.id,
+          replacementPayment: { method: "CARD" },
+        })
+        .expect(200);
+    const [first, second] = await Promise.all([finish(), finish()]);
+    expect(second.body.data.replacementOrderId).toBe(first.body.data.replacementOrderId);
+    const replacement = await db.order.findUniqueOrThrow({
+      where: { id: first.body.data.replacementOrderId },
+      include: { payments: true },
+    });
+    expect(replacement.payments).toHaveLength(1);
+    expect(replacement).toMatchObject({
+      status: "CONFIRMED",
+      paymentStatus: "PAID",
+      totalVnd: created.body.data.replacementValueVnd,
+    });
+    expect(first.body.data.refundIds).toHaveLength(1);
+  });
 });

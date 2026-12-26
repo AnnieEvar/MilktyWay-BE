@@ -62,6 +62,27 @@ export function createBranchController(service: BranchService) {
         ),
       });
     },
+    async updateTerminal(req: Request, res: Response) {
+      const { isActive } = schemas.updateTerminalSchema.parse(req.body);
+      res.json({
+        data: await service.updateTerminal(
+          context(res),
+          schemas.idSchema.parse(req.params.id),
+          isActive,
+        ),
+      });
+    },
+    async rejectHandover(req: Request, res: Response) {
+      res.json({
+        data: shiftResponse(
+          await service.rejectHandover(
+            context(res),
+            schemas.idSchema.parse(req.params.id),
+            schemas.rejectHandoverSchema.parse(req.body),
+          ),
+        ),
+      });
+    },
     async shifts(req: Request, res: Response) {
       const input = schemas.shiftListSchema.parse(req.query);
       const result = await service.listShifts(context(res), input);

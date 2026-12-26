@@ -148,7 +148,7 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       }),
     async openShiftIds(terminalId) {
       const shifts = await db.cashShift.findMany({
-        where: { terminalId, closedAt: null },
+        where: { terminalId, closedAt: null, handover: { equals: Prisma.DbNull } },
         select: { id: true },
       });
       return shifts.map((shift) => shift.id);
@@ -363,7 +363,9 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       });
     },
     async orderListTotals(filter) {
-      const where: Prisma.OrderWhereInput = { AND: [orderListWhere(filter), { status: "COMPLETED" }] };
+      const where: Prisma.OrderWhereInput = {
+        AND: [orderListWhere(filter), { status: "COMPLETED" }],
+      };
       const [sums, costed, refunds] = await Promise.all([
         db.order.aggregate({
           where,

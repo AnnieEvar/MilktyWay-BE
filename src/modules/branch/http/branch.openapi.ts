@@ -115,6 +115,22 @@ export const branchOpenApi = {
         },
       ),
     },
+    "/api/v1/pos-terminals/{id}": {
+      patch: branchOperation("updateTerminal", "Change terminal availability", {
+        id: true,
+        browser: true,
+        body: schemas.updateTerminalSchema,
+        response: dataResponse(schemaRef("PosTerminal")),
+      }),
+    },
+    "/api/v1/cash-shifts/{id}/handover/reject": {
+      post: branchOperation("rejectHandover", "Return the handover for recount", {
+        id: true,
+        browser: true,
+        body: schemas.rejectHandoverSchema,
+        response: shiftData,
+      }),
+    },
     "/api/v1/cash-shifts": {
       get: branchOperation("listCashShifts", "List visible cash shifts for a branch", {
         query: schemas.shiftListSchema,
@@ -155,6 +171,16 @@ export const branchOpenApi = {
               expectedCashVnd: z.number().int(),
               cashReceivedVnd: z.number().int(),
               cashRefundedVnd: z.number().int(),
+              lastRejection: z
+                .object({
+                  reason: z.string().nullable(),
+                  actorId: z.uuid().nullable(),
+                  createdAt: z.iso.datetime(),
+                })
+                .nullable(),
+              eligibleReviewers: z.array(
+                z.object({ id: z.uuid(), fullName: z.string(), employeeCode: z.string() }),
+              ),
               pendingCount: z.number().int(),
             }),
           ),

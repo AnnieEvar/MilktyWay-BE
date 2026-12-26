@@ -20,6 +20,12 @@ export interface BranchRepository {
   ): Promise<Page<PosTerminal>>;
   findTerminal(id: string): Promise<(PosTerminal & { branchIsActive: boolean }) | null>;
   createTerminal(input: { branchId: string; code: string }): Promise<PosTerminal>;
+  updateTerminal(id: string, isActive: boolean): Promise<PosTerminal>;
+  eligibleReviewers(
+    branchId: string,
+    excludeId: string,
+    now: Date,
+  ): Promise<{ id: string; fullName: string; employeeCode: string }[]>;
   hasOpenShift(branchId: string): Promise<boolean>;
   listShifts(
     input: PageInput & {
@@ -34,17 +40,16 @@ export interface BranchRepository {
     id: string,
   ): Promise<{ cashReceivedVnd: number; cashRefundedVnd: number; pendingCount: number }>;
   handoverLots(branchId: string, ids: string[]): Promise<number>;
-  findHandoverReviewer(
+  latestHandoverRejection(
     id: string,
-    branchId: string,
-    now: Date,
-  ): Promise<{ id: string; fullName: string } | null>;
+  ): Promise<{ reason: string | null; createdAt: Date; actorId: string | null } | null>;
   saveHandover(id: string, handover: CashShiftHandover | null): Promise<CashShift>;
   auditHandover(
     shift: CashShift,
     actorId: string,
     action: string,
     handover: CashShiftHandover,
+    reason?: string,
   ): Promise<void>;
   openShift(input: {
     terminalId: string;

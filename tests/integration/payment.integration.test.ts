@@ -128,7 +128,7 @@ beforeAll(async () => {
   terminalId = (await db.posTerminal.create({ data: { branchId, code: "Q1" } })).id;
   const passwordHash = await container.passwords.hash("Test-password-2026!");
   for (const [code, role, terminal] of [
-    ["PA-POS", "POS_STAFF", terminalId],
+    ["PA-POS", "POS_STAFF", null],
     ["PA-MGR", "BRANCH_MANAGER", null],
   ] as const)
     await db.user.create({

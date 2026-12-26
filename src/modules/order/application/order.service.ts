@@ -87,6 +87,7 @@ export interface QuoteInput {
   promotionCodes?: string[] | undefined;
 }
 export interface PosOrderInput {
+  expectedShiftId?: string | undefined;
   /** M01: the held cart this sale comes from (POS-05). */
   draft?: { id: string; lockVersion: number } | undefined;
   terminalId: string;
@@ -150,7 +151,7 @@ export function orderListCriteria(
 }
 
 /** Snapshot of each priced line into order items (D-O6) with its share of the discount (BR-07). */
-function itemsOf(quote: PricedOrder, lines: readonly OrderLineInput[]): NewOrderItem[] {
+export function itemsOf(quote: PricedOrder, lines: readonly OrderLineInput[]): NewOrderItem[] {
   return quote.priced.lines.map((line, index) => {
     const snapshot = line.snapshot;
     if (!snapshot || line.lineTotalVnd === null) throw new Error("Unpriced order line.");
@@ -521,14 +522,20 @@ export function createOrderService(deps: OrderDeps) {
       const result = await idempotent(idempotencyKey, hash, () =>
         unitOfWork.run(async (repo) => {
           const terminal = await repo.findTerminal(input.terminalId);
-          if (!terminal?.isActive) throw notFound();
+          if (!terminal) throw notFound();
+          if (!terminal.isActive && input.expectedShiftId) {
+            assertBranchPermission(principal, "orders.pos", terminal.branchId);
+            throw orError(409, "OR_SHIFT_CHANGED", "The expected shift is no longer available.");
+          }
+          if (!terminal.isActive) throw notFound();
           assertBranchPermission(principal, "orders.pos", terminal.branchId);
           const assigned = principal.user.assignments.find((a) => a.branchId === terminal.branchId);
           if (assigned?.terminalId && assigned.terminalId !== terminal.id)
             throw orError(409, "OR_TERMINAL_MISMATCH", "Bạn được phân công ở quầy khác.");
-          const branch = await activeBranch(repo, terminal.branchId);
           const shifts = await repo.openShiftIds(terminal.id);
           const shiftId = shifts.length === 1 ? shifts[0] : undefined;
+          if (input.expectedShiftId && input.expectedShiftId !== shiftId)
+            throw orError(409, "OR_SHIFT_CHANGED", "The expected shift is no longer available.");
           if (!shiftId)
             throw orError(
               409,
@@ -536,6 +543,7 @@ export function createOrderService(deps: OrderDeps) {
               "Quầy chưa mở ca. Vui lòng mở ca trước khi bán.",
             );
 
+          const branch = await activeBranch(repo, terminal.branchId);
           const now = clock();
           const customer = input.customerPhone
             ? await repo.findCustomerByPhone(input.customerPhone)

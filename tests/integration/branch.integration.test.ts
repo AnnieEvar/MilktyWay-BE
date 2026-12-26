@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeAll, beforeEach, afterAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import pino from "pino";
@@ -232,6 +233,32 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .expect(200);
     expect(historyHidden.body.data.map((item: { id: string }) => item.id)).toEqual([terminalId]);
     await request(app).get(`/api/v1/pos-terminals?branchId=${otherBranchId}`).set(pos).expect(403);
+  });
+
+  it("toggles availability and returns the handover for recount at the same terminal", async () => {
+    const manager = await login("MANAGER");
+    const pos = await login("POS");
+    const toggle = (isActive:boolean) => request(app).patch("/api/v1/pos-terminals/"+terminalId).set(manager).send({isActive});
+    await toggle(false).expect(200);
+    await toggle(true).expect(200);
+    const opened = await request(app).post("/api/v1/cash-shifts/open").set(manager).send({terminalId,openingCashVnd:0}).expect(201);
+    const path = "/api/v1/cash-shifts/"+opened.body.data.id;
+    await toggle(false).expect(409);
+    const preview = () => request(app).get(path+"/handover-preview").set(pos).expect(200);
+    expect((await preview()).body.data.eligibleReviewers).toEqual([{id:managerId,employeeCode:"BR-MANAGER",fullName:"MANAGER"}]);
+    const submit = () => request(app).post(path+"/handover/request").set(pos).send({reviewerId:managerId,closingCashVnd:0,note:"Counted"}).expect(200);
+    const pending = await submit();
+    const saleKey = randomUUID();
+    await request(app).post("/api/v1/pos/orders").set(pos).set({"Idempotency-Key":saleKey}).send({
+      terminalId,expectedShiftId:opened.body.data.id,channel:"COUNTER",lines:[{variantId:randomUUID(),quantity:1}],
+      expectedTotalVnd:0,payment:{method:"CARD"}
+    }).expect(409);
+    expect(await admin.order.count({where:{idempotencyKey:saleKey}})).toBe(0);
+    const reject = () => request(app).post(path+"/handover/reject").set(manager).send({handoverId:pending.body.data.handover.id,reason:"Count again"});
+    await reject().expect(200).expect(({body})=>expect(body.data.status).toBe("OPEN"));
+    expect((await preview()).body.data.lastRejection.reason).toBe("Count again");
+    await submit();
+    await reject().expect(409);
   });
 
   it("opens, lists, summarizes, and closes a shift using the authenticated staff identity", async () => {

@@ -1,7 +1,8 @@
+import { lines, orderMoney as money } from "../domain/order-line.schema.js";
 import { z } from "zod";
 import { normalizePhone } from "../domain/identity.js";
 import { normalizeCodes } from "../../promotion/domain/promotion.js";
-import { MAX_LINES, orderStatuses, staffCancelReasons } from "../domain/order.js";
+import { orderStatuses, staffCancelReasons } from "../domain/order.js";
 import { complaintCategories } from "../application/ports/complaint.repository.js";
 
 export const idSchema = z.uuid();
@@ -19,7 +20,7 @@ const phone = z
     }
     return normalized;
   });
-const money = z.number().int().min(0).max(100_000_000);
+
 const status = z.enum(orderStatuses);
 const channel = z.enum(["COUNTER", "TAKEAWAY", "ONLINE"]);
 const page = {
@@ -27,28 +28,6 @@ const page = {
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 };
 
-/** One order line: a catalog quote line plus a preparation note (03 §3.1). */
-const line = (maxQuantity: number) =>
-  z
-    .object({
-      variantId: z.uuid(),
-      quantity: z.number().int().min(1).max(maxQuantity),
-      options: z
-        .array(
-          z
-            .object({
-              optionValueId: z.uuid(),
-              quantity: z.number().int().min(1).max(10).optional(),
-            })
-            .strict(),
-        )
-        .max(20)
-        .default([]),
-      note: z.string().trim().max(200).default(""),
-      clientUnitPriceVnd: money.optional(),
-    })
-    .strict();
-const lines = (maxQuantity: number) => z.array(line(maxQuantity)).min(1).max(MAX_LINES);
 /** PM BR-P09: up to 5 codes, normalised and de-duplicated; none = undefined. */
 const promotionCodes = z
   .array(z.string().trim().min(1).max(30))
@@ -86,6 +65,7 @@ export const posOrderSchema = z
       .object({ id: z.uuid(), lockVersion: z.number().int().min(0) })
       .strict()
       .optional(),
+    expectedShiftId: z.uuid().optional(),
     terminalId: z.uuid(),
     channel: z.enum(["COUNTER", "TAKEAWAY"]),
     lines: lines(99),

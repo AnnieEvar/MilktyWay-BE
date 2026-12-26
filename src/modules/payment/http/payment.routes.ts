@@ -1,4 +1,7 @@
-import { Router, type RequestHandler } from "express";
+import type { SalesReturnRecord } from "../application/ports/payment.repository.js";
+import * as returns from "../domain/sales-return.js";
+import { paymentId } from "./payment.schema.js";
+import { Router, type Response, type RequestHandler } from "express";
 import type { Config } from "../../../config/env.js";
 import { forbidden, notFound, unauthorized } from "../../../shared/application/errors.js";
 import type { AuthService } from "../../auth-users/index.js";
@@ -32,7 +35,13 @@ export function createPaymentRouter(service: PaymentService, auth: AuthService, 
     next();
   };
   router.use(
-    ["/payments", "/orders/:orderId/payments", "/cash-shifts/:shiftId/reconciliation"],
+    [
+      "/payments",
+      "/returns",
+      "/orders/:id/returnable-items",
+      "/orders/:orderId/payments",
+      "/cash-shifts/:shiftId/reconciliation",
+    ],
     (_req, res, next) => {
       res.set("Cache-Control", "no-store");
       next();
@@ -64,6 +73,58 @@ export function createPaymentRouter(service: PaymentService, auth: AuthService, 
   router.post("/payments/:paymentId/cancel", boundary, limit, optionalAuth, c.cancel);
   router.post("/payments/:paymentId/refunds", boundary, protect, optionalAuth, c.refund);
   router.get("/cash-shifts/:shiftId/reconciliation", protect, optionalAuth, c.reconciliation);
+  const context = (res: Response) => {
+    if (!res.locals.auth) throw unauthorized();
+    return res.locals.auth;
+  };
+  const returnView = (row: SalesReturnRecord) => ({
+    ...row,
+    code: "RT-" + row.id,
+    differenceVnd: row.replacementValueVnd - row.returnValueVnd,
+  });
+  const staffRead = [protect, optionalAuth];
+  const staffWrite = [boundary, limit, protect, optionalAuth];
+  router.get("/orders/:id/returnable-items", ...staffRead, async (req, res) => {
+    res.json({ data: await service.returnableItems(context(res), paymentId.parse(req.params.id)) });
+  });
+  router.get("/returns", ...staffRead, async (req, res) => {
+    const page = await service.listReturns(context(res), returns.returnList.parse(req.query));
+    res.json({ ...page, data: page.data.map(returnView) });
+  });
+  router.post("/returns", ...staffWrite, async (req, res) => {
+    res.status(201).json({
+      data: returnView(
+        await service.createReturn(context(res), returns.createReturn.parse(req.body)),
+      ),
+    });
+  });
+  router.get("/returns/:id", ...staffRead, async (req, res) => {
+    res.json({
+      data: returnView(await service.getReturn(context(res), paymentId.parse(req.params.id))),
+    });
+  });
+  router.post("/returns/:id/decision", ...staffWrite, async (req, res) => {
+    res.json({
+      data: returnView(
+        await service.decideReturn(
+          context(res),
+          paymentId.parse(req.params.id),
+          returns.decision.parse(req.body),
+        ),
+      ),
+    });
+  });
+  router.post("/returns/:id/complete", ...staffWrite, async (req, res) => {
+    res.json({
+      data: returnView(
+        await service.completeReturn(
+          context(res),
+          paymentId.parse(req.params.id),
+          returns.complete.parse(req.body),
+        ),
+      ),
+    });
+  });
   return router;
 }
 

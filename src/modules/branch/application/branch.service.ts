@@ -113,6 +113,21 @@ export function createBranchService(deps: {
         return repo.createTerminal(input);
       });
     },
+    async updateTerminal(context: AuthContext, id: string, isActive: boolean) {
+      const principal = await identity.me(context);
+      return unitOfWork.run(async (repo) => {
+        const terminal = await repo.findTerminal(id);
+        if (!terminal) throw notFound();
+        assertBranchPermission(principal, "terminals.create", terminal.branchId);
+        if (!isActive && (await repo.findActiveShift(id)))
+          throw new AppError(
+            409,
+            "BR_OPEN_SHIFT_EXISTS",
+            "Close the shift before deactivating the terminal.",
+          );
+        return repo.updateTerminal(id, isActive);
+      });
+    },
     async listShifts(
       context: AuthContext,
       input: PageInput & { branchId: string; status?: "OPEN" | "CLOSED" },
@@ -174,7 +189,9 @@ export function createBranchService(deps: {
             "A different closer must give a reason.",
           );
         const now = clock();
-        const reviewer = await repo.findHandoverReviewer(input.reviewerId, shift.branchId, now);
+        const reviewer = (
+          await repo.eligibleReviewers(shift.branchId, principal.user.id, now)
+        ).find((user) => user.id === input.reviewerId);
         if (!reviewer)
           throw new AppError(
             422,
@@ -234,7 +251,20 @@ export function createBranchService(deps: {
       const principal = await identity.me(context);
       return unitOfWork.run(async (repo) => {
         const shift = await scopedShift(repo, principal, id);
-        return { shift, ...(await cashPreview(repo, shift)) };
+        const eligibleReviewers =
+          principal.kind === "STAFF"
+            ? await repo.eligibleReviewers(
+                shift.branchId,
+                shift.handover?.requesterId ?? principal.user.id,
+                clock(),
+              )
+            : [];
+        return {
+          shift,
+          lastRejection: await repo.latestHandoverRejection(id),
+          eligibleReviewers,
+          ...(await cashPreview(repo, shift)),
+        };
       });
     },
     async confirmHandover(
@@ -279,6 +309,30 @@ export function createBranchService(deps: {
         });
         await repo.auditHandover(shift, principal.user.id, "CASH_HANDOVER_CONFIRMED", confirmed);
         return closed;
+      });
+    },
+    async rejectHandover(
+      context: AuthContext,
+      id: string,
+      input: { handoverId: string; reason: string },
+    ) {
+      const principal = await identity.me(context);
+      if (principal.kind !== "STAFF" || principal.user.role !== "BRANCH_MANAGER") throw forbidden();
+      return unitOfWork.run(async (repo) => {
+        const shift = await scopedShift(repo, principal, id);
+        assertBranchPermission(principal, "shifts.verifyHandover", shift.branchId);
+        const handover = shift.handover;
+        if (shift.closedAt || !handover || handover.id !== input.handoverId) throw conflict();
+        if (handover.reviewerId !== principal.user.id) throw forbidden();
+        const updated = await repo.saveHandover(id, null);
+        await repo.auditHandover(
+          shift,
+          principal.user.id,
+          "CASH_HANDOVER_REJECTED",
+          handover,
+          input.reason,
+        );
+        return updated;
       });
     },
     async withdrawHandover(context: AuthContext, id: string, handoverId: string) {

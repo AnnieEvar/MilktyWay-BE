@@ -31,6 +31,9 @@ enum SessionKind {
 }
 
 model User {
+  requestedReturns SalesReturn[] @relation("ReturnRequester")
+  decidedReturns SalesReturn[] @relation("ReturnDecider")
+  settledReturns SalesReturn[] @relation("ReturnSettler")
   approvedRefunds     Refund[]
   id                  String              @id @default(uuid()) @map("user_id") @db.Uuid
   employeeCode        String              @unique @map("employee_code")
@@ -1473,6 +1476,8 @@ model Order {
   customer             Customer?            @relation(fields: [customerId], references: [id], onDelete: Restrict)
   terminal             PosTerminal?         @relation(fields: [terminalId], references: [id], onDelete: Restrict)
   shift                CashShift?           @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  returns              SalesReturn[] @relation("ReturnedOrder")
+  exchangeFor           SalesReturn? @relation("ReplacementOrder")
   items                OrderItem[]
   events               OrderStatusEvent[]
   cancelRequests       OrderCancelRequest[]
@@ -2013,4 +2018,35 @@ model RecipeSubstitution {
 
   @@index([status, createdAt])
   @@map("recipe_substitutions")
+}
+
+
+model SalesReturn {
+  id                 String @id @default(uuid()) @db.Uuid
+  orderId            String @map("order_id") @db.Uuid
+  order              Order @relation("ReturnedOrder", fields: [orderId], references: [id])
+  replacementOrderId String? @unique @map("replacement_order_id") @db.Uuid
+  replacementOrder   Order? @relation("ReplacementOrder", fields: [replacementOrderId], references: [id], onDelete: Restrict)
+  status             String @default("PENDING")
+  mode               String
+  reason             String
+  lines              Json
+  replacementLines   Json @map("replacement_lines")
+  returnValueVnd     Int @map("return_value_vnd")
+  replacementValueVnd Int @map("replacement_value_vnd")
+  createdById        String @map("created_by_id") @db.Uuid
+  decidedById        String? @map("decided_by_id") @db.Uuid
+  decisionReason     String? @map("decision_reason")
+  decidedAt          DateTime? @map("decided_at") @db.Timestamptz(3)
+  completedAt        DateTime? @map("completed_at") @db.Timestamptz(3)
+  completedById      String? @map("completed_by_id") @db.Uuid
+  createdBy User @relation("ReturnRequester", fields:[createdById],references:[id],onDelete:Restrict,onUpdate:Cascade)
+  decidedBy User? @relation("ReturnDecider", fields:[decidedById],references:[id],onDelete:Restrict,onUpdate:Cascade)
+  completedBy User? @relation("ReturnSettler", fields:[completedById],references:[id],onDelete:Restrict,onUpdate:Cascade)
+  refundIds          String[] @default([]) @map("refund_ids") @db.Uuid
+  lockVersion        Int @default(0) @map("lock_version")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([orderId, status])
+  @@map("sales_returns")
 }
