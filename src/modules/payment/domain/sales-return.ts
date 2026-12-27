@@ -41,15 +41,20 @@ export const complete = z.strictObject({
     .max(100)
     .default([]),
 });
-export const returnList = z.strictObject({
-  code: z.templateLiteral(["RT-", z.uuid()]).optional(),
-  orderCode: z.string().trim().min(1).max(100).optional(),
-  branchId: z.uuid().optional(),
-  orderId: z.uuid().optional(),
-  id: z.uuid().optional(),
-  status: z.enum(["PENDING", "APPROVED", "REJECTED", "COMPLETED"]).optional(),
-  from: z.iso.datetime().optional(),
-  to: z.iso.datetime().optional(),
-  page: z.coerce.number().int().positive().default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(20),
-});
+export const returnList = z
+  .strictObject({
+    code: z.templateLiteral(["RT-", z.uuid()]).optional(),
+    orderCode: z.string().trim().min(1).max(100).optional(),
+    branchId: z.uuid().optional(),
+    orderId: z.uuid().optional(),
+    id: z.uuid().optional(),
+    status: z.enum(["PENDING", "APPROVED", "REJECTED", "COMPLETED"]).optional(),
+    from: z.iso.datetime().optional(),
+    to: z.iso.datetime().optional(),
+    page: z.coerce.number().int().positive().default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .refine(
+    (value) => !value.from || !value.to || Date.parse(value.from) <= Date.parse(value.to),
+    "from must not be after to.",
+  );

@@ -215,6 +215,8 @@ Runtime effects:
 
 ## Deployment and verification
 
+Update 27/12/2026: Sales settings also expose `manualDiscount: { enabled, maxPercent, maxAmountVnd }`, disabled by default. Enabling requires both positive limits; applying a discount additionally requires `orders.manualDiscount` in the order branch. ADMIN/BRANCH_MANAGER have that permission by default, while a cashier needs an explicit permission-matrix grant. Older Sales forms that omit the new field preserve its saved policy. See [the FE operations handoff](../order/10-fe-operations-handoff.md) for quote, checkout, invoice/report/refund behavior and examples.
+
 Migration: `202612220002_staff_operations`. It adds profile fields, roster/change
 tables, persistent notifications, versioned settings and nullable loyalty expiry,
 plus foreign keys, state/time checks and the one-pending-request unique index.

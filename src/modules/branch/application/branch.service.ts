@@ -113,19 +113,47 @@ export function createBranchService(deps: {
         return repo.createTerminal(input);
       });
     },
-    async updateTerminal(context: AuthContext, id: string, isActive: boolean) {
+    async updateTerminal(
+      context: AuthContext,
+      id: string,
+      input: { isActive: boolean; lockVersion: number; reason: string },
+    ) {
       const principal = await identity.me(context);
+      if (principal.kind !== "STAFF") throw forbidden();
       return unitOfWork.run(async (repo) => {
         const terminal = await repo.findTerminal(id);
         if (!terminal) throw notFound();
         assertBranchPermission(principal, "terminals.create", terminal.branchId);
-        if (!isActive && (await repo.findActiveShift(id)))
+        if (terminal.archivedAt)
+          throw new AppError(
+            409,
+            "BR_TERMINAL_ARCHIVED",
+            "Archived terminals cannot be reactivated.",
+          );
+        if (terminal.lockVersion !== input.lockVersion)
+          throw new AppError(409, "BR_VERSION_CONFLICT", "Reload the terminal before updating it.");
+        if (input.isActive) await activeBranch(repo, terminal.branchId);
+        if (!input.isActive && (await repo.findActiveShift(id)))
           throw new AppError(
             409,
             "BR_OPEN_SHIFT_EXISTS",
             "Close the shift before deactivating the terminal.",
           );
-        return repo.updateTerminal(id, isActive);
+        if (!input.isActive) {
+          const blockers = await repo.terminalBlockers(id);
+          if (blockers.draftCount || blockers.pendingPaymentCount || blockers.unpaidOrderCount)
+            throw new AppError(
+              409,
+              "BR_TERMINAL_BUSY",
+              "Resolve held carts, unpaid orders and pending payments before deactivating the terminal.",
+              blockers,
+            );
+        }
+        const updated = await repo.updateTerminal(id, input);
+        if (!updated)
+          throw new AppError(409, "BR_VERSION_CONFLICT", "Reload the terminal before updating it.");
+        await repo.auditTerminal(terminal, updated, principal.user.id, input.reason);
+        return updated;
       });
     },
     async listShifts(
@@ -222,6 +250,7 @@ export function createBranchService(deps: {
           requesterName: principal.user.fullName,
           requestedAt: now.toISOString(),
           reviewerName: reviewer.fullName,
+          reviewerEmployeeCode: reviewer.employeeCode,
           confirmedAt: null,
         };
         const updated = await repo.saveHandover(id, handover);
@@ -331,6 +360,7 @@ export function createBranchService(deps: {
           requesterId: handover.requesterId,
           reviewerId: principal.user.id,
           reviewerName: principal.user.fullName,
+          reviewerEmployeeCode: principal.user.employeeCode,
           rejectedAt: clock().toISOString(),
           reason: input.reason,
         };

@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer } from "node:net";
 import path from "node:path";
+import { rm } from "node:fs/promises";
 import EmbeddedPostgres from "embedded-postgres";
 
 const execute = promisify(execFile);
@@ -39,6 +40,22 @@ const postgres = new EmbeddedPostgres({
   onError: () => undefined,
 });
 let started = false;
+async function stopTestDatabase() {
+  try {
+    await postgres.stop();
+  } catch (error) {
+    // The library has stopped its child before deleting the cluster. Windows may
+    // retain a file handle briefly after exit; retry only that temporary cleanup.
+    if (
+      !error ||
+      typeof error !== "object" ||
+      !("code" in error) ||
+      !["EBUSY", "EPERM", "ENOTEMPTY"].includes(String(error.code))
+    )
+      throw error;
+    await rm(databaseDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
+}
 try {
   await postgres.initialise();
   await postgres.start();
@@ -174,5 +191,5 @@ try {
   );
   process.exitCode = 1;
 } finally {
-  if (started) await postgres.stop();
+  if (started) await stopTestDatabase();
 }

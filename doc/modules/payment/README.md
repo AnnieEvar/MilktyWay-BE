@@ -127,4 +127,6 @@ Integration dùng PostgreSQL tạm, áp dụng toàn bộ migration và chạy v
 
 ## Customer return integration
 
+Luồng đổi/trả theo dòng đã có 6 API công khai cho FE, gồm báo lượng được trả, tạo/tra cứu/duyệt/hoàn tất phiếu. Xem [hợp đồng và ví dụ](../order/10-fe-operations-handoff.md). `POST /returns` bắt buộc UUID `Idempotency-Key`; lịch sử, người xử lý và các liên kết hoàn tiền/đơn thay thế được trả trong chi tiết phiếu. Thu ngân chỉ được phân công chi nhánh có thể thu/đối soát tại quầy hiện hành khi có đúng quyền; ca chờ bàn giao không nhận thu/hoàn tiền mặt hay đơn POS mới, và mở lại bình thường sau khi bị trả phiếu.
+
 Call `paymentService.settleCustomerReturn` after the Order module approves a return. Pass the payment ID, immutable return ID, integer refund amount, reason, cash shift when applicable, and approved stock rows. Each stock row gives the original issued lot ID and a decimal quantity. For a stock-only return, call `recordCustomerReturnStock` with the order ID and the same return and stock identifiers. Use the same stock rows on retry or across payments for a single return. The refund and stock posting are atomic for a single payment. The stock posting is recorded once per return, and cumulative restock is limited to stock issued to the order.

@@ -58,7 +58,7 @@ const item = z.object({
   unitPriceVnd: vnd,
   lineTotalVnd: vnd,
   discountVnd: vnd.describe(
-    "Share of the member discount and of the promotion codes allocated to this line (BR-07, BR-P14).",
+    "Share of member, promotion and manual discounts allocated to this line (integer VND).",
   ),
 });
 
@@ -84,6 +84,8 @@ const common = {
   subtotalVnd: vnd,
   memberDiscountVnd: vnd,
   promotionDiscountVnd: vnd.describe("Sum of the applied promotion codes (module PM)."),
+  manualDiscountVnd: vnd,
+  manualDiscountReason: z.string().nullable(),
   promotions: z.array(
     z.object({
       code: z.string(),
@@ -292,7 +294,7 @@ const invoice = z.object({
     tier: tier.nullable(),
   }),
   subtotalVnd: vnd,
-  discountVnd: vnd.describe("Member + promotion discounts, as at issue."),
+  discountVnd: vnd.describe("Member + promotion + manual discounts, as at issue."),
   shippingFeeVnd: vnd,
   totalVnd: vnd,
   refundedVnd: vnd.describe("Live: refunds of the order's payments (PA)."),
@@ -394,6 +396,8 @@ const orderQuote: ApiSchema = (() => {
         .boolean()
         .describe("A member's tier discount was switched off by an applied promotion code."),
       promotionDiscountVnd: vnd,
+      manualDiscountVnd: vnd,
+      manualDiscountReason: z.string().nullable(),
       promotions: z
         .array(
           z.object({
@@ -479,6 +483,7 @@ export const orderOpenApi = {
           "Prices the lines with the catalog, then applies the member discount (BRONZE −2.000, SILVER −5.000, GOLD −5%, VIP −10%) and, for ONLINE, the delivery fee (15.000, free from 150.000). VAT included.",
           "promotionCodes (≤ 5, module PM) are checked and applied after the member discount; each code comes back in promotions[] as APPLIED, NOT_SELECTED (not stackable) or REJECTED with a reason. Rejected codes never fail the quote, but S1/C1 answer 422 PM_PROMOTION_REJECTED.",
           "A logged-in customer gets their own tier on ONLINE quotes. customerPhone (member lookup at the counter) is for POS staff only: 403 otherwise.",
+          "M01 manualDiscount = { amountVnd, reason } is staff-only for COUNTER/TAKEAWAY and needs orders.manualDiscount in the branch. Sales settings must enable it and set both limits. It is allocated after member/promotion discounts, excludes shipping, and is revalidated when the POS sale is committed.",
           "Problems are reported per line (isValid=false). Rate limited (120/min/IP).",
         ].join("\n\n"),
       }),
@@ -565,8 +570,9 @@ export const orderOpenApi = {
         status: 201,
         response: data("Order"),
         description: [
-          "orders.pos at the terminal the staff member is assigned to (409 OR_TERMINAL_MISMATCH), which must have an open shift (409 OR_SHIFT_NOT_OPEN). Send expectedShiftId from terminal status for a 409 OR_SHIFT_CHANGED if the shift was replaced, closed or submitted for handover. By default the order starts CONFIRMED and PAID. With payment.defer=true it starts AWAITING_PAYMENT/UNPAID; use PA to create and confirm a payment session before kitchen preparation.",
+          "orders.pos at an assigned terminal, or the current terminal of an assigned branch (409 OR_TERMINAL_MISMATCH otherwise). Send expectedShiftId from terminal status: a replaced, closed or pending-handover shift returns 409 OR_SHIFT_NOT_OPEN. Same-actor/body/key replay returns the original order even after a shift change. By default the order starts CONFIRMED and PAID. With payment.defer=true it starts AWAITING_PAYMENT/UNPAID; use PA to create and confirm a payment session before kitchen preparation.",
           "CASH needs tenderedVnd ≥ total (422 OR_PAYMENT_INSUFFICIENT); changeVnd is returned. Same idempotency rules as C1.",
+          "manualDiscount = { amountVnd, reason } additionally needs orders.manualDiscount and an enabled Sales policy. The server rechecks both percentage/fixed caps inside the sale transaction, allocates the discount to lines, snapshots the reason and writes an audit entry. It is disabled by default.",
           "M01: draft = { id, lockVersion } sells a held cart: in the same transaction the cart becomes CONVERTED and points to the order. Only whoever holds the claim (POS-05), or the holder of a cart nobody resumed, may sell it (409 OR_DRAFT_CLAIMED, OR_DRAFT_CLOSED, OR_VERSION_CONFLICT; no order is created then). The lines of this body are what is sold. A retry with the same Idempotency-Key returns the same order.",
         ].join("\n\n"),
       }),

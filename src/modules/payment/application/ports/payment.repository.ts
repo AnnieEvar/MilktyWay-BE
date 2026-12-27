@@ -64,6 +64,11 @@ export interface PaymentRepository {
 }
 export interface SalesReturnRecord {
   id: string;
+  idempotencyKey: string | null;
+  requestHash: string | null;
+  createdBy?: { id: string; fullName: string; employeeCode: string };
+  decidedBy?: { id: string; fullName: string; employeeCode: string } | null;
+  completedBy?: { id: string; fullName: string; employeeCode: string } | null;
   orderId: string;
   mode: string;
   reason: string;
@@ -88,6 +93,8 @@ type NewReturn = Pick<
   SalesReturnRecord,
   "orderId" | "mode" | "reason" | "returnValueVnd" | "replacementValueVnd" | "createdById"
 > & {
+  idempotencyKey: string;
+  requestHash: string;
   lines: { orderItemId: string; quantity: number; disposition: string; amountVnd: number }[];
   replacementLines: {
     variantId: string;
@@ -106,6 +113,25 @@ export interface ReturnFilter {
   to?: string | undefined;
 }
 export interface ReturnRepository {
+  byKey(key: string): Promise<SalesReturnRecord | null>;
+  audit(input: {
+    actorId: string;
+    targetId: string;
+    branchId: string;
+    action: string;
+    reason: string;
+    details: Record<string, unknown>;
+  }): Promise<void>;
+  history(id: string): Promise<
+    {
+      id: string;
+      action: string;
+      reason: string;
+      actorId: string;
+      createdAt: Date;
+      details: unknown;
+    }[]
+  >;
   active(orderId: string, excludeId?: string): Promise<SalesReturnRecord[]>;
   find(id: string): Promise<SalesReturnRecord | null>;
   create(data: NewReturn): Promise<SalesReturnRecord>;

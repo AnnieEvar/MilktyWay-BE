@@ -285,7 +285,13 @@ describe("OR-3 stock issue on completion", () => {
       reason: "Item returned",
       lines: [{ orderItemId: order.items[0]?.id, quantity: 2, disposition: "DISCARD" }],
     };
-    const create = () => request(app).post(api("/returns")).set(mgr).send(payload).expect(201);
+    const create = () =>
+      request(app)
+        .post(api("/returns"))
+        .set(mgr)
+        .set("Idempotency-Key", randomUUID())
+        .send(payload)
+        .expect(201);
     const [a, b] = await Promise.all([create(), create()]);
     const approve = (id: string) =>
       request(app)
@@ -330,6 +336,7 @@ describe("OR-3 stock issue on completion", () => {
     const created = await request(app)
       .post(api("/returns"))
       .set(mgr)
+      .set("Idempotency-Key", randomUUID())
       .send({
         orderId,
         mode: "EXCHANGE",
@@ -367,5 +374,79 @@ describe("OR-3 stock issue on completion", () => {
       totalVnd: created.body.data.replacementValueVnd,
     });
     expect(first.body.data.refundIds).toHaveLength(1);
+  });
+
+  it("requires inspected stock on RESTOCK and posts one refund/movement when completion is retried", async () => {
+    const orderId = await deliveringOrder("O6", 1);
+    const order = await db.order.update({
+      where: { id: orderId },
+      data: { paymentMethod: "CARD" },
+      include: { items: true },
+    });
+    await db.payment.create({
+      data: {
+        orderId,
+        method: "CARD",
+        status: "SUCCEEDED",
+        amountVnd: order.totalVnd,
+        completedAt: new Date(),
+      },
+    });
+    await complete(orderId);
+    const issued = await db.inventoryMovement.findFirstOrThrow({
+      where: { referenceId: orderId, kind: "USE", lot: { inventoryItem: { kind: "RAW" } } },
+    });
+    const before = await db.inventoryLot.findUniqueOrThrow({ where: { id: issued.lotId } });
+    const created = (
+      await request(app)
+        .post(api("/returns"))
+        .set(mgr)
+        .set("Idempotency-Key", randomUUID())
+        .send({
+          orderId,
+          mode: "REFUND",
+          reason: "Inspected return",
+          lines: [{ orderItemId: order.items[0]?.id, quantity: 1, disposition: "RESTOCK" }],
+        })
+        .expect(201)
+    ).body.data;
+    const path = api(`/returns/${created.id}`);
+    await request(app)
+      .post(path + "/decision")
+      .set(mgr)
+      .send({ decision: "APPROVE", lockVersion: 0, reason: "Inspected original lots" })
+      .expect(200);
+    await request(app)
+      .post(path + "/complete")
+      .set(mgr)
+      .send({ lockVersion: 1 })
+      .expect(422);
+    await request(app)
+      .post(path + "/complete")
+      .set(mgr)
+      .send({ lockVersion: 1, stockItems: [{ lotId: issued.lotId, quantity: "999999999" }] })
+      .expect(422);
+    expect(await db.refund.count({ where: { returnReferenceId: created.id } })).toBe(0);
+    expect((await db.salesReturn.findUniqueOrThrow({ where: { id: created.id } })).status).toBe(
+      "APPROVED",
+    );
+    const finish = () =>
+      request(app)
+        .post(path + "/complete")
+        .set(mgr)
+        .send({ lockVersion: 1, stockItems: [{ lotId: issued.lotId, quantity: "0.001" }] })
+        .expect(200);
+    await Promise.all([finish(), finish()]);
+    const after = await db.inventoryLot.findUniqueOrThrow({ where: { id: issued.lotId } });
+    expect(after.quantity.minus(before.quantity).toFixed(3)).toBe("0.001");
+    expect(await db.refund.count({ where: { returnReferenceId: created.id } })).toBe(1);
+    expect(
+      await db.inventoryMovement.count({
+        where: { referenceId: created.id, kind: "CUSTOMER_RETURN" },
+      }),
+    ).toBe(1);
+    const detail = (await request(app).get(path).set(mgr).expect(200)).body.data;
+    expect(detail.stockMovements).toHaveLength(1);
+    expect(detail.stockMovements[0].quantity).toBe("0.001");
   });
 });

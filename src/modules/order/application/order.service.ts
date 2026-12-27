@@ -32,6 +32,7 @@ import {
   type SalesChannel,
 } from "../domain/order.js";
 import { pointsEarned } from "../domain/totals.js";
+import type { ManualDiscountInput } from "../domain/manual-discount.js";
 import { loyaltyExpiresAt } from "../../auth-users/index.js";
 import {
   assertOrderInScope,
@@ -80,6 +81,7 @@ const branchNotFound = () =>
   );
 
 export interface QuoteInput {
+  manualDiscount?: ManualDiscountInput | undefined;
   branchId: string;
   channel: SalesChannel;
   lines: OrderLineInput[];
@@ -87,6 +89,7 @@ export interface QuoteInput {
   promotionCodes?: string[] | undefined;
 }
 export interface PosOrderInput {
+  manualDiscount?: ManualDiscountInput | undefined;
   expectedShiftId?: string | undefined;
   /** M01: the held cart this sale comes from (POS-05). */
   draft?: { id: string; lockVersion: number } | undefined;
@@ -487,6 +490,10 @@ export function createOrderService(deps: OrderDeps) {
       const principal = context ? await deps.identity.me(context) : null;
       // B01: an order-lookup session never prices or orders under the looked-up identity.
       if (principal?.kind === "CUSTOMER_LOOKUP") throw forbidden();
+      if (input.manualDiscount) {
+        if (principal?.kind !== "STAFF" || input.channel === "ONLINE") throw forbidden();
+        assertBranchPermission(principal, "orders.manualDiscount", input.branchId);
+      }
       const now = clock();
       await activeBranch(repository, input.branchId);
       let member = null;
@@ -511,6 +518,7 @@ export function createOrderService(deps: OrderDeps) {
           at: now,
           shipping: settings.shipping,
           promotionCodes: input.promotionCodes,
+          manualDiscount: input.manualDiscount,
         }),
       );
     },
@@ -525,17 +533,24 @@ export function createOrderService(deps: OrderDeps) {
           if (!terminal) throw notFound();
           if (!terminal.isActive && input.expectedShiftId) {
             assertBranchPermission(principal, "orders.pos", terminal.branchId);
-            throw orError(409, "OR_SHIFT_CHANGED", "The expected shift is no longer available.");
+            throw orError(409, "OR_SHIFT_NOT_OPEN", "The expected shift is no longer available.");
           }
           if (!terminal.isActive) throw notFound();
           assertBranchPermission(principal, "orders.pos", terminal.branchId);
-          const assigned = principal.user.assignments.find((a) => a.branchId === terminal.branchId);
-          if (assigned?.terminalId && assigned.terminalId !== terminal.id)
+          if (input.manualDiscount)
+            assertBranchPermission(principal, "orders.manualDiscount", terminal.branchId);
+          const assigned = principal.user.assignments.filter(
+            (a) => a.branchId === terminal.branchId,
+          );
+          if (
+            assigned.length &&
+            !assigned.some((a) => !a.terminalId || a.terminalId === terminal.id)
+          )
             throw orError(409, "OR_TERMINAL_MISMATCH", "Bạn được phân công ở quầy khác.");
           const shifts = await repo.openShiftIds(terminal.id);
           const shiftId = shifts.length === 1 ? shifts[0] : undefined;
           if (input.expectedShiftId && input.expectedShiftId !== shiftId)
-            throw orError(409, "OR_SHIFT_CHANGED", "The expected shift is no longer available.");
+            throw orError(409, "OR_SHIFT_NOT_OPEN", "The expected shift is no longer available.");
           if (!shiftId)
             throw orError(
               409,
@@ -557,6 +572,7 @@ export function createOrderService(deps: OrderDeps) {
             at: now,
             shipping: settings.shipping,
             promotionCodes: input.promotionCodes,
+            manualDiscount: input.manualDiscount,
           });
           assertOrderable(quote, input.expectedTotalVnd);
           const total = quote.totals.totalVnd;
@@ -586,6 +602,8 @@ export function createOrderService(deps: OrderDeps) {
             subtotalVnd: quote.totals.subtotalVnd,
             memberDiscountVnd: quote.totals.memberDiscountVnd,
             promotionDiscountVnd: quote.totals.promotionDiscountVnd,
+            manualDiscountVnd: quote.totals.manualDiscountVnd,
+            manualDiscountReason: quote.manualDiscountReason,
             shippingFeeVnd: quote.totals.shippingFeeVnd,
             totalVnd: total,
             terminalId: terminal.id,
@@ -616,13 +634,25 @@ export function createOrderService(deps: OrderDeps) {
             promotions: redemptionDrafts(quote.promotion),
           });
           // M01: a held cart becomes this order in the same transaction, exactly once.
+          if (input.manualDiscount)
+            await repo.audit({
+              actorId: principal.user.id,
+              targetId: orderId,
+              action: "ORDER_MANUAL_DISCOUNT_APPLIED",
+              branchId: branch.id,
+              targetType: "ORDER",
+              reason: input.manualDiscount.reason,
+              details: { amountVnd: quote.totals.manualDiscountVnd, branchId: branch.id },
+            });
           if (input.draft)
             await convertDraft(repo, principal, input.draft, branch.id, orderId, now);
           return orderId;
         }),
       );
+      const saved = await load(repository, result.orderId);
+      assertOrderInScope(principal, saved.branchId);
       return {
-        order: staffOrderView(await load(repository, result.orderId)),
+        order: staffOrderView(saved),
         created: result.created,
       };
     },

@@ -8,7 +8,6 @@ import {
   settingsSchemas,
   notificationSettings,
   type SettingsGroup,
-  type SettingsValue,
   type RosterQuery,
   type ChangeQuery,
   type NoticeQuery,
@@ -492,13 +491,25 @@ export function createOperationsService(deps: {
       context: AuthContext,
       group: SettingsGroup,
       version: number | null,
-      value: SettingsValue,
+      value: unknown,
       reason: string,
     ) {
       const actor = await staff(context);
       if (actor.role !== "ADMIN") throw forbidden();
-      const parsed = settingsSchemas[group].parse(value);
       return uow.run(async (repo) => {
+        // Older FE settings forms do not send the new policy; keep its current value.
+        const incoming =
+          group === "sales" &&
+          value !== null &&
+          typeof value === "object" &&
+          !("manualDiscount" in value)
+            ? {
+                ...value,
+                manualDiscount: settingsSchemas.sales.parse((await repo.settings("sales")).value)
+                  .manualDiscount,
+              }
+            : value;
+        const parsed = settingsSchemas[group].parse(incoming);
         const result = await repo.saveSettings(group, version, parsed, actor.id);
         await repo.audit(actor.id, actor.id, "SO_SETTINGS_UPDATED", reason, {
           group,

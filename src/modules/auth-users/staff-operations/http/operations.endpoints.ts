@@ -3,7 +3,12 @@ import type { Request } from "express";
 import type { AuthContext } from "../../../../shared/application/auth-context.js";
 import { dataResponse, jsonSchema, operation } from "../../../../shared/http/openapi.js";
 import type { OperationsService } from "../application/operations.service.js";
-import { settingsGroups, settingsSchemas } from "../domain/operations.js";
+import {
+  settingsGroups,
+  settingsSchemas,
+  salesSettings,
+  manualDiscountPolicy,
+} from "../domain/operations.js";
 import * as s from "./operations.schemas.js";
 
 interface Endpoint {
@@ -197,7 +202,10 @@ export const operationsEndpoints: Endpoint[] = [
     const body = z
       .object({
         lockVersion: s.version.nullable(),
-        value: settingsSchemas[group],
+        value:
+          group === "sales"
+            ? salesSettings.extend({ manualDiscount: manualDiscountPolicy.optional() })
+            : settingsSchemas[group],
         reason: s.reason,
       })
       .strict();

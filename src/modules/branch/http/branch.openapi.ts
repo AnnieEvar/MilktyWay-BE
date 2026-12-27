@@ -14,7 +14,11 @@ const zone = z.object({
 const branch = schemas.createBranchSchema
   .extend({ id: uuid, deliveryZones: z.array(zone) })
   .required();
-const terminal = schemas.createTerminalSchema.extend({ id: uuid, isActive: z.boolean() });
+const terminal = schemas.createTerminalSchema.extend({
+  id: uuid,
+  isActive: z.boolean(),
+  lockVersion: z.int().nonnegative(),
+});
 const shift = z.object({
   id: uuid,
   terminalId: uuid,
@@ -30,6 +34,7 @@ const shift = z.object({
       requestedAt: z.iso.datetime(),
       reviewerId: uuid,
       reviewerName: z.string(),
+      reviewerEmployeeCode: z.string().nullable(),
       confirmedAt: z.iso.datetime().nullable(),
       expectedCashVnd: z.number().int(),
       cashReceivedVnd: z.number().int(),
@@ -45,6 +50,7 @@ const shift = z.object({
       requesterId: uuid,
       reviewerId: uuid,
       reviewerName: z.string(),
+      reviewerEmployeeCode: z.string().nullable(),
       rejectedAt: z.iso.datetime(),
       reason: z.string(),
     })
@@ -132,6 +138,8 @@ export const branchOpenApi = {
         browser: true,
         body: schemas.updateTerminalSchema,
         response: dataResponse(schemaRef("PosTerminal")),
+        description:
+          "Requires terminals.create in the branch. Supply the current lockVersion and a reason. Deactivation refuses open/pending-handover shifts, held/claimed carts, unpaid orders and pending payments. Reactivation uses the same current terminal and requires an active branch. Archived terminals cannot be reactivated. 409 BR_VERSION_CONFLICT for a stale version; all successful changes are audited.",
       }),
     },
     "/api/v1/cash-shifts": {
@@ -174,13 +182,7 @@ export const branchOpenApi = {
               expectedCashVnd: z.number().int(),
               cashReceivedVnd: z.number().int(),
               cashRefundedVnd: z.number().int(),
-              lastRejection: z
-                .object({
-                  reason: z.string().nullable(),
-                  actorId: z.uuid().nullable(),
-                  createdAt: z.iso.datetime(),
-                })
-                .nullable(),
+              lastRejection: shift.shape.lastRejection,
               eligibleReviewers: z.array(
                 z.object({ id: z.uuid(), fullName: z.string(), employeeCode: z.string() }),
               ),

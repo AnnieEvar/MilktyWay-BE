@@ -19,9 +19,23 @@ export interface BranchRepository {
   listTerminals(
     input: PageInput & { branchId: string; terminalIds: string[] | null },
   ): Promise<Page<PosTerminal>>;
-  findTerminal(id: string): Promise<(PosTerminal & { branchIsActive: boolean }) | null>;
+  findTerminal(
+    id: string,
+  ): Promise<(PosTerminal & { branchIsActive: boolean; archivedAt: Date | null }) | null>;
   createTerminal(input: { branchId: string; code: string }): Promise<PosTerminal>;
-  updateTerminal(id: string, isActive: boolean): Promise<PosTerminal>;
+  updateTerminal(
+    id: string,
+    input: { isActive: boolean; lockVersion: number },
+  ): Promise<PosTerminal | null>;
+  terminalBlockers(
+    id: string,
+  ): Promise<{ draftCount: number; pendingPaymentCount: number; unpaidOrderCount: number }>;
+  auditTerminal(
+    before: PosTerminal,
+    after: PosTerminal,
+    actorId: string,
+    reason: string,
+  ): Promise<void>;
   eligibleReviewers(
     branchId: string,
     excludeId: string,

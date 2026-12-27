@@ -31,38 +31,38 @@ enum SessionKind {
 }
 
 model User {
-  requestedReturns SalesReturn[] @relation("ReturnRequester")
-  decidedReturns SalesReturn[] @relation("ReturnDecider")
-  settledReturns SalesReturn[] @relation("ReturnSettler")
-  approvedRefunds     Refund[]
-  id                  String              @id @default(uuid()) @map("user_id") @db.Uuid
-  employeeCode        String              @unique @map("employee_code")
-  email               String              @unique
-  fullName            String              @map("full_name")
-  phone               String?             @db.VarChar(10)
-  address             String              @default("")
-  reassignmentBranchId String?            @map("reassignment_branch_id") @db.Uuid
-  profileVersion      Int                 @default(0) @map("profile_version")
-  passwordHash        String              @map("password_hash")
-  role                StaffRole
-  status              AccountStatus       @default(ACTIVE)
-  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
-  assignments         StaffAssignment[]
-  passwordReset       StaffPasswordReset?
-  avatarFileId        String?            @map("avatar_file_id") @db.Uuid
-  avatarFile          SharedFile?        @relation(fields: [avatarFileId], references: [id], onDelete: Restrict)
-  sessions            AuthSession[]
-  openedCashShifts    CashShift[]         @relation("CashShiftOpener")
-  closedCashShifts    CashShift[]         @relation("CashShiftCloser")
-  workShifts          StaffWorkShift[]
-  shiftRequests       StaffShiftChange[]  @relation("ShiftRequester")
-  replacementRequests StaffShiftChange[]  @relation("ShiftReplacement")
-  notifications       StaffNotification[]
-  issuedInvoices      Invoice[]           @relation("InvoiceIssuer")
-  complaintResponses  OrderComplaint[]    @relation("ComplaintResponder")
-  heldDrafts          PosDraft[]          @relation("DraftHolder")
-  claimedDrafts       PosDraft[]          @relation("DraftClaimer")
+  requestedReturns     SalesReturn[]       @relation("ReturnRequester")
+  decidedReturns       SalesReturn[]       @relation("ReturnDecider")
+  settledReturns       SalesReturn[]       @relation("ReturnSettler")
+  approvedRefunds      Refund[]
+  id                   String              @id @default(uuid()) @map("user_id") @db.Uuid
+  employeeCode         String              @unique @map("employee_code")
+  email                String              @unique
+  fullName             String              @map("full_name")
+  phone                String?             @db.VarChar(10)
+  address              String              @default("")
+  reassignmentBranchId String?             @map("reassignment_branch_id") @db.Uuid
+  profileVersion       Int                 @default(0) @map("profile_version")
+  passwordHash         String              @map("password_hash")
+  role                 StaffRole
+  status               AccountStatus       @default(ACTIVE)
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+  assignments          StaffAssignment[]
+  passwordReset        StaffPasswordReset?
+  avatarFileId         String?             @map("avatar_file_id") @db.Uuid
+  avatarFile           SharedFile?         @relation(fields: [avatarFileId], references: [id], onDelete: Restrict)
+  sessions             AuthSession[]
+  openedCashShifts     CashShift[]         @relation("CashShiftOpener")
+  closedCashShifts     CashShift[]         @relation("CashShiftCloser")
+  workShifts           StaffWorkShift[]
+  shiftRequests        StaffShiftChange[]  @relation("ShiftRequester")
+  replacementRequests  StaffShiftChange[]  @relation("ShiftReplacement")
+  notifications        StaffNotification[]
+  issuedInvoices       Invoice[]           @relation("InvoiceIssuer")
+  complaintResponses   OrderComplaint[]    @relation("ComplaintResponder")
+  heldDrafts           PosDraft[]          @relation("DraftHolder")
+  claimedDrafts        PosDraft[]          @relation("DraftClaimer")
 
   @@map("users")
 }
@@ -130,6 +130,7 @@ model PosTerminal {
   code        String
   branchId    String            @map("branch_id") @db.Uuid
   isActive    Boolean           @default(true) @map("is_active")
+  lockVersion Int               @default(0) @map("lock_version")
   archivedAt  DateTime?         @map("archived_at") @db.Timestamptz(3)
   branch      Branch            @relation(fields: [branchId], references: [id])
   assignments StaffAssignment[]
@@ -276,18 +277,18 @@ model StaffPasswordReset {
 }
 
 model SharedFile {
-  id          String   @id @default(uuid()) @db.Uuid
-  ownerId     String   @map("owner_id") @db.Uuid
-  name        String
-  purpose     String
-  contentType String   @map("content_type")
-  sizeBytes   Int      @map("size_bytes")
-  state       String
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  avatars     User[]
-  receipts    InventoryReceipt[]
+  id           String             @id @default(uuid()) @db.Uuid
+  ownerId      String             @map("owner_id") @db.Uuid
+  name         String
+  purpose      String
+  contentType  String             @map("content_type")
+  sizeBytes    Int                @map("size_bytes")
+  state        String
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  avatars      User[]
+  receipts     InventoryReceipt[]
   certificates InventoryLot[]
-  expenses    Expense[]
+  expenses     Expense[]
 
   @@map("shared_files")
 }
@@ -310,16 +311,16 @@ model RateLimitBucket {
 }
 
 model AuditLog {
-  id        String   @id @default(uuid()) @map("audit_id") @db.Uuid
-  actorId   String   @map("actor_id") @db.Uuid
-  targetId  String   @map("target_id") @db.Uuid
-  action    String
-  reason    String
-  details   Json
-  targetType String? @map("target_type")
-  branchId String? @map("branch_id") @db.Uuid
-  warehouseId String? @map("warehouse_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id          String   @id @default(uuid()) @map("audit_id") @db.Uuid
+  actorId     String   @map("actor_id") @db.Uuid
+  targetId    String   @map("target_id") @db.Uuid
+  action      String
+  reason      String
+  details     Json
+  targetType  String?  @map("target_type")
+  branchId    String?  @map("branch_id") @db.Uuid
+  warehouseId String?  @map("warehouse_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([targetId, createdAt])
   @@index([branchId, createdAt])
@@ -921,19 +922,19 @@ model InventoryLot {
 }
 
 model InventoryReceipt {
-  id              String                  @id @default(uuid()) @db.Uuid
-  code            String                  @unique
-  warehouseId     String                  @map("warehouse_id") @db.Uuid
-  document        String
-  note            String                  @default("")
-  receivedBy      String                  @map("received_by") @db.Uuid
-  attachmentFileId String?                @map("attachment_file_id") @db.Uuid
-  attachmentFile   SharedFile?            @relation(fields: [attachmentFileId], references: [id], onDelete: Restrict)
-  receivedAt      DateTime                @default(now()) @map("received_at") @db.Timestamptz(3)
-  warehouse       Warehouse               @relation(fields: [warehouseId], references: [id])
-  lines           InventoryReceiptLine[]
-  purchaseOrderId String?                 @map("purchase_order_id") @db.Uuid
-  purchaseOrder   InventoryPurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+  id               String                  @id @default(uuid()) @db.Uuid
+  code             String                  @unique
+  warehouseId      String                  @map("warehouse_id") @db.Uuid
+  document         String
+  note             String                  @default("")
+  receivedBy       String                  @map("received_by") @db.Uuid
+  attachmentFileId String?                 @map("attachment_file_id") @db.Uuid
+  attachmentFile   SharedFile?             @relation(fields: [attachmentFileId], references: [id], onDelete: Restrict)
+  receivedAt       DateTime                @default(now()) @map("received_at") @db.Timestamptz(3)
+  warehouse        Warehouse               @relation(fields: [warehouseId], references: [id])
+  lines            InventoryReceiptLine[]
+  purchaseOrderId  String?                 @map("purchase_order_id") @db.Uuid
+  purchaseOrder    InventoryPurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
 
   @@map("inventory_receipts")
 }
@@ -1136,27 +1137,27 @@ model InventoryBatchInput {
 }
 
 model InventoryTransfer {
-  id                String                  @id @default(uuid()) @db.Uuid
-  code              String                  @unique
-  sourceId          String                  @map("source_id") @db.Uuid
-  destinationId     String                  @map("destination_id") @db.Uuid
-  planId            String?                 @map("plan_id") @db.Uuid
-  date              DateTime                @db.Date
-  shift             String
-  senderId          String                  @map("sender_id") @db.Uuid
-  receiverId        String?                 @map("receiver_id") @db.Uuid
-  status            String                  @default("DRAFT")
-  discrepancyResolution String?              @map("discrepancy_resolution")
-  resolvedAt        DateTime?                  @map("resolved_at") @db.Timestamptz(3)
-  resolvedBy        String?                    @map("resolved_by") @db.Uuid
-  discrepancyReason String                  @default("") @map("discrepancy_reason")
-  lockVersion       Int                     @default(0) @map("lock_version")
-  sentAt            DateTime?               @map("sent_at") @db.Timestamptz(3)
-  receivedAt        DateTime?               @map("received_at") @db.Timestamptz(3)
-  source            Warehouse               @relation("TransferSource", fields: [sourceId], references: [id])
-  destination       Warehouse               @relation("TransferDestination", fields: [destinationId], references: [id])
-  plan              InventoryPlan?          @relation(fields: [planId], references: [id])
-  lines             InventoryTransferLine[]
+  id                    String                  @id @default(uuid()) @db.Uuid
+  code                  String                  @unique
+  sourceId              String                  @map("source_id") @db.Uuid
+  destinationId         String                  @map("destination_id") @db.Uuid
+  planId                String?                 @map("plan_id") @db.Uuid
+  date                  DateTime                @db.Date
+  shift                 String
+  senderId              String                  @map("sender_id") @db.Uuid
+  receiverId            String?                 @map("receiver_id") @db.Uuid
+  status                String                  @default("DRAFT")
+  discrepancyResolution String?                 @map("discrepancy_resolution")
+  resolvedAt            DateTime?               @map("resolved_at") @db.Timestamptz(3)
+  resolvedBy            String?                 @map("resolved_by") @db.Uuid
+  discrepancyReason     String                  @default("") @map("discrepancy_reason")
+  lockVersion           Int                     @default(0) @map("lock_version")
+  sentAt                DateTime?               @map("sent_at") @db.Timestamptz(3)
+  receivedAt            DateTime?               @map("received_at") @db.Timestamptz(3)
+  source                Warehouse               @relation("TransferSource", fields: [sourceId], references: [id])
+  destination           Warehouse               @relation("TransferDestination", fields: [destinationId], references: [id])
+  plan                  InventoryPlan?          @relation(fields: [planId], references: [id])
+  lines                 InventoryTransferLine[]
 
   @@index([destinationId, status])
   @@map("inventory_transfers")
@@ -1454,6 +1455,8 @@ model Order {
   subtotalVnd          Int                  @map("subtotal_vnd")
   memberDiscountVnd    Int                  @default(0) @map("member_discount_vnd")
   promotionDiscountVnd Int                  @default(0) @map("promotion_discount_vnd")
+  manualDiscountVnd    Int                  @default(0) @map("manual_discount_vnd")
+  manualDiscountReason String?              @map("manual_discount_reason")
   shippingFeeVnd       Int                  @default(0) @map("shipping_fee_vnd")
   totalVnd             Int                  @map("total_vnd")
   /// Real cost of goods from the lots issued at completion (FR-20); null = estimated in reports.
@@ -1476,8 +1479,8 @@ model Order {
   customer             Customer?            @relation(fields: [customerId], references: [id], onDelete: Restrict)
   terminal             PosTerminal?         @relation(fields: [terminalId], references: [id], onDelete: Restrict)
   shift                CashShift?           @relation(fields: [shiftId], references: [id], onDelete: Restrict)
-  returns              SalesReturn[] @relation("ReturnedOrder")
-  exchangeFor           SalesReturn? @relation("ReplacementOrder")
+  returns              SalesReturn[]        @relation("ReturnedOrder")
+  exchangeFor          SalesReturn?         @relation("ReplacementOrder")
   items                OrderItem[]
   events               OrderStatusEvent[]
   cancelRequests       OrderCancelRequest[]
@@ -1623,22 +1626,22 @@ model CustomerReturnStockPosting {
 }
 
 model Refund {
-  id             String     @id @default(uuid()) @map("refund_id") @db.Uuid
-  paymentId      String     @map("payment_id") @db.Uuid
-  amountVnd      Int        @map("amount_vnd")
-  reason         String
-  approvedById   String     @map("approved_by_id") @db.Uuid
-  returnReferenceId String? @map("return_reference_id") @db.Uuid
-  shiftId        String?    @map("shift_id") @db.Uuid
-  idempotencyKey String     @unique @map("idempotency_key")
-  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  payment        Payment    @relation(fields: [paymentId], references: [id], onDelete: Restrict)
-  approvedBy     User       @relation(fields: [approvedById], references: [id], onDelete: Restrict)
-  shift          CashShift? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  id                String     @id @default(uuid()) @map("refund_id") @db.Uuid
+  paymentId         String     @map("payment_id") @db.Uuid
+  amountVnd         Int        @map("amount_vnd")
+  reason            String
+  approvedById      String     @map("approved_by_id") @db.Uuid
+  returnReferenceId String?    @map("return_reference_id") @db.Uuid
+  shiftId           String?    @map("shift_id") @db.Uuid
+  idempotencyKey    String     @unique @map("idempotency_key")
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  payment           Payment    @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  approvedBy        User       @relation(fields: [approvedById], references: [id], onDelete: Restrict)
+  shift             CashShift? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
 
+  @@unique([paymentId, returnReferenceId])
   @@index([paymentId])
   @@index([shiftId])
-  @@unique([paymentId, returnReferenceId])
   @@map("refunds")
 }
 
@@ -1819,28 +1822,28 @@ enum ExpenseStatus {
 }
 
 model Expense {
-  id             String          @id @default(uuid()) @map("expense_id") @db.Uuid
-  code           String          @unique
-  branchId       String          @map("branch_id") @db.Uuid
-  category       ExpenseCategory
-  amountVnd      BigInt          @map("amount_vnd")
-  expenseDate    DateTime        @map("expense_date") @db.Date
-  description    String
-  attachmentName String?         @map("attachment_name")
-  attachmentFileId String?       @map("attachment_file_id") @db.Uuid
-  attachmentFile SharedFile?     @relation(fields: [attachmentFileId], references: [id], onDelete: Restrict)
-  status         ExpenseStatus   @default(PENDING)
-  createdById    String          @map("created_by") @db.Uuid
-  reviewedById   String?         @map("reviewed_by") @db.Uuid
-  reviewedAt     DateTime?       @map("reviewed_at") @db.Timestamptz(3)
-  reviewNote     String?         @map("review_note")
-  voidedById     String?         @map("voided_by") @db.Uuid
-  voidedAt       DateTime?       @map("voided_at") @db.Timestamptz(3)
-  voidReason     String?         @map("void_reason")
-  lockVersion    Int             @default(0) @map("lock_version")
-  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
-  branch         Branch          @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  id               String          @id @default(uuid()) @map("expense_id") @db.Uuid
+  code             String          @unique
+  branchId         String          @map("branch_id") @db.Uuid
+  category         ExpenseCategory
+  amountVnd        BigInt          @map("amount_vnd")
+  expenseDate      DateTime        @map("expense_date") @db.Date
+  description      String
+  attachmentName   String?         @map("attachment_name")
+  attachmentFileId String?         @map("attachment_file_id") @db.Uuid
+  attachmentFile   SharedFile?     @relation(fields: [attachmentFileId], references: [id], onDelete: Restrict)
+  status           ExpenseStatus   @default(PENDING)
+  createdById      String          @map("created_by") @db.Uuid
+  reviewedById     String?         @map("reviewed_by") @db.Uuid
+  reviewedAt       DateTime?       @map("reviewed_at") @db.Timestamptz(3)
+  reviewNote       String?         @map("review_note")
+  voidedById       String?         @map("voided_by") @db.Uuid
+  voidedAt         DateTime?       @map("voided_at") @db.Timestamptz(3)
+  voidReason       String?         @map("void_reason")
+  lockVersion      Int             @default(0) @map("lock_version")
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  branch           Branch          @relation(fields: [branchId], references: [id], onDelete: Restrict)
 
   @@index([branchId, expenseDate])
   @@index([status, createdAt])
@@ -2022,32 +2025,33 @@ model RecipeSubstitution {
   @@map("recipe_substitutions")
 }
 
-
 model SalesReturn {
-  id                 String @id @default(uuid()) @db.Uuid
-  orderId            String @map("order_id") @db.Uuid
-  order              Order @relation("ReturnedOrder", fields: [orderId], references: [id])
-  replacementOrderId String? @unique @map("replacement_order_id") @db.Uuid
-  replacementOrder   Order? @relation("ReplacementOrder", fields: [replacementOrderId], references: [id], onDelete: Restrict)
-  status             String @default("PENDING")
-  mode               String
-  reason             String
-  lines              Json
-  replacementLines   Json @map("replacement_lines")
-  returnValueVnd     Int @map("return_value_vnd")
-  replacementValueVnd Int @map("replacement_value_vnd")
-  createdById        String @map("created_by_id") @db.Uuid
-  decidedById        String? @map("decided_by_id") @db.Uuid
-  decisionReason     String? @map("decision_reason")
-  decidedAt          DateTime? @map("decided_at") @db.Timestamptz(3)
-  completedAt        DateTime? @map("completed_at") @db.Timestamptz(3)
-  completedById      String? @map("completed_by_id") @db.Uuid
-  createdBy User @relation("ReturnRequester", fields:[createdById],references:[id],onDelete:Restrict,onUpdate:Cascade)
-  decidedBy User? @relation("ReturnDecider", fields:[decidedById],references:[id],onDelete:Restrict,onUpdate:Cascade)
-  completedBy User? @relation("ReturnSettler", fields:[completedById],references:[id],onDelete:Restrict,onUpdate:Cascade)
-  refundIds          String[] @default([]) @map("refund_ids") @db.Uuid
-  lockVersion        Int @default(0) @map("lock_version")
-  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                  String    @id @default(uuid()) @db.Uuid
+  idempotencyKey      String?   @unique @map("idempotency_key") @db.Uuid
+  requestHash         String?   @map("request_hash")
+  orderId             String    @map("order_id") @db.Uuid
+  order               Order     @relation("ReturnedOrder", fields: [orderId], references: [id])
+  replacementOrderId  String?   @unique @map("replacement_order_id") @db.Uuid
+  replacementOrder    Order?    @relation("ReplacementOrder", fields: [replacementOrderId], references: [id], onDelete: Restrict)
+  status              String    @default("PENDING")
+  mode                String
+  reason              String
+  lines               Json
+  replacementLines    Json      @map("replacement_lines")
+  returnValueVnd      Int       @map("return_value_vnd")
+  replacementValueVnd Int       @map("replacement_value_vnd")
+  createdById         String    @map("created_by_id") @db.Uuid
+  decidedById         String?   @map("decided_by_id") @db.Uuid
+  decisionReason      String?   @map("decision_reason")
+  decidedAt           DateTime? @map("decided_at") @db.Timestamptz(3)
+  completedAt         DateTime? @map("completed_at") @db.Timestamptz(3)
+  completedById       String?   @map("completed_by_id") @db.Uuid
+  createdBy           User      @relation("ReturnRequester", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  decidedBy           User?     @relation("ReturnDecider", fields: [decidedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  completedBy         User?     @relation("ReturnSettler", fields: [completedById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  refundIds           String[]  @default([]) @map("refund_ids") @db.Uuid
+  lockVersion         Int       @default(0) @map("lock_version")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([orderId, status])
   @@map("sales_returns")

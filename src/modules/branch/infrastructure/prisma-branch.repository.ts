@@ -4,7 +4,13 @@ import type { BranchRepository, BranchUnitOfWork } from "../application/ports/br
 import type { CashShift, CashShiftHandover, CashShiftRejection } from "../domain/branch.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
-const terminalPublicFields = { id: true, branchId: true, code: true, isActive: true } as const;
+const terminalPublicFields = {
+  id: true,
+  branchId: true,
+  code: true,
+  isActive: true,
+  lockVersion: true,
+} as const;
 const terminalProjection = { branchId: true, code: true } as const;
 const shiftInclude = {
   terminal: { select: terminalProjection },
@@ -20,8 +26,18 @@ function handoverState(json: unknown) {
   const value = (json ?? null) as
     (Partial<CashShiftHandover> & { lastRejection?: CashShiftRejection }) | null;
   return {
-    handover: value?.id ? (value as CashShiftHandover) : null,
-    lastRejection: value?.lastRejection ?? null,
+    handover: value?.id
+      ? {
+          ...(value as CashShiftHandover),
+          reviewerEmployeeCode: value.reviewerEmployeeCode ?? null,
+        }
+      : null,
+    lastRejection: value?.lastRejection
+      ? {
+          ...value.lastRejection,
+          reviewerEmployeeCode: value.lastRejection.reviewerEmployeeCode ?? null,
+        }
+      : null,
   };
 }
 
@@ -102,6 +118,8 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
             branchId: terminal.branchId,
             code: terminal.code,
             isActive: terminal.isActive,
+            lockVersion: terminal.lockVersion,
+            archivedAt: terminal.archivedAt,
             branchIsActive: terminal.branch.isActive,
           }
         : null;
@@ -119,12 +137,49 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
         throw error;
       }
     },
-    updateTerminal: (id, isActive) =>
-      db.posTerminal.update({
-        where: { id, archivedAt: null },
-        data: { isActive },
-        select: terminalPublicFields,
-      }),
+    async updateTerminal(id, input) {
+      const updated = await db.posTerminal.updateMany({
+        where: { id, archivedAt: null, lockVersion: input.lockVersion },
+        data: { isActive: input.isActive, lockVersion: { increment: 1 } },
+      });
+      return updated.count
+        ? db.posTerminal.findUniqueOrThrow({ where: { id }, select: terminalPublicFields })
+        : null;
+    },
+    async terminalBlockers(id) {
+      const draftCount = await db.posDraft.count({
+        where: {
+          status: { in: ["HELD", "CLAIMED"] },
+          OR: [{ terminalId: id }, { claimedTerminalId: id }],
+        },
+      });
+      const pendingPaymentCount = await db.payment.count({
+        where: {
+          status: "PENDING",
+          OR: [{ order: { terminalId: id } }, { shift: { terminalId: id } }],
+        },
+      });
+      const unpaidOrderCount = await db.order.count({
+        where: { terminalId: id, status: "AWAITING_PAYMENT", paymentStatus: "UNPAID" },
+      });
+      return { draftCount, pendingPaymentCount, unpaidOrderCount };
+    },
+    async auditTerminal(before, after, actorId, reason) {
+      await db.auditLog.create({
+        data: {
+          actorId,
+          branchId: before.branchId,
+          targetId: before.id,
+          targetType: "POS_TERMINAL",
+          action: "POS_TERMINAL_AVAILABILITY_CHANGED",
+          reason,
+          details: {
+            before: { isActive: before.isActive, lockVersion: before.lockVersion },
+            after: { isActive: after.isActive, lockVersion: after.lockVersion },
+          },
+        },
+      });
+    },
     async hasOpenShift(branchId) {
       return (await db.cashShift.count({ where: { terminal: { branchId }, closedAt: null } })) > 0;
     },

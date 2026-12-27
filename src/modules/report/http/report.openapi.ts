@@ -19,9 +19,12 @@ const salesTotals = z.object({
   grossSalesVnd: vnd,
   memberDiscountVnd: vnd,
   promotionDiscountVnd: vnd,
+  manualDiscountVnd: vnd,
   discountVnd: vnd,
   discountRatePercent: z.number(),
-  netSalesVnd: vnd.describe("Gross − member − promotion discounts − refunds; shipping excluded."),
+  netSalesVnd: vnd.describe(
+    "Gross − member − promotion − manual discounts − refunds; shipping excluded.",
+  ),
   refundedVnd: vnd.describe(
     "Refunds (module PA) on the completed orders of the group, by the order's business date.",
   ),

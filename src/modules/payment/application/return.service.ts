@@ -13,7 +13,7 @@ import type { OrderRecord } from "../../order/index.js";
 import { scopeBranchIds } from "../../order/application/order.deps.js";
 import { itemsOf } from "../../order/application/order.service.js";
 import { assertOrderable, memberOf, priceOrder } from "../../order/application/order-pricing.js";
-import { orderCode, businessDate } from "../../order/domain/identity.js";
+import { orderCode, businessDate, requestHash } from "../../order/domain/identity.js";
 import type { CustomerReturnStockItems } from "../../inventory/index.js";
 import { assertCashTender, paError } from "../domain/payment.js";
 import * as s from "../domain/sales-return.js";
@@ -278,9 +278,24 @@ export function createReturnService(
         return (await balances(repo, order)).items;
       });
     },
-    async createReturn(context: AuthContext, input: z.infer<typeof s.createReturn>) {
+    async createReturn(
+      context: AuthContext,
+      input: z.infer<typeof s.createReturn>,
+      idempotencyKey: string,
+    ) {
       const staff = await actor(context, "payments.collect");
+      const hash = requestHash(`staff:${staff.user.id}`, input);
       return deps.unitOfWork.run(async (repo) => {
+        const existing = await repo.returns.byKey(idempotencyKey);
+        if (existing) {
+          if (existing.requestHash !== hash)
+            throw paError(
+              "PA_RETURN_IDEMPOTENCY_CONFLICT",
+              "Use a new key for a different return request.",
+            );
+          await source(repo, staff, existing.orderId);
+          return { document: existing, created: false };
+        }
         const order = await source(repo, staff, input.orderId);
         eligible(order);
         const lines = valueLines(await balances(repo, order), input.lines);
@@ -288,7 +303,9 @@ export function createReturnService(
         const replacementValueVnd = replacement
           ? (await replacementQuote(repo, order, replacement, deps.clock())).totals.totalVnd
           : 0;
-        return repo.returns.create({
+        const document = await repo.returns.create({
+          idempotencyKey,
+          requestHash: hash,
           orderId: order.id,
           mode: input.mode,
           reason: input.reason,
@@ -306,6 +323,20 @@ export function createReturnService(
           returnValueVnd: lines.reduce((sum, l) => sum + l.amountVnd, 0),
           replacementValueVnd,
         });
+        await repo.returns.audit({
+          actorId: staff.user.id,
+          targetId: document.id,
+          branchId: order.branchId,
+          action: "SALES_RETURN_CREATED",
+          reason: input.reason,
+          details: {
+            orderId: order.id,
+            status: document.status,
+            lockVersion: document.lockVersion,
+            returnValueVnd: document.returnValueVnd,
+          },
+        });
+        return { document, created: true };
       });
     },
     async listReturns(context: AuthContext, q: z.infer<typeof s.returnList>) {
@@ -323,7 +354,11 @@ export function createReturnService(
       const staff = await actor(context, "orders.read");
       return deps.unitOfWork.run(async (repo) => {
         const { doc } = await load(repo, staff, id);
-        return { ...doc, stockMovements: await repo.returnMovements(id) };
+        return {
+          ...doc,
+          stockMovements: await repo.returnMovements(id),
+          history: await repo.returns.history(id),
+        };
       });
     },
     async decideReturn(context: AuthContext, id: string, input: z.infer<typeof s.decision>) {
@@ -343,12 +378,26 @@ export function createReturnService(
           const current = valueLines(await balances(repo, order), lines);
           if (current.some((line, i) => line.amountVnd !== lines[i]?.amountVnd)) throw conflict();
         }
-        return repo.returns.update(id, input.lockVersion, {
+        const updated = await repo.returns.update(id, input.lockVersion, {
           status: approve ? "APPROVED" : "REJECTED",
           decidedById: staff.user.id,
           decidedAt: deps.clock(),
           decisionReason: input.reason,
         });
+        await repo.returns.audit({
+          actorId: staff.user.id,
+          targetId: id,
+          branchId: order.branchId,
+          action: approve ? "SALES_RETURN_APPROVED" : "SALES_RETURN_REJECTED",
+          reason: input.reason,
+          details: {
+            orderId: order.id,
+            fromStatus: doc.status,
+            status: updated.status,
+            lockVersion: updated.lockVersion,
+          },
+        });
+        return updated;
       });
     },
     async completeReturn(context: AuthContext, id: string, input: Complete) {
@@ -410,13 +459,28 @@ export function createReturnService(
             items: input.stockItems,
             now,
           });
-        return repo.returns.update(id, input.lockVersion, {
+        const updated = await repo.returns.update(id, input.lockVersion, {
           status: "COMPLETED",
           completedById: staff.user.id,
           completedAt: now,
           refundIds,
           replacementOrderId,
         });
+        await repo.returns.audit({
+          actorId: staff.user.id,
+          targetId: id,
+          branchId: order.branchId,
+          action: "SALES_RETURN_COMPLETED",
+          reason: doc.reason,
+          details: {
+            orderId: order.id,
+            status: updated.status,
+            lockVersion: updated.lockVersion,
+            refundIds,
+            replacementOrderId,
+          },
+        });
+        return updated;
       });
     },
   };

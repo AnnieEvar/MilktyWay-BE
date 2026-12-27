@@ -3,6 +3,7 @@ import { AppError, notFound } from "../../../shared/application/errors.js";
 import { createPrismaCatalogRepository } from "../../catalog/infrastructure/prisma-catalog.repository.js";
 import { createPrismaPromotionRepository } from "../../promotion/infrastructure/prisma-promotion.repository.js";
 import { hasPendingHandover } from "../../branch/domain/handover-state.js";
+import { salesSettings } from "../../auth-users/index.js";
 import { createPrismaDraftRepository } from "./prisma-draft.repository.js";
 import { consumeStockForOrder } from "../../inventory/infrastructure/order-consumption.js";
 import { dateOnly } from "../domain/identity.js";
@@ -126,6 +127,10 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
   const promotions = createPrismaPromotionRepository(db);
   return {
     ...createPrismaDraftRepository(db),
+    async manualDiscountPolicy() {
+      const settings = await db.operationSettings.findUnique({ where: { id: "sales" } });
+      return salesSettings.parse(settings?.value ?? {}).manualDiscount;
+    },
     findRulesByCodes: (codes) => promotions.findRulesByCodes(codes),
     activeBranchIds: () => promotions.activeBranchIds(),
     usageFor: (ids, view) => promotions.usageFor(ids, view),
@@ -142,11 +147,20 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
           maxPendingOnline: true,
         },
       }),
-    findTerminal: (terminalId) =>
-      db.posTerminal.findUnique({
+    async findTerminal(terminalId) {
+      const terminal = await db.posTerminal.findUnique({
         where: { id: terminalId },
-        select: { id: true, code: true, branchId: true, isActive: true },
-      }),
+        select: { id: true, code: true, branchId: true, isActive: true, archivedAt: true },
+      });
+      return terminal
+        ? {
+            id: terminal.id,
+            code: terminal.code,
+            branchId: terminal.branchId,
+            isActive: terminal.isActive && terminal.archivedAt === null,
+          }
+        : null;
+    },
     async openShiftIds(terminalId) {
       const shifts = await db.cashShift.findMany({
         where: { terminalId, closedAt: null },
@@ -156,11 +170,13 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
     },
     async openBranchShifts(branchId) {
       const shifts = await db.cashShift.findMany({
-        where: { closedAt: null, terminal: { branchId } },
-        select: { id: true, terminal: { select: { code: true } } },
+        where: { closedAt: null, terminal: { branchId, archivedAt: null, isActive: true } },
+        select: { id: true, handover: true, terminal: { select: { code: true } } },
         orderBy: { openedAt: "asc" },
       });
-      return shifts.map((shift) => ({ id: shift.id, terminalCode: shift.terminal.code }));
+      return shifts
+        .filter((shift) => !hasPendingHandover(shift.handover))
+        .map((shift) => ({ id: shift.id, terminalCode: shift.terminal.code }));
     },
     loadCatalog: (branchId, at) =>
       createPrismaCatalogRepository(db).loadCatalogData({ branchId, at }),
@@ -375,6 +391,7 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
             subtotalVnd: true,
             memberDiscountVnd: true,
             promotionDiscountVnd: true,
+            manualDiscountVnd: true,
             costOfGoodsVnd: true,
           },
         }),
@@ -387,7 +404,10 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       return {
         completedCount: sums._count._all,
         grossVnd: sums._sum.subtotalVnd ?? 0,
-        discountVnd: (sums._sum.memberDiscountVnd ?? 0) + (sums._sum.promotionDiscountVnd ?? 0),
+        discountVnd:
+          (sums._sum.memberDiscountVnd ?? 0) +
+          (sums._sum.promotionDiscountVnd ?? 0) +
+          (sums._sum.manualDiscountVnd ?? 0),
         refundedVnd: refunds._sum.amountVnd ?? 0,
         actualCogsVnd: sums._sum.costOfGoodsVnd ?? 0,
         costedGrossVnd: costed._sum.subtotalVnd ?? 0,

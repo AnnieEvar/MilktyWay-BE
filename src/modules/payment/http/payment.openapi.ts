@@ -66,6 +66,30 @@ export const paymentOpenApi = {
       z.object({
         code: z.string(),
         differenceVnd: z.int(),
+        pendingSteps: z.array(z.enum(["DECISION", "SETTLEMENT"])),
+        createdBy: z
+          .object({ id: uuid, fullName: z.string(), employeeCode: z.string() })
+          .optional(),
+        decidedBy: z
+          .object({ id: uuid, fullName: z.string(), employeeCode: z.string() })
+          .nullable()
+          .optional(),
+        completedBy: z
+          .object({ id: uuid, fullName: z.string(), employeeCode: z.string() })
+          .nullable()
+          .optional(),
+        history: z
+          .array(
+            z.object({
+              id: uuid,
+              action: z.string(),
+              reason: z.string(),
+              actorId: uuid,
+              createdAt: date,
+              details: z.unknown(),
+            }),
+          )
+          .optional(),
         stockMovements: z
           .array(z.object({ id: uuid, lotId: uuid, quantity: z.string() }))
           .optional(),
@@ -150,9 +174,12 @@ export const paymentOpenApi = {
       }),
       post: op("createSalesReturn", "Quote a line-item return or exchange", {
         browser: true,
+        parameters: [key],
         body: returns.createReturn,
         status: 201,
         response: data("SalesReturn"),
+        description:
+          "Requires payments.collect in the order branch and a UUID Idempotency-Key. Repeating the same actor/key/body returns the original return with HTTP 200, even after settlement. Reusing the key for a different actor or body returns 409 PA_RETURN_IDEMPOTENCY_CONFLICT. No financial or stock posting occurs until an approved return is completed.",
       }),
     },
     "/api/v1/returns/{id}": {

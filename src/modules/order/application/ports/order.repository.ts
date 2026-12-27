@@ -1,6 +1,7 @@
 /** Data access needed by the order use cases. Implemented with Prisma in infrastructure/. */
 import type { ApprovedRecipe, CatalogData } from "../../../catalog/domain/catalog.js";
 import type { DraftRepository } from "./draft.repository.js";
+import type { ManualDiscountPolicy } from "../../domain/manual-discount.js";
 import type { RedemptionDraft } from "../../../promotion/application/promotion-pricing.js";
 import type { PromotionPricingRepository } from "../../../promotion/application/ports/promotion.repository.js";
 import type {
@@ -129,6 +130,8 @@ export interface OrderRecord {
   subtotalVnd: number;
   memberDiscountVnd: number;
   promotionDiscountVnd: number;
+  manualDiscountVnd: number;
+  manualDiscountReason: string | null;
   shippingFeeVnd: number;
   totalVnd: number;
   terminalId: string | null;
@@ -173,6 +176,8 @@ export interface NewOrder {
   subtotalVnd: number;
   memberDiscountVnd: number;
   promotionDiscountVnd: number;
+  manualDiscountVnd?: number;
+  manualDiscountReason?: string | null;
   shippingFeeVnd: number;
   totalVnd: number;
   terminalId: string | null;
@@ -285,6 +290,7 @@ export interface OrderConsumptionResult {
 }
 
 export interface OrderRepository extends PromotionPricingRepository, DraftRepository {
+  manualDiscountPolicy(): Promise<ManualDiscountPolicy>;
   findBranch(branchId: string): Promise<BranchRef | null>;
   findTerminal(terminalId: string): Promise<TerminalRef | null>;
   /** Ids of the shifts of a terminal that are still open. */
@@ -384,6 +390,8 @@ export interface OrderRepository extends PromotionPricingRepository, DraftReposi
   /** Ids of online orders still waiting for confirmation after their deadline (BR-16). */
   expiredConfirmations(now: Date, limit: number): Promise<string[]>;
   audit(entry: {
+    branchId?: string;
+    targetType?: string;
     actorId: string;
     targetId: string;
     action: string;

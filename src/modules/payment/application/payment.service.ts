@@ -112,6 +112,8 @@ export function createPaymentService(deps: {
     if (!shift || shift.branchId !== order.branchId) throw notFound();
     assertShiftScope(staff, shift);
     if (shift.handoverPending) throw paError("PA_HANDOVER_PENDING", "Shift handover is pending.");
+    if (!shift.currentTerminal)
+      throw paError("PA_TERMINAL_ARCHIVED", "Choose the branch's current terminal.");
     if (shift.closedAt) throw paError("PA_SHIFT_CLOSED", "Ca thu tiền đã đóng.");
     return shift;
   }

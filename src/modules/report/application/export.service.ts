@@ -91,6 +91,7 @@ const orderRow = (r: OrderExportRow): CsvValue[] => [
   r.totalVnd,
   r.promotionCodes.join(" "),
   r.shift ? `${r.branchCode}-${r.shift.terminalCode} ${vnTime(r.shift.openedAt)}` : "",
+  r.manualDiscountVnd,
 ];
 
 export function createExportService(
@@ -137,6 +138,7 @@ export function createExportService(
               "Tổng",
               "Mã KM",
               "Ca",
+              "Giảm thủ công",
             ])
           );
           for await (const batch of repository.exportOrders(criteria, 1000))
@@ -181,6 +183,7 @@ export function createExportService(
             t.estimatedCogsVnd,
             t.grossProfitVnd,
             t.cancelledCount,
+            t.manualDiscountVnd,
           ];
           return {
             range: filters,
@@ -198,6 +201,7 @@ export function createExportService(
               "Giá vốn ước tính",
               "Lợi nhuận gộp ước tính",
               "Đơn hủy",
+              "Giảm thủ công",
             ],
             rows: [
               ...data.rows.map((r) =>

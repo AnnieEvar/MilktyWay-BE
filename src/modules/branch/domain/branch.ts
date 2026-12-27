@@ -29,6 +29,7 @@ export interface PosTerminal {
   branchId: string;
   code: string;
   isActive: boolean;
+  lockVersion: number;
 }
 
 export interface HandoverCheck {
@@ -43,6 +44,7 @@ export interface CashShiftHandover {
   requestedAt: string;
   reviewerId: string;
   reviewerName: string;
+  reviewerEmployeeCode: string | null;
   confirmedAt: string | null;
   expectedCashVnd: number;
   cashReceivedVnd: number;
@@ -58,6 +60,7 @@ export interface CashShiftRejection {
   requesterId: string;
   reviewerId: string;
   reviewerName: string;
+  reviewerEmployeeCode: string | null;
   rejectedAt: string;
   reason: string;
 }

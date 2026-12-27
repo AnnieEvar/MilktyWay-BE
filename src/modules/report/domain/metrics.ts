@@ -17,6 +17,7 @@ export interface RawSales {
   gross: number;
   memberDiscount: number;
   promotionDiscount: number;
+  manualDiscount: number;
   /** Refunds (PA) on the group's completed orders, attributed to the order's business date. */
   refunded: number;
   /** Σ real cost of goods (OR-3) of the orders that have one. */
@@ -36,6 +37,7 @@ export const ZERO_SALES: RawSales = {
   gross: 0,
   memberDiscount: 0,
   promotionDiscount: 0,
+  manualDiscount: 0,
   refunded: 0,
   actualCogs: 0,
   costedGross: 0,
@@ -73,7 +75,7 @@ export const costOfGoods = (
 ) => actualCogs + estimatedCogs(gross - costedGross, cogsPercent);
 
 export function salesTotals(raw: RawSales, days: number, estimates: Estimates) {
-  const discount = raw.memberDiscount + raw.promotionDiscount;
+  const discount = raw.memberDiscount + raw.promotionDiscount + raw.manualDiscount;
   const net = raw.gross - discount - raw.refunded;
   const cogs = costOfGoods(raw.gross, raw.actualCogs, raw.costedGross, estimates.cogsPercent);
   return {
@@ -85,6 +87,7 @@ export function salesTotals(raw: RawSales, days: number, estimates: Estimates) {
     grossSalesVnd: raw.gross,
     memberDiscountVnd: raw.memberDiscount,
     promotionDiscountVnd: raw.promotionDiscount,
+    manualDiscountVnd: raw.manualDiscount,
     discountVnd: discount,
     discountRatePercent: percentOf(discount, raw.gross),
     netSalesVnd: net,

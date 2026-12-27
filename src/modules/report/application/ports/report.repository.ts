@@ -150,6 +150,7 @@ export interface OrderExportRow {
   subtotalVnd: number;
   memberDiscountVnd: number;
   promotionDiscountVnd: number;
+  manualDiscountVnd: number;
   shippingFeeVnd: number;
   totalVnd: number;
   promotionCodes: string[];

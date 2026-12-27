@@ -12,9 +12,39 @@ import type {
 import { postCustomerReturnStock } from "../../inventory/infrastructure/customer-return-stock.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
+const returnActor = { select: { id: true, fullName: true, employeeCode: true } } as const;
+const returnActors = {
+  createdBy: returnActor,
+  decidedBy: returnActor,
+  completedBy: returnActor,
+} as const;
 
 function returnRepository(db: Database): ReturnRepository {
   return {
+    byKey: (idempotencyKey) =>
+      db.salesReturn.findUnique({ where: { idempotencyKey }, include: returnActors }),
+    async audit(input) {
+      await db.auditLog.create({
+        data: {
+          ...input,
+          targetType: "SALES_RETURN",
+          details: input.details as Prisma.InputJsonValue,
+        },
+      });
+    },
+    history: (id) =>
+      db.auditLog.findMany({
+        where: { targetType: "SALES_RETURN", targetId: id },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          action: true,
+          reason: true,
+          actorId: true,
+          createdAt: true,
+          details: true,
+        },
+      }),
     active: (orderId, excludeId) =>
       db.salesReturn.findMany({
         where: {
@@ -23,12 +53,13 @@ function returnRepository(db: Database): ReturnRepository {
           ...(excludeId ? { id: { not: excludeId } } : {}),
         },
       }),
-    find: (id) => db.salesReturn.findUnique({ where: { id } }),
-    create: (data) => db.salesReturn.create({ data }),
+    find: (id) => db.salesReturn.findUnique({ where: { id }, include: returnActors }),
+    create: (data) => db.salesReturn.create({ data, include: returnActors }),
     update: (id, lockVersion, data) =>
       db.salesReturn.update({
         where: { id, lockVersion },
         data: { ...data, lockVersion: { increment: 1 } },
+        include: returnActors,
       }),
     async list(q, page, pageSize) {
       const where = {
@@ -46,6 +77,7 @@ function returnRepository(db: Database): ReturnRepository {
       };
       const data = await db.salesReturn.findMany({
         where,
+        include: returnActors,
         orderBy: [{ createdAt: "desc" }, { id: "asc" }],
         take: pageSize,
         skip: (page - 1) * pageSize,

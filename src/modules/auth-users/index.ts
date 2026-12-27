@@ -16,5 +16,6 @@ export {
   operationsOpenApi,
   loyaltyExpiresAt,
   type SalesPolicyReader,
+  salesSettings,
 } from "./staff-operations/index.js";
 export type { NotificationDraft } from "./staff-operations/domain/operations.js";

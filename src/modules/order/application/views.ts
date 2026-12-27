@@ -58,6 +58,8 @@ function commonView(order: OrderRecord) {
     subtotalVnd: order.subtotalVnd,
     memberDiscountVnd: order.memberDiscountVnd,
     promotionDiscountVnd: order.promotionDiscountVnd,
+    manualDiscountVnd: order.manualDiscountVnd,
+    manualDiscountReason: order.manualDiscountReason,
     promotions: order.promotions.map((promotion) => ({
       code: promotion.code,
       name: promotion.name,

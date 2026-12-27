@@ -24,6 +24,17 @@ export const generalSettings = z
     billFooter: z.string().trim().max(500).default("Cảm ơn Quý khách!"),
   })
   .strict();
+export const manualDiscountPolicy = z
+  .object({
+    enabled: z.boolean().default(false),
+    maxPercent: z.number().int().min(0).max(100).default(0),
+    maxAmountVnd: z.number().int().min(0).max(1_000_000_000).default(0),
+  })
+  .strict()
+  .refine(
+    (value) => !value.enabled || (value.maxPercent > 0 && value.maxAmountVnd > 0),
+    "Set both discount limits before enabling manual discounts.",
+  );
 export const salesSettings = z
   .object({
     confirmationTimeoutMinutes: z.number().int().min(1).max(120).default(5),
@@ -42,6 +53,11 @@ export const salesSettings = z
       ),
     loyaltySpendPerPointVnd: z.union([z.literal(10000), z.literal(20000)]).default(10000),
     loyaltyRetention: z.enum(["12m", "endyear"]).default("12m"),
+    manualDiscount: manualDiscountPolicy.default({
+      enabled: false,
+      maxPercent: 0,
+      maxAmountVnd: 0,
+    }),
   })
   .strict();
 export const notificationSettings = z

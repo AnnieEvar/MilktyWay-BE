@@ -135,6 +135,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
                  sum(o.subtotal_vnd)::bigint AS gross,
                  sum(o.member_discount_vnd)::bigint AS member_discount,
                  sum(o.promotion_discount_vnd)::bigint AS promotion_discount,
+                 sum(o.manual_discount_vnd)::bigint AS manual_discount,
                  sum(o.shipping_fee_vnd)::bigint AS shipping,
                  sum(o.total_vnd)::bigint AS collected,
                  coalesce(sum(o.cost_of_goods_vnd), 0)::bigint AS actual_cogs,
@@ -174,6 +175,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
             gross: 0,
             memberDiscount: 0,
             promotionDiscount: 0,
+            manualDiscount: 0,
             refunded: 0,
             actualCogs: 0,
             costedGross: 0,
@@ -194,6 +196,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
           gross: num(r.gross),
           memberDiscount: num(r.member_discount),
           promotionDiscount: num(r.promotion_discount),
+          manualDiscount: num(r.manual_discount),
           shipping: num(r.shipping),
           collected: num(r.collected),
           actualCogs: num(r.actual_cogs),
@@ -372,7 +375,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
       const rows = await db.$queryRaw<Record<string, unknown>[]>`
         SELECT o.customer_id::text AS id, c.full_name AS name, c.phone AS phone,
                count(*)::int AS order_count,
-               sum(o.subtotal_vnd - o.member_discount_vnd - o.promotion_discount_vnd)::bigint AS net,
+               sum(o.subtotal_vnd - o.member_discount_vnd - o.promotion_discount_vnd - o.manual_discount_vnd)::bigint AS net,
                max(o.created_at) AS last_at,
                (mode() WITHIN GROUP (ORDER BY o.branch_id))::text AS favorite,
                array_agg(to_char(o.business_date, 'YYYY-MM-DD')) AS dates,
@@ -400,7 +403,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
     async guestSales(filter) {
       const rows = await db.$queryRaw<Record<string, unknown>[]>`
         SELECT count(*)::int AS n,
-               coalesce(sum(o.subtotal_vnd - o.member_discount_vnd - o.promotion_discount_vnd), 0)::bigint AS net
+               coalesce(sum(o.subtotal_vnd - o.member_discount_vnd - o.promotion_discount_vnd - o.manual_discount_vnd), 0)::bigint AS net
         FROM orders o LEFT JOIN customers c ON c.customer_id = o.customer_id
         WHERE ${orderScope(filter, "COMPLETED")} AND c.joined_at IS NULL`;
       return { orderCount: num(rows[0]?.n), netSales: num(rows[0]?.net) };
@@ -434,7 +437,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
         db.$queryRaw<Record<string, unknown>[]>`
           SELECT o.branch_id::text AS branch_id, to_char(o.business_date, 'YYYY-MM') AS month,
                  count(*)::int AS n, sum(o.subtotal_vnd)::bigint AS gross,
-                 sum(o.member_discount_vnd + o.promotion_discount_vnd)::bigint AS discount,
+                 sum(o.member_discount_vnd + o.promotion_discount_vnd + o.manual_discount_vnd)::bigint AS discount,
                  coalesce(sum(o.cost_of_goods_vnd), 0)::bigint AS actual_cogs,
                  sum(CASE WHEN o.cost_of_goods_vnd IS NULL THEN 0 ELSE o.subtotal_vnd END)::bigint
                    AS costed_gross
@@ -640,6 +643,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
             subtotalVnd: true,
             memberDiscountVnd: true,
             promotionDiscountVnd: true,
+            manualDiscountVnd: true,
             shippingFeeVnd: true,
             totalVnd: true,
             branch: { select: { code: true } },
@@ -662,6 +666,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
           subtotalVnd: r.subtotalVnd,
           memberDiscountVnd: r.memberDiscountVnd,
           promotionDiscountVnd: r.promotionDiscountVnd,
+          manualDiscountVnd: r.manualDiscountVnd,
           shippingFeeVnd: r.shippingFeeVnd,
           totalVnd: r.totalVnd,
           promotionCodes: r.promotions.map((p) => p.code),

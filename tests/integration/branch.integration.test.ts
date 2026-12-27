@@ -48,8 +48,11 @@ beforeAll(async () => {
     branchService: container.branchService,
     catalogService: container.catalogService,
     orderService: container.orderService,
-    promotionService: container.promotionService, reportServices: container.reportServices,
-    operationsService: container.operationsService, inventoryService: container.inventoryService, paymentService: container.paymentService,
+    promotionService: container.promotionService,
+    reportServices: container.reportServices,
+    operationsService: container.operationsService,
+    inventoryService: container.inventoryService,
+    paymentService: container.paymentService,
     logger: pino({ enabled: false }),
     ready: async () => {},
   });
@@ -212,11 +215,16 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .expect(403);
     await admin.staffAssignment.deleteMany({ where: { userId: managerId } });
     await admin.staffAssignment.create({ data: { userId: managerId, branchId: otherBranchId } });
-    const create = (code: string) => request(app).post("/api/v1/pos-terminals")
-      .set(manager).send({ branchId: otherBranchId, code });
+    const create = (code: string) =>
+      request(app)
+        .post("/api/v1/pos-terminals")
+        .set(manager)
+        .send({ branchId: otherBranchId, code });
     const concurrent = await Promise.all([create("Q1"), create("Q2")]);
     expect(concurrent.map((result) => result.status).sort()).toEqual([201, 409]);
-    expect(await admin.posTerminal.count({ where: { branchId: otherBranchId, archivedAt: null } })).toBe(1);
+    expect(
+      await admin.posTerminal.count({ where: { branchId: otherBranchId, archivedAt: null } }),
+    ).toBe(1);
     const pos = await login("POS");
     const list = await request(app)
       .get(`/api/v1/pos-terminals?branchId=${branchId}`)
@@ -238,24 +246,58 @@ describe("branch operations through HTTP and PostgreSQL", () => {
   it("toggles availability and returns the handover for recount at the same terminal", async () => {
     const manager = await login("MANAGER");
     const pos = await login("POS");
-    const toggle = (isActive:boolean) => request(app).patch("/api/v1/pos-terminals/"+terminalId).set(manager).send({isActive});
-    await toggle(false).expect(200);
-    await toggle(true).expect(200);
-    const opened = await request(app).post("/api/v1/cash-shifts/open").set(manager).send({terminalId,openingCashVnd:0}).expect(201);
-    const path = "/api/v1/cash-shifts/"+opened.body.data.id;
-    await toggle(false).expect(409);
-    const preview = () => request(app).get(path+"/handover-preview").set(pos).expect(200);
-    expect((await preview()).body.data.eligibleReviewers).toEqual([{id:managerId,employeeCode:"BR-MANAGER",fullName:"MANAGER"}]);
-    const submit = () => request(app).post(path+"/handover/request").set(pos).send({reviewerId:managerId,closingCashVnd:0,note:"Counted"}).expect(200);
+    const toggle = (isActive: boolean, lockVersion: number) =>
+      request(app)
+        .patch("/api/v1/pos-terminals/" + terminalId)
+        .set(manager)
+        .send({ isActive, lockVersion, reason: "Change availability" });
+    await toggle(false, 0).expect(200);
+    await toggle(true, 1).expect(200);
+    const opened = await request(app)
+      .post("/api/v1/cash-shifts/open")
+      .set(manager)
+      .send({ terminalId, openingCashVnd: 0 })
+      .expect(201);
+    const path = "/api/v1/cash-shifts/" + opened.body.data.id;
+    await toggle(false, 2).expect(409);
+    const preview = () =>
+      request(app)
+        .get(path + "/handover-preview")
+        .set(pos)
+        .expect(200);
+    expect((await preview()).body.data.eligibleReviewers).toEqual([
+      { id: managerId, employeeCode: "BR-MANAGER", fullName: "MANAGER" },
+    ]);
+    const submit = () =>
+      request(app)
+        .post(path + "/handover/request")
+        .set(pos)
+        .send({ reviewerId: managerId, closingCashVnd: 0, note: "Counted" })
+        .expect(200);
     const pending = await submit();
     const saleKey = randomUUID();
-    await request(app).post("/api/v1/pos/orders").set(pos).set({"Idempotency-Key":saleKey}).send({
-      terminalId,expectedShiftId:opened.body.data.id,channel:"COUNTER",lines:[{variantId:randomUUID(),quantity:1}],
-      expectedTotalVnd:0,payment:{method:"CARD"}
-    }).expect(409);
-    expect(await admin.order.count({where:{idempotencyKey:saleKey}})).toBe(0);
-    const reject = () => request(app).post(path+"/handover/reject").set(manager).send({handoverId:pending.body.data.handover.id,reason:"Count again"});
-    await reject().expect(200).expect(({body})=>expect(body.data.status).toBe("OPEN"));
+    await request(app)
+      .post("/api/v1/pos/orders")
+      .set(pos)
+      .set({ "Idempotency-Key": saleKey })
+      .send({
+        terminalId,
+        expectedShiftId: opened.body.data.id,
+        channel: "COUNTER",
+        lines: [{ variantId: randomUUID(), quantity: 1 }],
+        expectedTotalVnd: 0,
+        payment: { method: "CARD" },
+      })
+      .expect(409);
+    expect(await admin.order.count({ where: { idempotencyKey: saleKey } })).toBe(0);
+    const reject = () =>
+      request(app)
+        .post(path + "/handover/reject")
+        .set(manager)
+        .send({ handoverId: pending.body.data.handover.id, reason: "Count again" });
+    await reject()
+      .expect(200)
+      .expect(({ body }) => expect(body.data.status).toBe("OPEN"));
     expect((await preview()).body.data.lastRejection.reason).toBe("Count again");
     await submit();
     await reject().expect(409);
@@ -296,7 +338,10 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .expect(200)
       .expect(({ body }) => expect(body.data.status).toBe("HANDOVER_PENDING"));
     // HANDOVER-02: the reviewer sends the count back; the cashier counts again and resends.
-    const rejectBody = { handoverId: pending.body.data.handover.id, reason: "Thiếu 50.000đ, đếm lại" };
+    const rejectBody = {
+      handoverId: pending.body.data.handover.id,
+      reason: "Thiếu 50.000đ, đếm lại",
+    };
     await request(app)
       .post(`/api/v1/cash-shifts/${id}/handover/reject`)
       .set(pos)
@@ -341,12 +386,27 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .expect(200);
     expect(resent.body.data).toMatchObject({ status: "HANDOVER_PENDING", lastRejection: null });
     expect(resent.body.data.handover.id).not.toBe(rejectBody.handoverId);
-    const handover = { handoverId: resent.body.data.handover.id, confirmCash: true,
-      confirmInventory: true, confirmRecount: true };
-    await request(app).post(`/api/v1/cash-shifts/${id}/handover/confirm`).set(pos).send(handover).expect(403);
+    const handover = {
+      handoverId: resent.body.data.handover.id,
+      confirmCash: true,
+      confirmInventory: true,
+      confirmRecount: true,
+    };
+    await request(app)
+      .post(`/api/v1/cash-shifts/${id}/handover/confirm`)
+      .set(pos)
+      .send(handover)
+      .expect(403);
     const closed = await request(app)
-      .post(`/api/v1/cash-shifts/${id}/handover/confirm`).set(manager).send(handover).expect(200);
-    await request(app).post(`/api/v1/cash-shifts/${id}/handover/confirm`).set(manager).send(handover).expect(409);
+      .post(`/api/v1/cash-shifts/${id}/handover/confirm`)
+      .set(manager)
+      .send(handover)
+      .expect(200);
+    await request(app)
+      .post(`/api/v1/cash-shifts/${id}/handover/confirm`)
+      .set(manager)
+      .send(handover)
+      .expect(409);
     expect(closed.body.data).toMatchObject({
       status: "CLOSED",
       closedById: managerId,

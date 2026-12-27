@@ -4,6 +4,7 @@ import { normalizePhone } from "../domain/identity.js";
 import { normalizeCodes } from "../../promotion/domain/promotion.js";
 import { orderStatuses, staffCancelReasons } from "../domain/order.js";
 import { complaintCategories } from "../application/ports/complaint.repository.js";
+import { manualDiscountInput } from "../domain/manual-discount.js";
 
 export const idSchema = z.uuid();
 
@@ -46,6 +47,7 @@ export const quoteSchema = z
     lines: lines(99),
     customerPhone: phone.optional(),
     promotionCodes,
+    manualDiscount: manualDiscountInput.optional(),
   })
   .strict()
   .superRefine((input, ctx) => {
@@ -66,6 +68,7 @@ export const posOrderSchema = z
       .strict()
       .optional(),
     expectedShiftId: z.uuid().optional(),
+    manualDiscount: manualDiscountInput.optional(),
     terminalId: z.uuid(),
     channel: z.enum(["COUNTER", "TAKEAWAY"]),
     lines: lines(99),

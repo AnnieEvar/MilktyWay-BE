@@ -38,6 +38,7 @@ export const defaultPermissions = {
   "inventory.approveCount": ["ADMIN", "BRANCH_MANAGER"],
   "inventory.reportShortage": ["POS_STAFF", "INVENTORY_STAFF"],
   "orders.pos": ["POS_STAFF"],
+  "orders.manualDiscount": ["ADMIN", "BRANCH_MANAGER"],
   "orders.read": ["ADMIN", "BRANCH_MANAGER", "POS_STAFF"],
   "orders.kitchen": ["BRANCH_MANAGER", "POS_STAFF"],
   "orders.online": ["POS_STAFF"],

@@ -1,6 +1,7 @@
 import type { SalesReturnRecord } from "../application/ports/payment.repository.js";
 import * as returns from "../domain/sales-return.js";
-import { paymentId } from "./payment.schema.js";
+import { paymentId, paymentKey } from "./payment.schema.js";
+import { paError } from "../domain/payment.js";
 import { Router, type Response, type RequestHandler } from "express";
 import type { Config } from "../../../config/env.js";
 import { forbidden, notFound, unauthorized } from "../../../shared/application/errors.js";
@@ -77,11 +78,17 @@ export function createPaymentRouter(service: PaymentService, auth: AuthService, 
     if (!res.locals.auth) throw unauthorized();
     return res.locals.auth;
   };
-  const returnView = (row: SalesReturnRecord) => ({
-    ...row,
-    code: "RT-" + row.id,
-    differenceVnd: row.replacementValueVnd - row.returnValueVnd,
-  });
+  const returnView = (row: SalesReturnRecord) => {
+    // Internal replay fields are omitted when the JSON response is serialized.
+    const view = { ...row, requestHash: undefined, idempotencyKey: undefined };
+    return {
+      ...view,
+      code: "RT-" + row.id,
+      differenceVnd: row.replacementValueVnd - row.returnValueVnd,
+      pendingSteps:
+        row.status === "PENDING" ? ["DECISION"] : row.status === "APPROVED" ? ["SETTLEMENT"] : [],
+    };
+  };
   const staffRead = [protect, optionalAuth];
   const staffWrite = [boundary, limit, protect, optionalAuth];
   router.get("/orders/:id/returnable-items", ...staffRead, async (req, res) => {
@@ -92,11 +99,15 @@ export function createPaymentRouter(service: PaymentService, auth: AuthService, 
     res.json({ ...page, data: page.data.map(returnView) });
   });
   router.post("/returns", ...staffWrite, async (req, res) => {
-    res.status(201).json({
-      data: returnView(
-        await service.createReturn(context(res), returns.createReturn.parse(req.body)),
-      ),
-    });
+    const key = paymentKey.safeParse(req.get("idempotency-key"));
+    if (!key.success)
+      throw paError("PA_IDEMPOTENCY_KEY_REQUIRED", "Supply a UUID Idempotency-Key.", 400);
+    const result = await service.createReturn(
+      context(res),
+      returns.createReturn.parse(req.body),
+      key.data,
+    );
+    res.status(result.created ? 201 : 200).json({ data: returnView(result.document) });
   });
   router.get("/returns/:id", ...staffRead, async (req, res) => {
     res.json({

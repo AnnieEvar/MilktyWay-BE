@@ -32,7 +32,7 @@ Example create request:
 
 A POS assignment with a branch but no terminal restriction permits the current terminal in that branch. Migration `202612250004_one_pos_terminal_per_branch` retains the terminal with the open shift, otherwise preferring an active terminal and then Q1. It archives extra terminals and preserves order and shift history. Branches with more than one open shift must close the extra shifts before applying the migration.
 
-- `PATCH /pos-terminals/{id}` accepts `{ "isActive": false }` or `true` with the branch's `terminals.create` permission. Close any open shift before suspending the terminal.
+- `PATCH /pos-terminals/{id}` accepts `{ "isActive": false, "lockVersion": 0, "reason": "Temporarily suspended" }` with the branch's `terminals.create` permission. Responses and terminal lists include `lockVersion`. Every accepted change increments it and records an audit entry; a stale version returns `409 BR_VERSION_CONFLICT`. Suspension refuses open/pending-handover shifts (`BR_OPEN_SHIFT_EXISTS`), held/claimed carts, unpaid POS orders and pending payments (`BR_TERMINAL_BUSY`, with counts). Reactivation uses the same current terminal in an active branch; an archived terminal cannot be reactivated. Changes and sales/shift creation use serializable transactions.
 
 ## Cash shifts
 
@@ -44,8 +44,10 @@ A POS assignment with a branch but no terminal restriction permits the current t
 - `POST /cash-shifts/{id}/handover/reject` (HANDOVER-02) accepts `handoverId` and `reason` (1–300 characters). Only the designated branch manager may send the count back. The shift returns to `OPEN` with `lastRejection` (`reason`, `reviewerName`, `rejectedAt`), the requester receives a `shifts` notification and an audit row `CASH_HANDOVER_REJECTED` is written. The requester counts again and sends a new handover, which clears `lastRejection`. A handover already confirmed, withdrawn or rejected answers `409`.
 - `POST /cash-shifts/{id}/handover/withdraw` accepts `handoverId` and lets the requester reopen the handover for editing. `GET /cash-shifts/{id}/summary` includes the opener's name and the recorded handover.
 
-- Handover preview includes `eligibleReviewers[]` with `id`, `fullName` and `employeeCode`. The designated reviewer may send `handoverId` and `reason` to `POST /cash-shifts/{id}/handover/reject`. The shift returns to `OPEN`. The cashier can read `lastRejection.reason` in the preview and submit a new count.
-- Send `expectedShiftId` from the terminal status with `POST /pos/orders` to detect a shift change. A closed, replaced or pending shift returns HTTP 409 before the sale is written. Omitting the field preserves existing POS clients.
+- Handover preview includes `eligibleReviewers[]` with `id`, `fullName` and `employeeCode`, without requiring `users.read`. Only active, assigned managers with `shifts.verifyHandover` are included; an empty list is returned when none qualify. Request and confirmation recheck access. The handover snapshots `reviewerName` and `reviewerEmployeeCode`; shift history retains them after confirmation. Rejections also include `reviewerEmployeeCode`. Migration `202612270002_terminal_version_and_handover_identity` backfills known employee codes on existing stored handovers/rejections.
+- Send `expectedShiftId` from terminal status with `POST /pos/orders`. A closed, replaced or pending-handover shift returns `409 OR_SHIFT_NOT_OPEN` before any order, payment, promotion use or draft conversion is written. Retrying the exact same body/key/actor returns the original sale even after a new shift opens. Omitting the field preserves existing POS clients; FE should send it for all new sales, including held carts.
+
+See [FE operations handoff, 27/12/2026](modules/order/10-fe-operations-handoff.md) for POS payment permissions, manual discounts and line-item returns.
 
 ## Errors and setup
 

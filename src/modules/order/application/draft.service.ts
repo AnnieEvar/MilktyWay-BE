@@ -122,8 +122,8 @@ export function createDraftService(deps: OrderDeps) {
     const terminal = await repo.findTerminal(terminalId);
     if (!terminal?.isActive) throw notFound();
     assertBranchPermission(principal, "orders.pos", terminal.branchId);
-    const assigned = principal.user.assignments.find((a) => a.branchId === terminal.branchId);
-    if (assigned?.terminalId && assigned.terminalId !== terminal.id)
+    const assigned = principal.user.assignments.filter((a) => a.branchId === terminal.branchId);
+    if (assigned.length && !assigned.some((a) => !a.terminalId || a.terminalId === terminal.id))
       throw orError(409, "OR_TERMINAL_MISMATCH", "Bạn được phân công ở quầy khác.");
     const shifts = await repo.openShiftIds(terminal.id);
     return { terminal, shiftId: shifts.length === 1 ? (shifts[0] ?? null) : null };
