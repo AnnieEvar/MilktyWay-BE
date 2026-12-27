@@ -20,8 +20,23 @@ export interface BranchRepository {
   listTerminals(
     input: PageInput & { branchId: string; terminalIds: string[] | null },
   ): Promise<Page<PosTerminal>>;
-  findTerminal(id: string): Promise<(PosTerminal & { branchIsActive: boolean }) | null>;
+  findTerminal(
+    id: string,
+  ): Promise<(PosTerminal & { branchIsActive: boolean; archivedAt: Date | null }) | null>;
   createTerminal(input: { branchId: string; code: string }): Promise<PosTerminal>;
+  /** SHIFT-01: conditional on lock_version and not archived; null when either moved. */
+  setTerminalStatus(
+    id: string,
+    lockVersion: number,
+    change: { isActive: boolean; reason: string; actorId: string; at: Date },
+  ): Promise<PosTerminal | null>;
+  auditTerminal(
+    terminal: PosTerminal,
+    actorId: string,
+    action: string,
+    reason: string,
+    details: Record<string, unknown>,
+  ): Promise<void>;
   hasOpenShift(branchId: string): Promise<boolean>;
   listShifts(
     input: PageInput & {

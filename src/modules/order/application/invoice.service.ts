@@ -66,7 +66,7 @@ export function createInvoiceService(deps: OrderDeps) {
         issuedById: principal.user.id,
         buyer,
         subtotalVnd: order.subtotalVnd,
-        discountVnd: order.memberDiscountVnd + order.promotionDiscountVnd,
+        discountVnd: order.memberDiscountVnd + order.promotionDiscountVnd + order.manualDiscountVnd,
         shippingFeeVnd: order.shippingFeeVnd,
         totalVnd: order.totalVnd,
       });

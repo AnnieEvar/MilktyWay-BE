@@ -45,6 +45,7 @@ import {
 } from "../modules/promotion/infrastructure/prisma-promotion.repository.js";
 import { createPrismaComplaintRepository } from "../modules/order/infrastructure/prisma-complaint.repository.js";
 import { createPrismaInvoiceRepository } from "../modules/order/infrastructure/prisma-invoice.repository.js";
+import { createPrismaReturnUnitOfWork } from "../modules/order/infrastructure/prisma-return.repository.js";
 import { createPrismaAccountRepository } from "../modules/promotion/infrastructure/prisma-account.repository.js";
 import { createPrismaMemberRepository } from "../modules/promotion/infrastructure/prisma-member.repository.js";
 import {
@@ -142,6 +143,10 @@ export async function createContainer(
       },
     },
     paymentAccess: paymentTokens,
+    returns: {
+      unitOfWork: createPrismaReturnUnitOfWork(prisma),
+      refunds: paymentService,
+    },
   });
   const promotionService = createPromotionService({
     repository: createPrismaPromotionRepository(prisma),

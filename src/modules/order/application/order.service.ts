@@ -31,7 +31,7 @@ import {
   type PaymentMethod,
   type SalesChannel,
 } from "../domain/order.js";
-import { pointsEarned } from "../domain/totals.js";
+import { MANUAL_DISCOUNT_MAX_PERCENT, pointsEarned } from "../domain/totals.js";
 import { loyaltyExpiresAt } from "../../auth-users/index.js";
 import {
   assertOrderInScope,
@@ -47,6 +47,7 @@ import { kitchenGuides, orderRequirements } from "./kitchen-guide.js";
 import { createInvoiceService } from "./invoice.service.js";
 import { createComplaintService } from "./complaint.service.js";
 import { createDraftService, effectiveStatus } from "./draft.service.js";
+import { createReturnService } from "./returns.service.js";
 import {
   assertOrderable,
   memberOf,
@@ -85,6 +86,12 @@ export interface QuoteInput {
   lines: OrderLineInput[];
   customerPhone?: string | undefined;
   promotionCodes?: string[] | undefined;
+  /** M01: preview a manual discount (staff with orders.manualDiscount, counter channels). */
+  manualDiscount?: ManualDiscountInput | undefined;
+}
+export interface ManualDiscountInput {
+  percent: number;
+  reason: string;
 }
 export interface PosOrderInput {
   /** M01: the held cart this sale comes from (POS-05). */
@@ -104,6 +111,21 @@ export interface PosOrderInput {
   promotionCodes?: string[] | undefined;
   /** POS-TERM-04: the shift the cashier confirmed; a different current shift is refused. */
   expectedShiftId?: string | undefined;
+  /** M01: cashier ≤ 10%, manager ≤ 100% of the amount after member and promotion discounts. */
+  manualDiscount?: ManualDiscountInput | undefined;
+}
+
+/** M01: 403 without orders.manualDiscount, 422 OR_MANUAL_DISCOUNT_LIMIT above the role's cap. */
+function assertManualDiscount(principal: StaffPrincipal, percent: number) {
+  if (!hasPermission(principal, "orders.manualDiscount")) throw forbidden();
+  const maxPercent = MANUAL_DISCOUNT_MAX_PERCENT[principal.user.role] ?? 0;
+  if (percent > maxPercent)
+    throw orError(
+      422,
+      "OR_MANUAL_DISCOUNT_LIMIT",
+      `Bạn chỉ được giảm thủ công tối đa ${maxPercent}%.`,
+      { maxPercent },
+    );
 }
 export interface OnlineOrderInput {
   branchId: string;
@@ -482,6 +504,7 @@ export function createOrderService(deps: OrderDeps) {
     ...createInvoiceService(deps),
     ...createComplaintService(deps),
     ...createDraftService(deps),
+    ...createReturnService(deps),
 
     // --- Q1 ---------------------------------------------------------------
     async quote(context: AuthContext | undefined, input: QuoteInput) {
@@ -490,6 +513,11 @@ export function createOrderService(deps: OrderDeps) {
       if (principal?.kind === "CUSTOMER_LOOKUP") throw forbidden();
       const now = clock();
       await activeBranch(repository, input.branchId);
+      if (input.manualDiscount) {
+        if (principal?.kind !== "STAFF" || input.channel === "ONLINE") throw forbidden();
+        assertBranchPermission(principal, "orders.manualDiscount", input.branchId);
+        assertManualDiscount(principal, input.manualDiscount.percent);
+      }
       let member = null;
       if (input.customerPhone) {
         // Looking a member up by phone is a counter action: never for customers or guests.
@@ -512,6 +540,7 @@ export function createOrderService(deps: OrderDeps) {
           at: now,
           shipping: settings.shipping,
           promotionCodes: input.promotionCodes,
+          manualDiscountPercent: input.manualDiscount?.percent,
         }),
       );
     },
@@ -519,6 +548,7 @@ export function createOrderService(deps: OrderDeps) {
     // --- S1 ---------------------------------------------------------------
     async createPosOrder(context: AuthContext, idempotencyKey: string, input: PosOrderInput) {
       const principal = await requireStaff(deps, context, "orders.pos");
+      if (input.manualDiscount) assertManualDiscount(principal, input.manualDiscount.percent);
       const hash = requestHash(`staff:${principal.user.id}`, hashed(input));
       const result = await idempotent(idempotencyKey, hash, () =>
         unitOfWork.run(async (repo) => {
@@ -572,9 +602,11 @@ export function createOrderService(deps: OrderDeps) {
             at: now,
             shipping: settings.shipping,
             promotionCodes: input.promotionCodes,
+            manualDiscountPercent: input.manualDiscount?.percent,
           });
           assertOrderable(quote, input.expectedTotalVnd);
           const total = quote.totals.totalVnd;
+          const manual = quote.totals.manualDiscountVnd > 0 ? input.manualDiscount : undefined;
           const deferred = input.payment.defer === true && total > 0;
           const cash = input.payment.method === "CASH";
           const tendered = cash ? (input.payment.tenderedVnd ?? 0) : null;
@@ -602,6 +634,10 @@ export function createOrderService(deps: OrderDeps) {
             memberDiscountVnd: quote.totals.memberDiscountVnd,
             promotionDiscountVnd: quote.totals.promotionDiscountVnd,
             shippingFeeVnd: quote.totals.shippingFeeVnd,
+            manualDiscountVnd: manual ? quote.totals.manualDiscountVnd : 0,
+            manualDiscountPercent: manual?.percent ?? null,
+            manualDiscountReason: manual?.reason ?? null,
+            manualDiscountById: manual ? principal.user.id : null,
             totalVnd: total,
             terminalId: terminal.id,
             shiftId,
@@ -630,6 +666,18 @@ export function createOrderService(deps: OrderDeps) {
                 : null,
             promotions: redemptionDrafts(quote.promotion),
           });
+          if (manual)
+            await repo.audit({
+              actorId: principal.user.id,
+              targetId: orderId,
+              action: "ORDER_MANUAL_DISCOUNT",
+              reason: manual.reason,
+              details: {
+                percent: manual.percent,
+                amountVnd: quote.totals.manualDiscountVnd,
+                role: principal.user.role,
+              },
+            });
           // M01: a held cart becomes this order in the same transaction, exactly once.
           if (input.draft)
             await convertDraft(repo, principal, input.draft, branch.id, orderId, now);

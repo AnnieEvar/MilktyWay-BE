@@ -93,6 +93,9 @@ const common = {
       status: z.enum(["APPLIED", "RELEASED"]).describe("RELEASED once the order is cancelled."),
     }),
   ),
+  manualDiscountVnd: vnd.describe(
+    "M01: manual POS discount, after member and promotion discounts.",
+  ),
   shippingFeeVnd: vnd,
   totalVnd: vnd,
   createdAt: date,
@@ -141,6 +144,14 @@ const staffOrder = z.object({
   terminalId: uuid.nullable(),
   shiftId: uuid.nullable(),
   createdById: uuid.nullable(),
+  manualDiscount: z
+    .object({
+      percent: z.number().int().nullable(),
+      reason: z.string().nullable(),
+      byId: uuid.nullable(),
+    })
+    .nullable()
+    .describe("M01: who gave the manual discount, how much and why."),
 });
 
 const customerOrder = z.object({
@@ -377,6 +388,86 @@ const staffComplaint = customerComplaint.extend({
   updatedAt: date,
 });
 
+// --- RET-01..06 ---------------------------------------------------------------
+const actor = z.object({ id: uuid, name: z.string() });
+const stockLine = z.object({ lotId: uuid, quantity: z.string() });
+const salesReturn = z.object({
+  id: uuid,
+  code: z.string().describe("TR-{branch}-{0001}"),
+  order: z.object({ id: uuid, code: z.string() }),
+  branch: z.object({ id: uuid, code: z.string(), name: z.string() }),
+  status: z.enum(["PENDING", "APPROVED", "REJECTED", "COMPLETED"]),
+  mode: z.enum(["REFUND", "EXCHANGE"]),
+  reason: z.string(),
+  refundVnd: vnd.describe("Sum of the line amounts, refunded on completion."),
+  lines: z.array(
+    z.object({
+      id: uuid,
+      orderItemId: uuid,
+      lineNo: z.number().int(),
+      productName: z.string(),
+      sku: z.string(),
+      orderedQuantity: z.number().int(),
+      quantity: z.number().int(),
+      amountVnd: vnd,
+      disposition: z.enum(["DISCARD", "NO_RESTOCK", "RESTOCK"]),
+      stockItems: z.array(stockLine),
+    }),
+  ),
+  replacementLines: z.unknown(),
+  replacementTotalVnd: vnd.nullable(),
+  differenceVnd: z
+    .number()
+    .int()
+    .nullable()
+    .describe("EXCHANGE: replacement total − refund; > 0 the customer pays, < 0 the store pays."),
+  replacementOrder: z.object({ id: uuid, code: z.string() }).nullable(),
+  requestedBy: actor,
+  decidedBy: actor.nullable(),
+  decidedAt: date.nullable(),
+  decisionNote: z.string().nullable(),
+  completedBy: actor.nullable(),
+  completedAt: date.nullable(),
+  refunds: z.array(z.object({ id: uuid, paymentId: uuid, amountVnd: vnd, createdAt: date })),
+  history: z.array(
+    z.object({
+      action: z.enum(["CREATED", "APPROVED", "REJECTED", "COMPLETED"]),
+      by: actor.nullable(),
+      at: date,
+      note: z.string().nullable(),
+    }),
+  ),
+  lockVersion: z.number().int(),
+  createdAt: date,
+  updatedAt: date,
+});
+const returnableItems = z.object({
+  order: z.object({
+    id: uuid,
+    code: z.string(),
+    status: z.string(),
+    paymentStatus: z.string(),
+    totalVnd: vnd,
+  }),
+  eligible: z.boolean(),
+  reason: z.string().nullable().describe("Error code when the order cannot be returned."),
+  refundableVnd: vnd.describe("What the order's payments can still refund."),
+  items: z.array(
+    z.object({
+      orderItemId: uuid,
+      lineNo: z.number().int(),
+      productName: z.string(),
+      sku: z.string(),
+      quantity: z.number().int(),
+      netVnd: vnd.describe("Line total − member, promotion and manual discounts."),
+      returnedQuantity: z.number().int(),
+      heldQuantity: z.number().int().describe("In PENDING or APPROVED returns."),
+      remainingQuantity: z.number().int(),
+      maxRefundVnd: vnd,
+    }),
+  ),
+});
+
 const orderQuote: ApiSchema = (() => {
   const schema = jsonSchema(
     z.object({
@@ -394,6 +485,7 @@ const orderQuote: ApiSchema = (() => {
         .boolean()
         .describe("A member's tier discount was switched off by an applied promotion code."),
       promotionDiscountVnd: vnd,
+      manualDiscountVnd: vnd.describe("M01: manual discount of the quote (0 without one)."),
       promotions: z
         .array(
           z.object({
@@ -441,6 +533,10 @@ const write = (id: string, summary: string, options: Options = {}) =>
 /** Public route that also accepts an optional customer or staff token. */
 const optionalAuth = [{}, { bearerAuth: [] }];
 const complaintOperation = operation.bind(undefined, "OR - Complaints");
+const returnOperation = operation.bind(undefined, "OR - Returns");
+const returnWrite = (id: string, summary: string, options: Options = {}) =>
+  returnOperation(id, summary, { browser: true, ...options });
+const RETURN = [pathId("returnId")];
 const draftOperation = operation.bind(undefined, "OR - POS drafts");
 const draftWrite = (id: string, summary: string, options: Options = {}) =>
   draftOperation(id, summary, { browser: true, ...options });
@@ -466,6 +562,8 @@ export const orderOpenApi = {
     PosDraft: jsonSchema(posDraft),
     CustomerComplaint: jsonSchema(customerComplaint),
     Complaint: jsonSchema(staffComplaint),
+    SalesReturn: jsonSchema(salesReturn),
+    ReturnableItems: jsonSchema(returnableItems),
   },
   paths: {
     // --- Public / customer (Q1, C1–C4) ---------------------------------------------
@@ -480,6 +578,7 @@ export const orderOpenApi = {
           "promotionCodes (≤ 5, module PM) are checked and applied after the member discount; each code comes back in promotions[] as APPLIED, NOT_SELECTED (not stackable) or REJECTED with a reason. Rejected codes never fail the quote, but S1/C1 answer 422 PM_PROMOTION_REJECTED.",
           "A logged-in customer gets their own tier on ONLINE quotes. customerPhone (member lookup at the counter) is for POS staff only: 403 otherwise.",
           "Problems are reported per line (isValid=false). Rate limited (120/min/IP).",
+          "M01: manualDiscount = { percent 1–100, reason } previews a manual discount on COUNTER/TAKEAWAY for staff with orders.manualDiscount in the branch (403 otherwise): round(percent % × (subtotal − member − promotion discounts)), spread over the lines. POS_STAFF ≤ 10%, BRANCH_MANAGER and ADMIN ≤ 100% (422 OR_MANUAL_DISCOUNT_LIMIT, details.maxPercent).",
         ].join("\n\n"),
       }),
     },
@@ -569,6 +668,61 @@ export const orderOpenApi = {
           "CASH needs tenderedVnd ≥ total (422 OR_PAYMENT_INSUFFICIENT); changeVnd is returned. Same idempotency rules as C1.",
           "M01: draft = { id, lockVersion } sells a held cart: in the same transaction the cart becomes CONVERTED and points to the order. Only whoever holds the claim (POS-05), or the holder of a cart nobody resumed, may sell it (409 OR_DRAFT_CLAIMED, OR_DRAFT_CLOSED, OR_VERSION_CONFLICT; no order is created then). The lines of this body are what is sold. A retry with the same Idempotency-Key returns the same order.",
           "POS-TERM-04: send expectedShiftId = the open shift the cashier confirmed. The shift row is locked for the sale, so a close or handover cannot interleave. 409 OR_SHIFT_NOT_OPEN with details { currentShiftId, handoverPending } when the terminal has no open shift, its shift waits for a handover (always refused, with or without expectedShiftId) or its open shift is not expectedShiftId; nothing is written then (order, payment, redemption, held cart). A retry with the same Idempotency-Key and body returns the order already created, even after the shift changed.",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/orders/{orderId}/returnable-items": {
+      get: returnOperation("getReturnableItems", "What can still be returned (RET-01)", {
+        parameters: ORDER,
+        response: data("ReturnableItems"),
+        description:
+          "orders.read in the order's branch (404 outside). Per line: bought, returned (COMPLETED), held (PENDING/APPROVED), remaining and the refundable amount of the remaining quantity (net value with cumulative rounding, so all returns of a line add up to it). eligible=false with reason OR_RETURN_ORDER_NOT_COMPLETED / OR_RETURN_ORDER_NOT_PAID.",
+      }),
+    },
+    "/api/v1/returns": {
+      get: returnOperation("listReturns", "Find returns (RET-03)", {
+        query: schemas.returnListQuerySchema,
+        response: page("SalesReturn"),
+        description:
+          "orders.read. Newest first; q matches the return code, order code or customer phone; from/to are Vietnam dates of creation. Branch scope as the order list.",
+      }),
+      post: returnWrite("createReturn", "Create a return or exchange (RET-02)", {
+        body: schemas.createReturnSchema,
+        status: 201,
+        response: data("SalesReturn"),
+        description: [
+          "returns.create (POS_STAFF, BRANCH_MANAGER) in the order's branch. Only COMPLETED orders that are PAID or PARTIALLY_REFUNDED (409 OR_RETURN_ORDER_NOT_COMPLETED / NOT_PAID); an order in progress is cancelled instead.",
+          "Each line: orderItemId, quantity ≤ remaining (422 OR_RETURN_QUANTITY_EXCEEDED), disposition DISCARD (thrown away), NO_RESTOCK (kept aside) or RESTOCK with stockItems [{ lotId, quantity }] of lots issued to this order (422 OR_RETURN_DISPOSITION_INVALID otherwise). Prepared drinks never put ingredients back by themselves.",
+          "The amount of each line comes from its net value; refundVnd is their sum and must fit what the payments can still refund (422 OR_RETURN_EXCEEDS_PAYMENTS). mode EXCHANGE needs replacementLines, priced at the counter: differenceVnd = replacementTotalVnd − refundVnd. The return starts PENDING and holds its quantities.",
+        ].join("\n\n"),
+      }),
+    },
+    "/api/v1/returns/{returnId}": {
+      get: returnOperation("getReturn", "Get a return (RET-04)", {
+        parameters: RETURN,
+        response: data("SalesReturn"),
+        description:
+          "orders.read in the branch (404 outside). Lines, requester, decider, completer, refunds, replacement order, stock lines, history and lockVersion.",
+      }),
+    },
+    "/api/v1/returns/{returnId}/decision": {
+      post: returnWrite("decideReturn", "Approve or reject a return (RET-05)", {
+        parameters: RETURN,
+        body: schemas.decideReturnSchema,
+        response: data("SalesReturn"),
+        description:
+          "returns.approve (ADMIN, BRANCH_MANAGER) in the branch. PENDING only (409 OR_RETURN_INVALID_STATE); stale lockVersion 409 OR_VERSION_CONFLICT (details.current). REJECT needs a note and frees the quantities. APPROVE checks the remaining quantities and refundable money again.",
+      }),
+    },
+    "/api/v1/returns/{returnId}/complete": {
+      post: returnWrite("completeReturn", "Complete a return: refund, stock, points (RET-06)", {
+        parameters: RETURN,
+        body: schemas.completeReturnSchema,
+        response: data("SalesReturn"),
+        description: [
+          "payments.refund (ADMIN, BRANCH_MANAGER) in the branch. APPROVED only. The BE refunds refundVnd over the order's successful payments (oldest first) through the PA refund flow, posts the RESTOCK lots as CUSTOMER_RETURN movements, brings the member's points down to what the net paid amount earns and writes SALES_RETURN_COMPLETED. The FE must not call /payments/{id}/refunds for a return.",
+          "A cash refund needs shiftId of an open shift (PA errors such as 422 PA_SHIFT_REQUIRED, 409 PA_SHIFT_CLOSED pass through). EXCHANGE may link replacementOrderId: another order of the same branch, not cancelled, not linked to another return (422 OR_RETURN_REPLACEMENT_INVALID).",
+          "Retrying after a lost response is safe: every refund and the stock posting use keys bound to the return, so nothing is refunded, restocked or revoked twice; a COMPLETED return is returned as is. Retry with the same body and user.",
         ].join("\n\n"),
       }),
     },

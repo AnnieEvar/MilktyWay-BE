@@ -60,6 +60,11 @@ model User {
   complaintResponses  OrderComplaint[]    @relation("ComplaintResponder")
   heldDrafts          PosDraft[]          @relation("DraftHolder")
   claimedDrafts       PosDraft[]          @relation("DraftClaimer")
+  manualDiscounts     Order[]             @relation("OrderManualDiscount")
+  terminalStatusChanges PosTerminal[]     @relation("TerminalStatusChanger")
+  requestedReturns    SalesReturn[]       @relation("ReturnRequester")
+  decidedReturns      SalesReturn[]       @relation("ReturnDecider")
+  completedReturns    SalesReturn[]       @relation("ReturnCompleter")
 
   @@map("users")
 }
@@ -86,6 +91,8 @@ model Branch {
   invoices           Invoice[]
   complaints         OrderComplaint[]
   posDrafts          PosDraft[]
+  salesReturns       SalesReturn[]
+  salesReturnSequence SalesReturnSequence?
   posDraftSequence   PosDraftSequence?
   invoiceSequence    InvoiceSequence?
   promotionScopes    PromotionBranch[]
@@ -128,6 +135,12 @@ model PosTerminal {
   branchId    String            @map("branch_id") @db.Uuid
   isActive    Boolean           @default(true) @map("is_active")
   archivedAt  DateTime?         @map("archived_at") @db.Timestamptz(3)
+  /// SHIFT-01: suspend/resume with a reason and optimistic locking.
+  lockVersion     Int           @default(0) @map("lock_version")
+  statusReason    String?       @map("status_reason")
+  statusChangedAt DateTime?     @map("status_changed_at") @db.Timestamptz(3)
+  statusChangedById String?     @map("status_changed_by") @db.Uuid
+  statusChangedBy User?         @relation("TerminalStatusChanger", fields: [statusChangedById], references: [id], onDelete: Restrict)
   branch      Branch            @relation(fields: [branchId], references: [id])
   assignments StaffAssignment[]
   cashShifts  CashShift[]
@@ -1452,6 +1465,12 @@ model Order {
   memberDiscountVnd    Int                  @default(0) @map("member_discount_vnd")
   promotionDiscountVnd Int                  @default(0) @map("promotion_discount_vnd")
   shippingFeeVnd       Int                  @default(0) @map("shipping_fee_vnd")
+  /// M01: manual POS discount after member and promotion discounts.
+  manualDiscountVnd     Int                 @default(0) @map("manual_discount_vnd")
+  manualDiscountPercent Int?                @map("manual_discount_percent") @db.SmallInt
+  manualDiscountReason  String?             @map("manual_discount_reason")
+  manualDiscountById    String?             @map("manual_discount_by") @db.Uuid
+  manualDiscountBy      User?               @relation("OrderManualDiscount", fields: [manualDiscountById], references: [id], onDelete: Restrict)
   totalVnd             Int                  @map("total_vnd")
   /// Real cost of goods from the lots issued at completion (FR-20); null = estimated in reports.
   costOfGoodsVnd       Int?                 @map("cost_of_goods_vnd")
@@ -1482,6 +1501,8 @@ model Order {
   invoice              Invoice?
   complaints           OrderComplaint[]
   draft                PosDraft?
+  salesReturns         SalesReturn[]        @relation("ReturnOrder")
+  replacementFor       SalesReturn[]        @relation("ReturnReplacement")
 
   @@index([branchId, status, createdAt])
   @@index([customerId, createdAt])
@@ -1512,6 +1533,7 @@ model OrderItem {
   variant      ProductVariant    @relation(fields: [variantId], references: [id])
   product      Product           @relation(fields: [productId], references: [id])
   options      OrderItemOption[]
+  returnLines  SalesReturnLine[]
 
   @@unique([orderId, lineNo])
   @@map("order_items")
@@ -2015,4 +2037,89 @@ model RecipeSubstitution {
 
   @@index([status, createdAt])
   @@map("recipe_substitutions")
+}
+
+// RET-01..06: line returns and exchanges of completed orders (module OR).
+enum SalesReturnStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  COMPLETED
+
+  @@map("sales_return_status")
+}
+
+enum SalesReturnMode {
+  REFUND
+  EXCHANGE
+
+  @@map("sales_return_mode")
+}
+
+enum SalesReturnDisposition {
+  DISCARD
+  NO_RESTOCK
+  RESTOCK
+
+  @@map("sales_return_disposition")
+}
+
+model SalesReturnSequence {
+  branchId  String @id @map("branch_id") @db.Uuid
+  lastValue Int    @map("last_value")
+  branch    Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@map("sales_return_sequences")
+}
+
+model SalesReturn {
+  id                  String            @id @map("return_id") @db.Uuid
+  code                String            @unique
+  orderId             String            @map("order_id") @db.Uuid
+  branchId            String            @map("branch_id") @db.Uuid
+  status              SalesReturnStatus @default(PENDING)
+  mode                SalesReturnMode
+  reason              String
+  refundVnd           Int               @map("refund_vnd")
+  replacementLines    Json              @default("[]") @map("replacement_lines")
+  replacementTotalVnd Int?              @map("replacement_total_vnd")
+  replacementOrderId  String?           @map("replacement_order_id") @db.Uuid
+  requestedById       String            @map("requested_by") @db.Uuid
+  decidedById         String?           @map("decided_by") @db.Uuid
+  decidedAt           DateTime?         @map("decided_at") @db.Timestamptz(3)
+  decisionNote        String?           @map("decision_note")
+  completedById       String?           @map("completed_by") @db.Uuid
+  completedAt         DateTime?         @map("completed_at") @db.Timestamptz(3)
+  refundIds           String[]          @default([]) @map("refund_ids") @db.Uuid
+  lockVersion         Int               @default(0) @map("lock_version")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  order               Order             @relation("ReturnOrder", fields: [orderId], references: [id], onDelete: Restrict)
+  replacementOrder    Order?            @relation("ReturnReplacement", fields: [replacementOrderId], references: [id], onDelete: Restrict)
+  branch              Branch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  requestedBy         User              @relation("ReturnRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy           User?             @relation("ReturnDecider", fields: [decidedById], references: [id], onDelete: Restrict)
+  completedBy         User?             @relation("ReturnCompleter", fields: [completedById], references: [id], onDelete: Restrict)
+  lines               SalesReturnLine[]
+
+  @@index([orderId])
+  @@index([branchId, createdAt(sort: Desc)], map: "sales_returns_branch_created_idx")
+  @@index([status])
+  @@map("sales_returns")
+}
+
+model SalesReturnLine {
+  id          String                 @id @map("return_line_id") @db.Uuid
+  returnId    String                 @map("return_id") @db.Uuid
+  orderItemId String                 @map("order_item_id") @db.Uuid
+  quantity    Int
+  amountVnd   Int                    @map("amount_vnd")
+  disposition SalesReturnDisposition
+  stockItems  Json                   @default("[]") @map("stock_items")
+  salesReturn SalesReturn            @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  orderItem   OrderItem              @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@unique([returnId, orderItemId], map: "sales_return_lines_unique_item")
+  @@index([orderItemId], map: "sales_return_lines_order_item_idx")
+  @@map("sales_return_lines")
 }

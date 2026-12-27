@@ -771,5 +771,260 @@ describe("simulated payments", () => {
     expect(current.body.data.shiftId).toBe(shiftId);
     await sell(undefined).expect(201);
   });
+  it("M01 applies a manual discount within the seller's limit, with a reason and an audit row", async () => {
+    const quote = (auth: Record<string, string>, body: Record<string, unknown>) =>
+      request(app)
+        .post(api("/orders/quote"))
+        .set(auth)
+        .send({ branchId, channel: "COUNTER", lines: [{ variantId, quantity: 2 }], ...body });
+    const plain = (await quote(pos, {}).expect(200)).body.data;
+    const ten = (
+      await quote(pos, { manualDiscount: { percent: 10, reason: "Khách quen" } }).expect(200)
+    ).body.data;
+    expect(ten.manualDiscountVnd).toBe(Math.round(plain.subtotalVnd * 0.1));
+    expect(ten.totalVnd).toBe(plain.totalVnd - ten.manualDiscountVnd);
+    const over = await quote(pos, { manualDiscount: { percent: 11, reason: "Quá mức" } }).expect(422);
+    expect(over.body.error).toMatchObject({
+      code: "OR_MANUAL_DISCOUNT_LIMIT",
+      details: { maxPercent: 10 },
+    });
+    await quote(manager, { manualDiscount: { percent: 50, reason: "Bồi thường" } }).expect(200);
+    await quote(pos, { manualDiscount: { percent: 5 } }).expect(422);
+    await request(app)
+      .post(api("/orders/quote"))
+      .set(pos)
+      .send({
+        branchId,
+        channel: "ONLINE",
+        lines: lines(),
+        manualDiscount: { percent: 5, reason: "Không áp dụng online" },
+      })
+      .expect(403);
+
+    const sold = await request(app)
+      .post(api("/pos/orders"))
+      .set(pos)
+      .set(key())
+      .send({
+        terminalId,
+        channel: "COUNTER",
+        lines: [{ variantId, quantity: 2 }],
+        expectedTotalVnd: ten.totalVnd,
+        payment: { method: "CASH", tenderedVnd: ten.totalVnd },
+        manualDiscount: { percent: 10, reason: "Khách quen" },
+      })
+      .expect(201);
+    expect(sold.body.data).toMatchObject({
+      manualDiscountVnd: ten.manualDiscountVnd,
+      totalVnd: ten.totalVnd,
+      manualDiscount: { percent: 10, reason: "Khách quen" },
+    });
+    const items = await db.orderItem.findMany({ where: { orderId: sold.body.data.id } });
+    expect(items.reduce((sum, item) => sum + item.discountVnd, 0)).toBe(ten.manualDiscountVnd);
+    expect(
+      await db.auditLog.count({
+        where: { targetId: sold.body.data.id, action: "ORDER_MANUAL_DISCOUNT" },
+      }),
+    ).toBe(1);
+  });
+
+  it("RET-01..06 returns lines of a completed order with one refund, stock rules and points", async () => {
+    const sell = async (quantity: number) => {
+      const quote = (
+        await request(app)
+          .post(api("/orders/quote"))
+          .set(pos)
+          .send({ branchId, channel: "COUNTER", lines: [{ variantId, quantity }] })
+          .expect(200)
+      ).body.data;
+      return (
+        await request(app)
+          .post(api("/pos/orders"))
+          .set(pos)
+          .set(key())
+          .send({
+            terminalId,
+            channel: "COUNTER",
+            lines: [{ variantId, quantity }],
+            expectedTotalVnd: quote.totalVnd,
+            payment: { method: "CASH", tenderedVnd: quote.totalVnd },
+          })
+          .expect(201)
+      ).body.data;
+    };
+    const order = await sell(3);
+    const itemId: string = order.items[0].id;
+    const notDone = await request(app)
+      .post(api("/returns"))
+      .set(pos)
+      .send({
+        orderId: order.id,
+        mode: "REFUND",
+        reason: "Khách đổi ý",
+        lines: [{ orderItemId: itemId, quantity: 1, disposition: "DISCARD" }],
+      })
+      .expect(409);
+    expect(notDone.body.error.code).toBe("OR_RETURN_ORDER_NOT_COMPLETED");
+
+    // A member's completed order that earned points.
+    const member = await db.customer.findFirstOrThrow({ where: { joinedAt: { not: null } } });
+    await db.order.update({
+      where: { id: order.id },
+      data: { status: "COMPLETED", completedAt: now, customerId: member.id },
+    });
+    await db.loyaltyTransaction.create({
+      data: {
+        customerId: member.id,
+        orderId: order.id,
+        type: "EARN",
+        points: Math.floor(order.totalVnd / 10000),
+        createdAt: now,
+      },
+    });
+    const returnable = (
+      await request(app)
+        .get(api(`/orders/${order.id}/returnable-items`))
+        .set(pos)
+        .expect(200)
+    ).body.data;
+    expect(returnable).toMatchObject({ eligible: true, refundableVnd: order.totalVnd });
+    const net: number = returnable.items[0].netVnd;
+    expect(returnable.items[0]).toMatchObject({ remainingQuantity: 3, maxRefundVnd: net });
+
+    const body = (extra: Record<string, unknown> = {}) => ({
+      orderId: order.id,
+      mode: "REFUND",
+      reason: "Ly bị đổ",
+      lines: [{ orderItemId: itemId, quantity: 2, disposition: "DISCARD" }],
+      ...extra,
+    });
+    const restockWithoutLots = await request(app)
+      .post(api("/returns"))
+      .set(pos)
+      .send(body({ lines: [{ orderItemId: itemId, quantity: 1, disposition: "RESTOCK" }] }))
+      .expect(422);
+    expect(restockWithoutLots.body.error.code).toBe("OR_RETURN_DISPOSITION_INVALID");
+    const created = (await request(app).post(api("/returns")).set(pos).send(body()).expect(201))
+      .body.data;
+    const firstAmount = Math.round((net * 2) / 3);
+    expect(created).toMatchObject({
+      code: "TR-PAA-0001",
+      status: "PENDING",
+      refundVnd: firstAmount,
+      lines: [{ orderItemId: itemId, quantity: 2, amountVnd: firstAmount }],
+    });
+    const exceeded = await request(app).post(api("/returns")).set(pos).send(body()).expect(422);
+    expect(exceeded.body.error).toMatchObject({
+      code: "OR_RETURN_QUANTITY_EXCEEDED",
+      details: { remainingQuantity: 1 },
+    });
+
+    const decision = api(`/returns/${created.id as string}/decision`);
+    await request(app).post(decision).set(pos).send({ decision: "APPROVE", lockVersion: 0 }).expect(403);
+    await request(app).post(decision).set(manager).send({ decision: "REJECT", lockVersion: 0 }).expect(422);
+    const approved = await request(app)
+      .post(decision)
+      .set(manager)
+      .send({ decision: "APPROVE", lockVersion: 0 })
+      .expect(200);
+    expect(approved.body.data).toMatchObject({ status: "APPROVED", lockVersion: 1 });
+
+    const complete = api(`/returns/${created.id as string}/complete`);
+    await request(app).post(complete).set(pos).send({ lockVersion: 1, shiftId }).expect(403);
+    const noShift = await request(app).post(complete).set(manager).send({ lockVersion: 1 }).expect(422);
+    expect(noShift.body.error.code).toBe("PA_SHIFT_REQUIRED");
+    const done = await request(app)
+      .post(complete)
+      .set(manager)
+      .send({ lockVersion: 1, shiftId })
+      .expect(200);
+    expect(done.body.data).toMatchObject({
+      status: "COMPLETED",
+      refunds: [{ amountVnd: firstAmount }],
+      history: [{ action: "CREATED" }, { action: "APPROVED" }, { action: "COMPLETED" }],
+    });
+    // A retry after a lost response refunds nothing more.
+    await request(app).post(complete).set(manager).send({ lockVersion: 1, shiftId }).expect(200);
+    const refunds = await db.refund.findMany({ where: { payment: { orderId: order.id } } });
+    expect(refunds.map((r) => r.amountVnd)).toEqual([firstAmount]);
+    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
+      status: "COMPLETED",
+      paymentStatus: "PARTIALLY_REFUNDED",
+    });
+    const points = await db.loyaltyTransaction.aggregate({
+      where: { orderId: order.id },
+      _sum: { points: true },
+    });
+    expect(points._sum.points).toBe(Math.floor((order.totalVnd - firstAmount) / 10000));
+
+    const after = (
+      await request(app)
+        .get(api(`/orders/${order.id}/returnable-items`))
+        .set(pos)
+        .expect(200)
+    ).body.data.items[0];
+    expect(after).toMatchObject({
+      returnedQuantity: 2,
+      remainingQuantity: 1,
+      maxRefundVnd: net - firstAmount,
+    });
+
+    // Exchange the last cup; the replacement sale is linked on completion.
+    const exchange = (
+      await request(app)
+        .post(api("/returns"))
+        .set(pos)
+        .send(
+          body({
+            mode: "EXCHANGE",
+            lines: [{ orderItemId: itemId, quantity: 1, disposition: "NO_RESTOCK" }],
+            replacementLines: [{ variantId, quantity: 1 }],
+          }),
+        )
+        .expect(201)
+    ).body.data;
+    expect(exchange.refundVnd).toBe(net - firstAmount);
+    expect(exchange.differenceVnd).toBe(exchange.replacementTotalVnd - exchange.refundVnd);
+    await request(app)
+      .post(api(`/returns/${exchange.id as string}/decision`))
+      .set(manager)
+      .send({ decision: "APPROVE", note: "Đổi ly mới", lockVersion: 0 })
+      .expect(200);
+    const invalid = await request(app)
+      .post(api(`/returns/${exchange.id as string}/complete`))
+      .set(manager)
+      .send({ lockVersion: 1, shiftId, replacementOrderId: order.id })
+      .expect(422);
+    expect(invalid.body.error.code).toBe("OR_RETURN_REPLACEMENT_INVALID");
+    const replacement = await sell(1);
+    const exchanged = await request(app)
+      .post(api(`/returns/${exchange.id as string}/complete`))
+      .set(manager)
+      .send({ lockVersion: 1, shiftId, replacementOrderId: replacement.id })
+      .expect(200);
+    expect(exchanged.body.data).toMatchObject({
+      status: "COMPLETED",
+      replacementOrder: { id: replacement.id, code: replacement.code },
+    });
+    expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
+      paymentStatus: "REFUNDED",
+    });
+    const finalPoints = await db.loyaltyTransaction.aggregate({
+      where: { orderId: order.id },
+      _sum: { points: true },
+    });
+    expect(finalPoints._sum.points).toBe(0);
+
+    const list = await request(app)
+      .get(api(`/returns?orderId=${order.id}`))
+      .set(manager)
+      .expect(200);
+    expect(list.body.meta.total).toBe(2);
+    expect(
+      await db.auditLog.count({
+        where: { targetId: created.id, action: { startsWith: "SALES_RETURN_" } },
+      }),
+    ).toBe(3);
+  });
 
 });

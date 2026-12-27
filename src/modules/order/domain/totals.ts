@@ -91,3 +91,17 @@ export function computeTotals(input: {
 
 /** BR-20: points earned by a completed, paid order. */
 export const pointsEarned = (totalVnd: number) => Math.floor(totalVnd / 10000);
+
+/** M01: the largest manual discount (percent of the amount after member and promotion
+ * discounts) each role may give at the POS; other roles may not give one. */
+export const MANUAL_DISCOUNT_MAX_PERCENT: Readonly<Record<string, number>> = {
+  POS_STAFF: 10,
+  BRANCH_MANAGER: 100,
+  ADMIN: 100,
+};
+
+/** M01: round(base × percent / 100), never more than the base. */
+export function manualDiscountVnd(baseVnd: number, percent: number): number {
+  if (baseVnd <= 0 || percent <= 0) return 0;
+  return Math.min(baseVnd, Math.round((baseVnd * percent) / 100));
+}

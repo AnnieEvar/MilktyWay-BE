@@ -29,6 +29,11 @@ export interface PosTerminal {
   branchId: string;
   code: string;
   isActive: boolean;
+  /** SHIFT-01: send back with PATCH; the last suspend/resume reason, time and author. */
+  lockVersion: number;
+  statusReason: string | null;
+  statusChangedAt: Date | null;
+  statusChangedById: string | null;
 }
 
 export interface HandoverCheck {

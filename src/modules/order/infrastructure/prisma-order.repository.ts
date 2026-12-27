@@ -379,6 +379,7 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
             subtotalVnd: true,
             memberDiscountVnd: true,
             promotionDiscountVnd: true,
+            manualDiscountVnd: true,
             costOfGoodsVnd: true,
           },
         }),
@@ -391,7 +392,10 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       return {
         completedCount: sums._count._all,
         grossVnd: sums._sum.subtotalVnd ?? 0,
-        discountVnd: (sums._sum.memberDiscountVnd ?? 0) + (sums._sum.promotionDiscountVnd ?? 0),
+        discountVnd:
+          (sums._sum.memberDiscountVnd ?? 0) +
+          (sums._sum.promotionDiscountVnd ?? 0) +
+          (sums._sum.manualDiscountVnd ?? 0),
         refundedVnd: refunds._sum.amountVnd ?? 0,
         actualCogsVnd: sums._sum.costOfGoodsVnd ?? 0,
         costedGrossVnd: costed._sum.subtotalVnd ?? 0,
@@ -405,13 +409,16 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       const earned = await db.loyaltyTransaction.findFirst({ where: { orderId, type: "EARN" } });
       if (!earned) return;
       const revoked = await db.loyaltyTransaction.findFirst({ where: { orderId, type: "REVOKE" } });
-      if (!revoked)
+      // RET: a line return may already have taken part of the points back (ADJUST).
+      const left = await db.loyaltyTransaction.aggregate({ where: { orderId }, _sum: { points: true } });
+      const remaining = left._sum.points ?? 0;
+      if (!revoked && remaining > 0)
         await db.loyaltyTransaction.create({
           data: {
             customerId: earned.customerId,
             orderId,
             type: "REVOKE",
-            points: -earned.points,
+            points: -remaining,
             expiresAt: earned.expiresAt,
             note: "Full simulated refund",
             createdAt: at,

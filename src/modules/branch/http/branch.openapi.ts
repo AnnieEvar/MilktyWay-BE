@@ -14,7 +14,14 @@ const zone = z.object({
 const branch = schemas.createBranchSchema
   .extend({ id: uuid, deliveryZones: z.array(zone) })
   .required();
-const terminal = schemas.createTerminalSchema.extend({ id: uuid, isActive: z.boolean() });
+const terminal = schemas.createTerminalSchema.extend({
+  id: uuid,
+  isActive: z.boolean(),
+  lockVersion: z.number().int().describe("SHIFT-01: send it back with PATCH /pos-terminals/{id}."),
+  statusReason: z.string().nullable(),
+  statusChangedAt: z.iso.datetime().nullable(),
+  statusChangedById: uuid.nullable(),
+});
 const shift = z.object({
   id: uuid,
   terminalId: uuid,
@@ -127,6 +134,20 @@ export const branchOpenApi = {
             "Each branch has at most one POS terminal. If one exists, creation returns 409.",
           status: 201,
           response: dataResponse(schemaRef("PosTerminal")),
+        },
+      ),
+    },
+    "/api/v1/pos-terminals/{id}": {
+      patch: branchOperation(
+        "setPosTerminalStatus",
+        "Suspend or resume a POS terminal (SHIFT-01)",
+        {
+          id: true,
+          browser: true,
+          body: schemas.terminalStatusSchema,
+          response: dataResponse(schemaRef("PosTerminal")),
+          description:
+            "terminals.manage (ADMIN, BRANCH_MANAGER of the branch). Saves the reason, time and author and writes an audit row POS_TERMINAL_SUSPENDED or POS_TERMINAL_RESUMED. 409 BR_TERMINAL_HAS_OPEN_SHIFT when suspending a terminal with an open shift or pending handover; 409 BR_TERMINAL_INACTIVE when resuming in an inactive branch; 409 BR_TERMINAL_STATUS_UNCHANGED; 409 BR_VERSION_CONFLICT for a stale lockVersion; 404 for an archived terminal. Held carts stay held. A suspended terminal opens no shift and takes no POS sale.",
         },
       ),
     },

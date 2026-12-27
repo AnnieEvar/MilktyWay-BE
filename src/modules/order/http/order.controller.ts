@@ -228,5 +228,32 @@ export function createOrderController(service: OrderService) {
       const input = schemas.discardDraftSchema.parse(req.body);
       res.json({ data: await service.discardDraft(context(res), param(req, "draftId"), input) });
     },
+    // --- RET-01..06 line returns ------------------------------------------------
+    async returnableItems(req: Request, res: Response) {
+      res.json({ data: await service.returnableItems(context(res), param(req, "orderId")) });
+    },
+    async createReturn(req: Request, res: Response) {
+      const input = schemas.createReturnSchema.parse(req.body);
+      res.status(201).json({ data: await service.createReturn(context(res), input) });
+    },
+    async listReturns(req: Request, res: Response) {
+      const query = schemas.returnListQuerySchema.parse(req.query);
+      const result = await service.listReturns(context(res), query);
+      res.json({
+        data: result.items,
+        meta: { page: query.page, pageSize: query.pageSize, total: result.total },
+      });
+    },
+    async getReturn(req: Request, res: Response) {
+      res.json({ data: await service.getReturn(context(res), param(req, "returnId")) });
+    },
+    async decideReturn(req: Request, res: Response) {
+      const input = schemas.decideReturnSchema.parse(req.body);
+      res.json({ data: await service.decideReturn(context(res), param(req, "returnId"), input) });
+    },
+    async completeReturn(req: Request, res: Response) {
+      const input = schemas.completeReturnSchema.parse(req.body);
+      res.json({ data: await service.completeReturn(context(res), param(req, "returnId"), input) });
+    },
   };
 }

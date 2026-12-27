@@ -60,6 +60,15 @@ const promotionCodes = z
   });
 
 // --- Q1 ---------------------------------------------------------------------
+/** M01: percent of the amount after member and promotion discounts; a reason is required. */
+const manualDiscount = z
+  .object({
+    percent: z.number().int().min(1).max(100),
+    reason: z.string().trim().min(3).max(200),
+  })
+  .strict()
+  .optional();
+
 export const quoteSchema = z
   .object({
     branchId: z.uuid(),
@@ -67,6 +76,7 @@ export const quoteSchema = z
     lines: lines(99),
     customerPhone: phone.optional(),
     promotionCodes,
+    manualDiscount,
   })
   .strict()
   .superRefine((input, ctx) => {
@@ -119,6 +129,7 @@ export const posOrderSchema = z
     promotionCodes,
     /** POS-TERM-04: the open shift the cashier confirmed. */
     expectedShiftId: z.uuid().optional(),
+    manualDiscount,
   })
   .strict();
 
@@ -336,4 +347,68 @@ export const resumeDraftSchema = z
   .strict();
 export const discardDraftSchema = z
   .object({ lockVersion: z.number().int().min(0), reason: z.string().trim().min(1).max(300) })
+  .strict();
+
+// --- RET-01..06 line returns --------------------------------------------------
+const stockItem = z
+  .object({
+    lotId: z.uuid(),
+    quantity: z
+      .string()
+      .regex(/^\d{1,9}(?:\.\d{1,3})?$/)
+      .refine((value) => Number(value) > 0, "Số lượng phải lớn hơn 0."),
+  })
+  .strict();
+export const createReturnSchema = z
+  .object({
+    orderId: z.uuid(),
+    mode: z.enum(["REFUND", "EXCHANGE"]),
+    reason: z.string().trim().min(3).max(300),
+    lines: z
+      .array(
+        z
+          .object({
+            orderItemId: z.uuid(),
+            quantity: z.number().int().min(1).max(99),
+            disposition: z.enum(["DISCARD", "NO_RESTOCK", "RESTOCK"]),
+            stockItems: z.array(stockItem).max(20).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(MAX_LINES),
+    /** EXCHANGE: the replacement items, priced at the counter to show the difference. */
+    replacementLines: lines(99).optional(),
+  })
+  .strict();
+export const returnListQuerySchema = z
+  .object({
+    branchId: z.uuid().optional(),
+    orderId: z.uuid().optional(),
+    status: z.enum(["PENDING", "APPROVED", "REJECTED", "COMPLETED"]).optional(),
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+    q: z.string().trim().min(1).max(100).optional(),
+    ...page,
+  })
+  .strict();
+export const decideReturnSchema = z
+  .object({
+    decision: z.enum(["APPROVE", "REJECT"]),
+    note: z.string().trim().min(3).max(300).optional(),
+    lockVersion: z.number().int().min(0),
+  })
+  .strict()
+  .refine((input) => input.decision === "APPROVE" || input.note !== undefined, {
+    path: ["note"],
+    message: "Từ chối cần ghi lý do.",
+  });
+export const completeReturnSchema = z
+  .object({
+    lockVersion: z.number().int().min(0),
+    /** Required when a refunded payment was cash (the refund leaves an open shift's drawer). */
+    shiftId: z.uuid().optional(),
+    /** EXCHANGE: the sale of the replacement items, made at the counter. */
+    replacementOrderId: z.uuid().optional(),
+  })
   .strict();
