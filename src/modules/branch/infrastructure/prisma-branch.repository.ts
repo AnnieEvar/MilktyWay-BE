@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { AppError, notFound } from "../../../shared/application/errors.js";
 import type { BranchRepository, BranchUnitOfWork } from "../application/ports/branch.repository.js";
-import type { CashShift, CashShiftHandover } from "../domain/branch.js";
+import type { CashShift, CashShiftHandover, CashShiftRejection } from "../domain/branch.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
 const terminalPublicFields = { id: true, branchId: true, code: true, isActive: true } as const;
@@ -12,7 +12,21 @@ const shiftInclude = {
 } as const;
 type ShiftRecord = Prisma.CashShiftGetPayload<{ include: typeof shiftInclude }>;
 
+/**
+ * The handover column holds either the pending handover or, after HANDOVER-02, only
+ * `{ lastRejection }` so the cashier can read why the count was sent back.
+ */
+function handoverState(json: unknown) {
+  const value = (json ?? null) as
+    (Partial<CashShiftHandover> & { lastRejection?: CashShiftRejection }) | null;
+  return {
+    handover: value?.id ? (value as CashShiftHandover) : null,
+    lastRejection: value?.lastRejection ?? null,
+  };
+}
+
 function toShift(record: ShiftRecord): CashShift {
+  const { handover, lastRejection } = handoverState(record.handover);
   return {
     id: record.id,
     terminalId: record.terminalId,
@@ -20,7 +34,8 @@ function toShift(record: ShiftRecord): CashShift {
     terminalCode: record.terminal.code,
     openedById: record.openedById,
     openedByName: record.openedBy.fullName,
-    handover: record.handover as unknown as CashShiftHandover | null,
+    handover,
+    lastRejection,
     closedById: record.closedById,
     openedAt: record.openedAt,
     closedAt: record.closedAt,
@@ -185,7 +200,34 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
         }),
       );
     },
-    async auditHandover(shift, actorId, action, handover) {
+    async rejectHandover(id, rejection) {
+      const { count } = await db.cashShift.updateMany({
+        where: { id, closedAt: null, handover: { path: ["id"], equals: rejection.handoverId } },
+        data: { handover: { lastRejection: { ...rejection } } },
+      });
+      if (!count) return null;
+      const record = await db.cashShift.findUniqueOrThrow({ where: { id }, include: shiftInclude });
+      return toShift(record);
+    },
+    async notifyHandoverRejected(shift, rejection) {
+      await db.staffNotification.createMany({
+        data: [
+          {
+            userId: rejection.requesterId,
+            eventKey: `cash-handover-rejected:${rejection.handoverId}`,
+            category: "shifts",
+            title: "Bàn giao ca bị trả lại",
+            message: `${rejection.reviewerName} yêu cầu kiểm đếm lại ca ${shift.terminalCode}: ${rejection.reason}`,
+            path: "/sales/shifts",
+            tone: "warning",
+            branchId: shift.branchId,
+            createdAt: new Date(rejection.rejectedAt),
+          },
+        ],
+        skipDuplicates: true,
+      });
+    },
+    async auditHandover(shift, actorId, action, handover, reason) {
       await db.auditLog.create({
         data: {
           actorId,
@@ -193,7 +235,7 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
           targetId: shift.id,
           targetType: "CASH_SHIFT",
           branchId: shift.branchId,
-          reason: handover.note ?? action,
+          reason: reason ?? handover.note ?? action,
           details: { ...handover, inventory: handover.inventory.map((line) => ({ ...line })) },
         },
       });

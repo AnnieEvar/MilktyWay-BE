@@ -281,6 +281,43 @@ export function createBranchService(deps: {
         return closed;
       });
     },
+    /** HANDOVER-02: the designated reviewer sends the count back; the shift stays open. */
+    async rejectHandover(
+      context: AuthContext,
+      id: string,
+      input: { handoverId: string; reason: string },
+    ) {
+      const principal = await identity.me(context);
+      if (principal.kind !== "STAFF" || principal.user.role !== "BRANCH_MANAGER") throw forbidden();
+      return unitOfWork.run(async (repo) => {
+        const shift = await scopedShift(repo, principal, id);
+        assertBranchPermission(principal, "shifts.verifyHandover", shift.branchId);
+        const handover = shift.handover;
+        if (shift.closedAt || !handover || handover.id !== input.handoverId) throw conflict();
+        if (handover.reviewerId !== principal.user.id || handover.requesterId === principal.user.id)
+          throw forbidden();
+        const rejection = {
+          handoverId: handover.id,
+          requesterId: handover.requesterId,
+          reviewerId: principal.user.id,
+          reviewerName: principal.user.fullName,
+          rejectedAt: clock().toISOString(),
+          reason: input.reason,
+        };
+        // A confirm or withdraw that won the race leaves nothing to reject.
+        const updated = await repo.rejectHandover(id, rejection);
+        if (!updated) throw conflict();
+        await repo.auditHandover(
+          shift,
+          principal.user.id,
+          "CASH_HANDOVER_REJECTED",
+          handover,
+          input.reason,
+        );
+        await repo.notifyHandoverRejected(shift, rejection);
+        return updated;
+      });
+    },
     async withdrawHandover(context: AuthContext, id: string, handoverId: string) {
       const principal = await identity.me(context);
       if (principal.kind !== "STAFF") throw forbidden();
