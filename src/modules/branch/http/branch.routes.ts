@@ -48,6 +48,12 @@ export function createBranchRouter(service: BranchService, auth: AuthService, co
     controller.confirmHandover,
   );
   router.post(
+    "/cash-shifts/:id/handover/reject",
+    browserBoundary,
+    protect,
+    controller.rejectHandover,
+  );
+  router.post(
     "/cash-shifts/:id/handover/withdraw",
     browserBoundary,
     protect,

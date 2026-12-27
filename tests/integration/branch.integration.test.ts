@@ -268,7 +268,53 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .set(pos)
       .expect(200)
       .expect(({ body }) => expect(body.data.status).toBe("HANDOVER_PENDING"));
-    const handover = { handoverId: pending.body.data.handover.id, confirmCash: true,
+    // HANDOVER-02: the reviewer sends the count back; the cashier counts again and resends.
+    const rejectBody = { handoverId: pending.body.data.handover.id, reason: "Thiếu 50.000đ, đếm lại" };
+    await request(app)
+      .post(`/api/v1/cash-shifts/${id}/handover/reject`)
+      .set(pos)
+      .send(rejectBody)
+      .expect(403);
+    const rejected = await request(app)
+      .post(`/api/v1/cash-shifts/${id}/handover/reject`)
+      .set(manager)
+      .send(rejectBody)
+      .expect(200);
+    expect(rejected.body.data).toMatchObject({
+      status: "OPEN",
+      handover: null,
+      closedAt: null,
+      lastRejection: {
+        handoverId: rejectBody.handoverId,
+        reviewerId: managerId,
+        reason: "Thiếu 50.000đ, đếm lại",
+      },
+    });
+    await request(app)
+      .post(`/api/v1/cash-shifts/${id}/handover/reject`)
+      .set(manager)
+      .send(rejectBody)
+      .expect(409);
+    expect(
+      await admin.auditLog.count({ where: { targetId: id, action: "CASH_HANDOVER_REJECTED" } }),
+    ).toBe(1);
+    const notice = await admin.staffNotification.findFirstOrThrow({
+      where: { eventKey: `cash-handover-rejected:${rejectBody.handoverId}` },
+    });
+    expect(notice.message).toContain("Thiếu 50.000đ");
+    await request(app)
+      .get(`/api/v1/pos-terminals/${terminalId}/status`)
+      .set(pos)
+      .expect(200)
+      .expect(({ body }) => expect(body.data.status).toBe("OPEN"));
+    const resent = await request(app)
+      .post(`/api/v1/cash-shifts/${id}/handover/request`)
+      .set(pos)
+      .send({ closingCashVnd: 750000, note: "Đã đếm lại", reviewerId: managerId })
+      .expect(200);
+    expect(resent.body.data).toMatchObject({ status: "HANDOVER_PENDING", lastRejection: null });
+    expect(resent.body.data.handover.id).not.toBe(rejectBody.handoverId);
+    const handover = { handoverId: resent.body.data.handover.id, confirmCash: true,
       confirmInventory: true, confirmRecount: true };
     await request(app).post(`/api/v1/cash-shifts/${id}/handover/confirm`).set(pos).send(handover).expect(403);
     const closed = await request(app)

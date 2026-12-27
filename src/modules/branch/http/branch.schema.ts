@@ -110,3 +110,6 @@ export const confirmHandoverSchema = z
   })
   .strict();
 export const withdrawHandoverSchema = z.object({ handoverId: idSchema }).strict();
+export const rejectHandoverSchema = z
+  .object({ handoverId: idSchema, reason: z.string().trim().min(1).max(300) })
+  .strict();
