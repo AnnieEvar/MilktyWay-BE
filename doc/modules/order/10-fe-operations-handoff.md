@@ -7,6 +7,7 @@ Mọi route dưới đây có prefix `/api/v1`. Ghi cần Bearer token, Origin �
 ## POS-TERM-02/04: quyền theo chi nhánh và ràng buộc ca
 
 - Thu ngân có assignment chi nhánh với `terminalId=null` được thao tác tại quầy hiện hành của chi nhánh khi có đúng quyền. Assignment quầy cụ thể vẫn giới hạn quầy; không tự thêm quyền collect/refund/read. Không thu hoặc hoàn tiền mặt tại quầy lưu trữ.
+- Đối soát đọc tuân theo phạm vi assignment: phân công cả chi nhánh xem được lịch sử ca của chi nhánh; phân công quầy cụ thể vẫn giới hạn quầy đó. Quy tắc đọc lịch sử không mở quyền thu/hoàn tại quầy lưu trữ.
 - Payment tạo/xác nhận dùng `payments.collect`, đối soát dùng `payments.read`, hoàn dùng `payments.refund`. Thu/hoàn tiền mặt cần ca mở. Ca chờ bàn giao chặn thu, hoàn tiền mặt và tạo đơn mới; trả phiếu hoặc rút bàn giao mở lại ca để làm việc bình thường.
 - Với `POST /pos/orders`, gửi `expectedShiftId` đã đọc từ `GET /pos-terminals/:id/status`, cùng `terminalId`. Giữ tương thích cho client cũ chưa gửi field này; FE mới nên luôn gửi, kể cả chốt giỏ giữ.
 - Trong transaction Serializable, BE khóa dòng ca và kiểm tra ca còn mở, đúng quầy và chưa chờ bàn giao. Ca thay đổi trả `409 OR_SHIFT_NOT_OPEN`, kèm `details.currentShiftId` và `details.handoverPending`, không ghi đơn/payment/promotion hoặc chuyển trạng thái giỏ. Giỏ FE cần được giữ để người dùng xác nhận lại ca mới.
@@ -38,6 +39,8 @@ Content-Type: application/json
 Cần `terminals.create` trong chi nhánh. Mỗi thay đổi thành công tăng version và ghi audit before/after cùng người/lý do. Version cũ trả `409 BR_VERSION_CONFLICT`.
 
 Quy tắc tạm ngưng đã chọn: không có ca chưa đóng, kể cả chờ bàn giao; không có giỏ HELD/CLAIMED liên quan tới quầy; không có đơn POS AWAITING_PAYMENT/UNPAID hoặc payment PENDING liên quan qua đơn/ca. Chặn ca mở bằng `BR_OPEN_SHIFT_EXISTS`; chặn việc chưa xong bằng `BR_TERMINAL_BUSY` với `draftCount`, `unpaidOrderCount`, `pendingPaymentCount`. Nhân viên giải quyết hoặc hủy đúng quy trình rồi thử lại; API không tự xóa giỏ hay giao dịch.
+
+Hủy lần thử payment chỉ cho phép thử thanh toán lại, không hủy đơn. Đơn AWAITING_PAYMENT còn chờ sẽ được giải quyết bằng thanh toán hợp lệ hoặc hết hạn qua worker hiện có; không đổi quy tắc hủy đơn chỉ để tắt quầy.
 
 Kích hoạt lại dùng chính ID quầy hiện hành và chi nhánh phải hoạt động. Không kích hoạt quầy đã lưu trữ (`BR_TERMINAL_ARCHIVED`) hoặc tạo quầy thứ hai để thay thao tác kích hoạt.
 
@@ -117,5 +120,7 @@ Tiền hoàn báo cáo theo business_date của đơn gốc, kể cả hoàn và
 Áp dụng migration của nhánh trước khi chạy API mới; chạy `npm.cmd run db:generate` sau pull. Nhánh có migration sales returns `202612260001`, và ba migration `202612270002`–`202612270004` cho version/mã người duyệt, giảm thủ công và idempotency phiếu trả. Không chạy seed demo để thay migration trên dữ liệu thật.
 
 Kiểm thử dùng PostgreSQL tạm qua `npm.cmd run test:integration`. Các ca mới tập trung ở `tests/integration/backend-operations.integration.test.ts`; stock issue/return/exchange ở `order-stock.integration.test.ts`. Không cần thay database triển khai để chạy các test này.
+
+Kiểm chứng 28/12/2026 sau khi merge PR #22: **138 unit test** và **268 integration test / 20 file** đạt; lint, typecheck và build đạt. PostgreSQL tạm áp dụng thành công toàn bộ **23 migration**. Đã kiểm tra đổi ca/retry giỏ giữ, branch-only cashier, quyền bị thu hồi sau chuyển chi nhánh, từ chối/gửi lại bàn giao, version quầy, cấu hình/giới hạn giảm thủ công, hóa đơn/báo cáo/hoàn khác ngày, đổi món và RESTOCK có kiểm nhận/chống gửi lặp. Chưa chạy migration trên database triển khai và chưa kiểm chứng R2/SMTP ngoài.
 
 FE cần gửi expectedShiftId, bỏ workaround ẩn payment/reconciliation cho assignment chi nhánh, dùng danh sách reviewer và snapshot mã nhân viên, nối reject, gửi version/lý do của quầy, nối Sales policy/M01 và sáu thao tác đổi/trả. M05/M06/M07 từ main đã có sẵn và được giữ khi merge. Cấu hình R2/SMTP thật và các nhu cầu VAT/quà SKU riêng/công nợ/thiết bị/P2 vẫn cần phạm vi hoặc thiết lập môi trường tương ứng.

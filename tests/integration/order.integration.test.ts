@@ -50,7 +50,8 @@ const key = () => ({ "Idempotency-Key": randomUUID() });
 async function closeShiftFixture(id: string, closingCashVnd: number) {
   const { openedAt, openedById } = await db.cashShift.findUniqueOrThrow({ where: { id } });
   await db.cashShift.update({
-    where: { id }, data: { closedAt: openedAt, closedById: openedById, closingCashVnd },
+    where: { id },
+    data: { closedAt: openedAt, closedById: openedById, closingCashVnd },
   });
 }
 
@@ -121,8 +122,11 @@ beforeAll(async () => {
     branchService: container.branchService,
     catalogService: container.catalogService,
     orderService: (orderService = container.orderService),
-    promotionService: container.promotionService, reportServices: container.reportServices,
-    operationsService: container.operationsService, inventoryService: container.inventoryService, paymentService: container.paymentService,
+    promotionService: container.promotionService,
+    reportServices: container.reportServices,
+    operationsService: container.operationsService,
+    inventoryService: container.inventoryService,
+    paymentService: container.paymentService,
     logger: pino({ enabled: false }),
     ready: async () => {},
   });
@@ -306,9 +310,13 @@ describe("S1 POS orders", () => {
       expectedTotalVnd: priced.totalVnd,
     };
     const staleKey = randomUUID();
-    await request(app).post(api("/pos/orders")).set(as.posA).set({"Idempotency-Key":staleKey})
-      .send({...counterBody, expectedShiftId:randomUUID()}).expect(409);
-    expect(await db.order.count({where:{idempotencyKey:staleKey}})).toBe(0);
+    await request(app)
+      .post(api("/pos/orders"))
+      .set(as.posA)
+      .set({ "Idempotency-Key": staleKey })
+      .send({ ...counterBody, expectedShiftId: randomUUID() })
+      .expect(409);
+    expect(await db.order.count({ where: { idempotencyKey: staleKey } })).toBe(0);
     const response = await request(app)
       .post(api("/pos/orders"))
       .set(as.posA)

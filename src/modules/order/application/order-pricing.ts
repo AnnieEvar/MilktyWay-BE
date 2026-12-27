@@ -65,7 +65,7 @@ export interface PricedOrder {
   priced: ReturnType<typeof priceLines>;
   member: Member | null;
   promotion: PromotionQuote;
-  /** `lineDiscountsVnd` = member share + promotion share of each line (BR-P14). */
+  /** `lineDiscountsVnd` includes member, promotion and manual shares of each line. */
   totals: PricedTotals;
   manualDiscountReason: string | null;
 }
