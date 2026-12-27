@@ -243,11 +243,13 @@ Header: `Idempotency-Key`, `Origin`, `X-Requested-With`, `Authorization`.
 - `201`: `{ "data": Order }`, kèm `payments[0]` có `changeVnd`.
 - Gửi lại cùng khóa và cùng nội dung: `200`.
 
+**POS-TERM-04 · `expectedShiftId` (UUID, tùy chọn).** FE gửi ID ca mà thu ngân đã xác nhận. Trong giao dịch tạo đơn, BE khóa dòng ca đang mở của quầy (`FOR UPDATE`) rồi mới kiểm tra, nên thao tác đóng ca hoặc gửi bàn giao không chen vào giữa lúc kiểm tra và lúc ghi đơn. Ca khác `expectedShiftId` thì trả `409 OR_SHIFT_NOT_OPEN`. Ca đang chờ bàn giao thì **luôn** bị từ chối, có hay không có `expectedShiftId`. Áp dụng cho cả đơn mới và đơn chuyển từ giỏ giữ. Nếu đơn đã ghi ở ca A nhưng mất phản hồi, gửi lại cùng `Idempotency-Key` và cùng nội dung sẽ trả đơn cũ (`200`) kể cả khi đã sang ca B.
+
 | Lỗi | Khi nào |
 |---|---|
 | `403 AUTH_FORBIDDEN` | Không có quyền `orders.pos` hoặc không được phân công chi nhánh của quầy |
 | `409 OR_TERMINAL_MISMATCH` | Phân công gắn quầy khác `terminalId` |
-| `409 OR_SHIFT_NOT_OPEN` | Quầy không có ca đang mở |
+| `409 OR_SHIFT_NOT_OPEN` | Quầy không có ca đang mở, ca đang chờ bàn giao, hoặc ca đang mở khác `expectedShiftId` (POS-TERM-04). `details: { currentShiftId, handoverPending }`. Không ghi gì: đơn, khoản thu, lượt dùng mã, giỏ giữ |
 | `422 OR_PAYMENT_INSUFFICIENT` | `tenderedVnd < totalVnd` |
 | `400`/`409 OR_IDEMPOTENCY_*`, `422 OR_LINES_INVALID`, `409 OR_TOTAL_CHANGED` | Như C1 |
 

@@ -89,6 +89,20 @@ export function createPaymentService(deps: {
     assertBranchPermission(principal, permission, order.branchId);
     return principal;
   }
+  /**
+   * POS-TERM-02: a cashier works the shifts of their terminal, or of every terminal of a branch
+   * they are assigned to without a terminal (one current terminal per branch, PR #19). The same
+   * rule as the branch module's visibleTerminalIds.
+   */
+  function coversShift(staff: Staff, shift: PaymentShift) {
+    return (
+      staff.user.role !== "POS_STAFF" ||
+      staff.user.assignments.some(
+        (a) =>
+          a.terminalId === shift.terminalId || (!a.terminalId && a.branchId === shift.branchId),
+      )
+    );
+  }
   async function shiftFor(
     repos: PaymentWork,
     staff: Staff,
@@ -98,11 +112,7 @@ export function createPaymentService(deps: {
     if (!id) throw paError("PA_SHIFT_REQUIRED", "Cần chọn ca đang mở.", 422);
     const shift = await repos.payments.findShift(id);
     if (!shift || shift.branchId !== order.branchId) throw notFound();
-    if (
-      staff.user.role === "POS_STAFF" &&
-      !staff.user.assignments.some((a) => a.terminalId === shift.terminalId)
-    )
-      throw forbidden();
+    if (!coversShift(staff, shift)) throw forbidden();
     if (shift.closedAt) throw paError("PA_SHIFT_CLOSED", "Ca thu tiền đã đóng.");
     return shift;
   }
@@ -588,12 +598,7 @@ export function createPaymentService(deps: {
         if (!shift) throw notFound();
         const principal = await deps.identity.me(context);
         assertBranchPermission(principal, "payments.read", shift.branchId);
-        if (principal.kind !== "STAFF") throw forbidden();
-        if (
-          principal.user.role === "POS_STAFF" &&
-          !principal.user.assignments.some((a) => a.terminalId === shift.terminalId)
-        )
-          throw forbidden();
+        if (principal.kind !== "STAFF" || !coversShift(principal, shift)) throw forbidden();
         const payments = await repos.payments.shiftPayments(id);
         const refunds = await repos.payments.shiftRefunds(id);
         const methods = paymentMethods.map((method) => {

@@ -102,6 +102,8 @@ export interface PosOrderInput {
   };
   expectedTotalVnd: number;
   promotionCodes?: string[] | undefined;
+  /** POS-TERM-04: the shift the cashier confirmed; a different current shift is refused. */
+  expectedShiftId?: string | undefined;
 }
 export interface OnlineOrderInput {
   branchId: string;
@@ -527,14 +529,35 @@ export function createOrderService(deps: OrderDeps) {
           if (assigned?.terminalId && assigned.terminalId !== terminal.id)
             throw orError(409, "OR_TERMINAL_MISMATCH", "Bạn được phân công ở quầy khác.");
           const branch = await activeBranch(repo, terminal.branchId);
-          const shifts = await repo.openShiftIds(terminal.id);
-          const shiftId = shifts.length === 1 ? shifts[0] : undefined;
-          if (!shiftId)
+          const shifts = await repo.lockOpenShifts(terminal.id);
+          const current = shifts.length === 1 ? shifts[0] : undefined;
+          // POS-TERM-04: nothing is written (order, payment, redemption, draft) on a refusal.
+          const details = {
+            currentShiftId: current?.id ?? null,
+            handoverPending: current?.handoverPending ?? false,
+          };
+          if (!current)
             throw orError(
               409,
               "OR_SHIFT_NOT_OPEN",
               "Quầy chưa mở ca. Vui lòng mở ca trước khi bán.",
+              details,
             );
+          if (current.handoverPending)
+            throw orError(
+              409,
+              "OR_SHIFT_NOT_OPEN",
+              "Ca đang chờ bàn giao, không bán thêm được. Rút yêu cầu bàn giao hoặc chờ quản lý xử lý.",
+              details,
+            );
+          if (input.expectedShiftId && input.expectedShiftId !== current.id)
+            throw orError(
+              409,
+              "OR_SHIFT_NOT_OPEN",
+              "Ca của quầy đã thay đổi. Vui lòng kiểm tra lại ca trước khi thu tiền.",
+              details,
+            );
+          const shiftId = current.id;
 
           const now = clock();
           const customer = input.customerPhone

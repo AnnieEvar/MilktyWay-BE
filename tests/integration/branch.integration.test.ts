@@ -338,6 +338,98 @@ describe("branch operations through HTTP and PostgreSQL", () => {
       .expect(201);
   });
 
+  it("HANDOVER-01 lists the managers a cashier can choose and records the chosen code", async () => {
+    const extra = async (code: string, fullName: string, status: "ACTIVE" | "LOCKED", at: string) => {
+      const user = await admin.user.create({
+        data: {
+          employeeCode: code,
+          fullName,
+          email: `${code.toLowerCase()}@example.test`,
+          passwordHash: "x",
+          role: "BRANCH_MANAGER",
+          status,
+        },
+      });
+      await admin.staffAssignment.create({ data: { userId: user.id, branchId: at } });
+      return user.id;
+    };
+    const twin = await extra("BR-MGR-TWIN", "MANAGER", "ACTIVE", branchId);
+    const elsewhere = await extra("BR-MGR-B", "AAA Other branch", "ACTIVE", otherBranchId);
+    const locked = await extra("BR-MGR-LOCKED", "AAA Locked", "LOCKED", branchId);
+    try {
+      const manager = await login("MANAGER");
+      const pos = await login("POS");
+      const id: string = (
+        await request(app)
+          .post("/api/v1/cash-shifts/open")
+          .set(manager)
+          .send({ terminalId, openingCashVnd: 100000 })
+          .expect(201)
+      ).body.data.id;
+      // POS_STAFF has no users.read, yet gets the candidates; same names differ by code.
+      const preview = await request(app)
+        .get(`/api/v1/cash-shifts/${id}/handover-preview`)
+        .set(pos)
+        .expect(200);
+      expect(preview.body.data.eligibleReviewers).toEqual([
+        { id: managerId, fullName: "MANAGER", employeeCode: "BR-MANAGER" },
+        { id: twin, fullName: "MANAGER", employeeCode: "BR-MGR-TWIN" },
+      ]);
+      // The manager previewing is not a candidate for themself.
+      const own = await request(app)
+        .get(`/api/v1/cash-shifts/${id}/handover-preview`)
+        .set(manager)
+        .expect(200);
+      expect(own.body.data.eligibleReviewers.map((r: { id: string }) => r.id)).toEqual([twin]);
+      for (const reviewerId of [elsewhere, locked])
+        await request(app)
+          .post(`/api/v1/cash-shifts/${id}/handover/request`)
+          .set(pos)
+          .send({ closingCashVnd: 100000, note: "Ca của quản lý", reviewerId })
+          .expect(422);
+
+      // The permission matrix takes the right away from managers: nobody can confirm.
+      await admin.permissionMatrix.update({
+        where: { id: "staff" },
+        data: { overrides: { "BRANCH_MANAGER:shifts.verifyHandover": false } },
+      });
+      try {
+        const none = await request(app)
+          .get(`/api/v1/cash-shifts/${id}/handover-preview`)
+          .set(pos)
+          .expect(200);
+        expect(none.body.data.eligibleReviewers).toEqual([]);
+        const refused = await request(app)
+          .post(`/api/v1/cash-shifts/${id}/handover/request`)
+          .set(pos)
+          .send({ closingCashVnd: 100000, note: "Ca của quản lý", reviewerId: managerId })
+          .expect(422);
+        expect(refused.body.error.code).toBe("BR_INVALID_REVIEWER");
+      } finally {
+        await admin.permissionMatrix.update({ where: { id: "staff" }, data: { overrides: {} } });
+      }
+
+      const requested = await request(app)
+        .post(`/api/v1/cash-shifts/${id}/handover/request`)
+        .set(pos)
+        .send({ closingCashVnd: 100000, note: "Ca của quản lý", reviewerId: twin })
+        .expect(200);
+      expect(requested.body.data.handover).toMatchObject({
+        reviewerId: twin,
+        reviewerName: "MANAGER",
+        reviewerEmployeeCode: "BR-MGR-TWIN",
+      });
+      const listed = await request(app)
+        .get(`/api/v1/cash-shifts?branchId=${branchId}&status=OPEN`)
+        .set(manager)
+        .expect(200);
+      expect(listed.body.data[0].handover.reviewerEmployeeCode).toBe("BR-MGR-TWIN");
+    } finally {
+      await admin.staffAssignment.deleteMany({ where: { userId: { in: [twin, elsewhere, locked] } } });
+      await admin.user.deleteMany({ where: { id: { in: [twin, elsewhere, locked] } } });
+    }
+  });
+
   it("prevents duplicate open shifts and operations outside the assigned branch", async () => {
     const manager = await login("MANAGER");
     const open = () =>

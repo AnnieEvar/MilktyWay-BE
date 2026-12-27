@@ -174,7 +174,12 @@ export function createBranchService(deps: {
             "A different closer must give a reason.",
           );
         const now = clock();
-        const reviewer = await repo.findHandoverReviewer(input.reviewerId, shift.branchId, now);
+        const [reviewer] = await repo.handoverReviewers({
+          branchId: shift.branchId,
+          now,
+          excludeId: principal.user.id,
+          id: input.reviewerId,
+        });
         if (!reviewer)
           throw new AppError(
             422,
@@ -205,6 +210,7 @@ export function createBranchService(deps: {
           requesterName: principal.user.fullName,
           requestedAt: now.toISOString(),
           reviewerName: reviewer.fullName,
+          reviewerEmployeeCode: reviewer.employeeCode,
           confirmedAt: null,
         };
         const updated = await repo.saveHandover(id, handover);
@@ -234,7 +240,14 @@ export function createBranchService(deps: {
       const principal = await identity.me(context);
       return unitOfWork.run(async (repo) => {
         const shift = await scopedShift(repo, principal, id);
-        return { shift, ...(await cashPreview(repo, shift)) };
+        if (principal.kind !== "STAFF") throw forbidden();
+        // HANDOVER-01: who the caller may send the handover to, without needing users.read.
+        const eligibleReviewers = await repo.handoverReviewers({
+          branchId: shift.branchId,
+          now: clock(),
+          excludeId: principal.user.id,
+        });
+        return { shift, ...(await cashPreview(repo, shift)), eligibleReviewers };
       });
     },
     async confirmHandover(

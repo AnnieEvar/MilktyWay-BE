@@ -117,6 +117,8 @@ export const posOrderSchema = z
       ),
     expectedTotalVnd: money,
     promotionCodes,
+    /** POS-TERM-04: the open shift the cashier confirmed. */
+    expectedShiftId: z.uuid().optional(),
   })
   .strict();
 

@@ -43,6 +43,8 @@ export interface CashShiftHandover {
   requestedAt: string;
   reviewerId: string;
   reviewerName: string;
+  /** HANDOVER-01: absent on handovers requested before it was recorded. */
+  reviewerEmployeeCode?: string;
   confirmedAt: string | null;
   expectedCashVnd: number;
   cashReceivedVnd: number;
@@ -50,6 +52,13 @@ export interface CashShiftHandover {
   closingCashVnd: number;
   note: string | null;
   inventory: HandoverCheck[];
+}
+
+/** HANDOVER-01: a manager the requester may choose to confirm the handover. */
+export interface HandoverReviewer {
+  id: string;
+  fullName: string;
+  employeeCode: string;
 }
 
 /** HANDOVER-02: the reviewer sent the handover back for a recount; the shift stays open. */
