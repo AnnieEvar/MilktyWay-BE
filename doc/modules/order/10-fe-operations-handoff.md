@@ -1,6 +1,6 @@
 # Bàn giao BE cho FE: POS, ca bán, giảm thủ công và đổi/trả
 
-Cập nhật 27/12/2026. Nguồn yêu cầu: FE nội bộ `API_CAN_BE_BO_SUNG.md` và `TONG_KET_TICH_HOP_API_FE.md` tại commit `618958b`, 26/12/2026 18:02 UTC+7. BE làm việc trên `feat/backend-operations-and-logic-fixes`, đã đưa `origin/main` tại `f6009b8` vào qua merge `b01c273`.
+Cập nhật 27/12/2026. Nguồn yêu cầu: FE nội bộ `API_CAN_BE_BO_SUNG.md` và `TONG_KET_TICH_HOP_API_FE.md` tại commit `618958b`, 26/12/2026 18:02 UTC+7. BE làm việc trên `feat/backend-operations-and-logic-fixes`, đã đưa `origin/main` tại `f6009b8` vào qua merge `b01c273`, sau đó cập nhật thêm `9414f63` (PR #22) xuất hiện trong phiên làm việc.
 
 Mọi route dưới đây có prefix `/api/v1`. Ghi cần Bearer token, Origin được cho phép và `X-Requested-With: MilktyWay`. Request/response đầy đủ nằm ở `/openapi.json` và `/docs`. Response chuẩn là `{ data, meta? }`.
 
@@ -9,7 +9,7 @@ Mọi route dưới đây có prefix `/api/v1`. Ghi cần Bearer token, Origin �
 - Thu ngân có assignment chi nhánh với `terminalId=null` được thao tác tại quầy hiện hành của chi nhánh khi có đúng quyền. Assignment quầy cụ thể vẫn giới hạn quầy; không tự thêm quyền collect/refund/read. Không thu hoặc hoàn tiền mặt tại quầy lưu trữ.
 - Payment tạo/xác nhận dùng `payments.collect`, đối soát dùng `payments.read`, hoàn dùng `payments.refund`. Thu/hoàn tiền mặt cần ca mở. Ca chờ bàn giao chặn thu, hoàn tiền mặt và tạo đơn mới; trả phiếu hoặc rút bàn giao mở lại ca để làm việc bình thường.
 - Với `POST /pos/orders`, gửi `expectedShiftId` đã đọc từ `GET /pos-terminals/:id/status`, cùng `terminalId`. Giữ tương thích cho client cũ chưa gửi field này; FE mới nên luôn gửi, kể cả chốt giỏ giữ.
-- Trong transaction Serializable, BE kiểm tra ca còn mở, đúng quầy và chưa chờ bàn giao. Ca thay đổi trả `409 OR_SHIFT_NOT_OPEN`, không ghi đơn/payment/promotion hoặc chuyển trạng thái giỏ. Giỏ FE cần được giữ để người dùng xác nhận lại ca mới.
+- Trong transaction Serializable, BE khóa dòng ca và kiểm tra ca còn mở, đúng quầy và chưa chờ bàn giao. Ca thay đổi trả `409 OR_SHIFT_NOT_OPEN`, kèm `details.currentShiftId` và `details.handoverPending`, không ghi đơn/payment/promotion hoặc chuyển trạng thái giỏ. Giỏ FE cần được giữ để người dùng xác nhận lại ca mới.
 - Nếu mất phản hồi sau thành công, retry đúng người/body/`Idempotency-Key` trả đơn cũ với HTTP 200, kể cả khi ca đã đóng và ca khác mở. Không thay `expectedShiftId` hoặc dữ liệu khác trong một retry dùng lại key cũ. Một lần bán mới dùng key mới.
 
 ## HANDOVER-01/02: chọn quản lý và kiểm đếm lại

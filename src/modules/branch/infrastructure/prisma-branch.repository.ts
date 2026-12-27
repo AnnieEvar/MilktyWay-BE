@@ -236,16 +236,15 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
       db.inventoryLot.count({
         where: { id: { in: ids }, warehouse: { branchId, isActive: true } },
       }),
-    async eligibleReviewers(branchId, excludeId, now) {
-      const matrix = await db.permissionMatrix.findUniqueOrThrow({ where: { id: "staff" } });
-      if (
-        (matrix.overrides as Record<string, boolean>)["BRANCH_MANAGER:shifts.verifyHandover"] ===
-        false
-      )
-        return [];
+    async handoverReviewers({ branchId, now, excludeId, id }) {
+      // The role-level permission matrix may take shifts.verifyHandover away from managers.
+      const matrix = await db.permissionMatrix.findUnique({ where: { id: "staff" } });
+      const overrides = (matrix?.overrides ?? {}) as Record<string, boolean>;
+      if (overrides["BRANCH_MANAGER:shifts.verifyHandover"] === false) return [];
       return db.user.findMany({
         where: {
-          id: { not: excludeId },
+          ...(id ? { id } : {}),
+          NOT: { id: excludeId },
           role: "BRANCH_MANAGER",
           status: "ACTIVE",
           assignments: {
@@ -253,7 +252,7 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
           },
         },
         select: { id: true, fullName: true, employeeCode: true },
-        orderBy: [{ fullName: "asc" }, { id: "asc" }],
+        orderBy: [{ fullName: "asc" }, { employeeCode: "asc" }],
       });
     },
     async saveHandover(id, handover) {

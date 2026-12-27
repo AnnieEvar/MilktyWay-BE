@@ -4,6 +4,7 @@ import type {
   CashShift,
   CashShiftHandover,
   CashShiftRejection,
+  HandoverReviewer,
   DeliveryZoneInput,
   Page,
   PageInput,
@@ -36,11 +37,6 @@ export interface BranchRepository {
     actorId: string,
     reason: string,
   ): Promise<void>;
-  eligibleReviewers(
-    branchId: string,
-    excludeId: string,
-    now: Date,
-  ): Promise<{ id: string; fullName: string; employeeCode: string }[]>;
   hasOpenShift(branchId: string): Promise<boolean>;
   listShifts(
     input: PageInput & {
@@ -55,6 +51,16 @@ export interface BranchRepository {
     id: string,
   ): Promise<{ cashReceivedVnd: number; cashRefundedVnd: number; pendingCount: number }>;
   handoverLots(branchId: string, ids: string[]): Promise<number>;
+  /**
+   * HANDOVER-01: active BRANCH_MANAGERs assigned to the branch now whose role still has
+   * shifts.verifyHandover, without `excludeId`; with `id`, only that user.
+   */
+  handoverReviewers(input: {
+    branchId: string;
+    now: Date;
+    excludeId: string;
+    id?: string;
+  }): Promise<HandoverReviewer[]>;
   saveHandover(id: string, handover: CashShiftHandover | null): Promise<CashShift>;
   /** Clears the pending handover only if it is still `handoverId`; null when it changed. */
   rejectHandover(id: string, rejection: CashShiftRejection): Promise<CashShift | null>;

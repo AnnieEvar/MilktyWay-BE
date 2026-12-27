@@ -90,16 +90,19 @@ export function createPaymentService(deps: {
     assertBranchPermission(principal, permission, order.branchId);
     return principal;
   }
-  function assertShiftScope(staff: Staff, shift: PaymentShift) {
-    if (
-      staff.user.role === "POS_STAFF" &&
-      !staff.user.assignments.some(
+  /**
+   * POS-TERM-02: a cashier works the shifts of their terminal, or of every terminal of a branch
+   * they are assigned to without a terminal (one current terminal per branch, PR #19). The same
+   * rule as the branch module's visibleTerminalIds.
+   */
+  function coversShift(staff: Staff, shift: PaymentShift) {
+    return (
+      staff.user.role !== "POS_STAFF" ||
+      staff.user.assignments.some(
         (a) =>
-          a.branchId === shift.branchId &&
-          (a.terminalId ? a.terminalId === shift.terminalId : shift.currentTerminal),
+          a.branchId === shift.branchId && (!a.terminalId || a.terminalId === shift.terminalId),
       )
-    )
-      throw forbidden();
+    );
   }
   async function shiftFor(
     repos: PaymentWork,
@@ -110,7 +113,7 @@ export function createPaymentService(deps: {
     if (!id) throw paError("PA_SHIFT_REQUIRED", "Cần chọn ca đang mở.", 422);
     const shift = await repos.payments.findShift(id);
     if (!shift || shift.branchId !== order.branchId) throw notFound();
-    assertShiftScope(staff, shift);
+    if (!coversShift(staff, shift)) throw forbidden();
     if (shift.handoverPending) throw paError("PA_HANDOVER_PENDING", "Shift handover is pending.");
     if (!shift.currentTerminal)
       throw paError("PA_TERMINAL_ARCHIVED", "Choose the branch's current terminal.");
@@ -625,8 +628,7 @@ export function createPaymentService(deps: {
         if (!shift) throw notFound();
         const principal = await deps.identity.me(context);
         assertBranchPermission(principal, "payments.read", shift.branchId);
-        if (principal.kind !== "STAFF") throw forbidden();
-        assertShiftScope(principal, shift);
+        if (principal.kind !== "STAFF" || !coversShift(principal, shift)) throw forbidden();
         const payments = await repos.payments.shiftPayments(id);
         const refunds = await repos.payments.shiftRefunds(id);
         const methods = paymentMethods.map((method) => {

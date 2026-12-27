@@ -168,6 +168,13 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       });
       return shifts.filter((shift) => !hasPendingHandover(shift.handover)).map((shift) => shift.id);
     },
+    async lockOpenShifts(terminalId) {
+      return db.$queryRaw<{ id: string; handoverPending: boolean }[]>`
+        SELECT shift_id::text AS id, COALESCE(handover ? 'id', false) AS "handoverPending"
+        FROM cash_shifts
+        WHERE terminal_id = ${terminalId}::uuid AND closed_at IS NULL
+        FOR UPDATE`;
+    },
     async openBranchShifts(branchId) {
       const shifts = await db.cashShift.findMany({
         where: { closedAt: null, terminal: { branchId, archivedAt: null, isActive: true } },

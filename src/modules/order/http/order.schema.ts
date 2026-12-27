@@ -67,7 +67,6 @@ export const posOrderSchema = z
       .object({ id: z.uuid(), lockVersion: z.number().int().min(0) })
       .strict()
       .optional(),
-    expectedShiftId: z.uuid().optional(),
     manualDiscount: manualDiscountInput.optional(),
     terminalId: z.uuid(),
     channel: z.enum(["COUNTER", "TAKEAWAY"]),
@@ -100,6 +99,8 @@ export const posOrderSchema = z
       ),
     expectedTotalVnd: money,
     promotionCodes,
+    /** POS-TERM-04: the open shift the cashier confirmed. */
+    expectedShiftId: z.uuid().optional(),
   })
   .strict();
 

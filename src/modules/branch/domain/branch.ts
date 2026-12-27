@@ -54,6 +54,13 @@ export interface CashShiftHandover {
   inventory: HandoverCheck[];
 }
 
+/** HANDOVER-01: a manager the requester may choose to confirm the handover. */
+export interface HandoverReviewer {
+  id: string;
+  fullName: string;
+  employeeCode: string;
+}
+
 /** HANDOVER-02: the reviewer sent the handover back for a recount; the shift stays open. */
 export interface CashShiftRejection {
   handoverId: string;

@@ -183,10 +183,12 @@ export const branchOpenApi = {
               cashReceivedVnd: z.number().int(),
               cashRefundedVnd: z.number().int(),
               lastRejection: shift.shape.lastRejection,
-              eligibleReviewers: z.array(
-                z.object({ id: z.uuid(), fullName: z.string(), employeeCode: z.string() }),
-              ),
               pendingCount: z.number().int(),
+              eligibleReviewers: z
+                .array(z.object({ id: uuid, fullName: z.string(), employeeCode: z.string() }))
+                .describe(
+                  "HANDOVER-01: active managers assigned to the shift's branch, with shifts.verifyHandover, other than the caller. Send one id as reviewerId; [] means nobody can confirm now.",
+                ),
             }),
           ),
         ),

@@ -66,7 +66,7 @@ Với tiền mặt, gọi `POST /payments/{id}/confirm`:
 { "outcome": "SUCCEEDED", "tenderedVnd": 100000, "note": "Đã nhận tiền mặt" }
 ```
 
-BE tính `changeVnd = tenderedVnd - amountVnd`. Thiếu tiền trả 422, không thay đổi đơn/giao dịch. Thành công chuyển đơn POS sang `CONFIRMED/PAID`. `POS_STAFF` chỉ thu tại quầy được phân công; quản lý thu trong chi nhánh được phân công. Ca đã đóng không được thu thêm; hủy phiên cũ rồi tạo lại với ca mở hợp lệ nếu đơn còn hạn.
+BE tính `changeVnd = tenderedVnd - amountVnd`. Thiếu tiền trả 422, không thay đổi đơn/giao dịch. Thành công chuyển đơn POS sang `CONFIRMED/PAID`. `POS_STAFF` chỉ thu tại quầy được phân công; nếu phân công chỉ có chi nhánh (`terminalId = null`) thì thu được ở ca của mọi quầy thuộc chi nhánh đó (POS-TERM-02, mỗi chi nhánh chỉ có một quầy hiện hành). Cùng quy tắc cho hoàn tiền theo ca và `GET /cash-shifts/{id}/reconciliation`. Quản lý thu trong chi nhánh được phân công. Ca đã đóng không được thu thêm; hủy phiên cũ rồi tạo lại với ca mở hợp lệ nếu đơn còn hạn.
 
 Chuyển khoản cũng có thể do nhân viên xác nhận qua `/confirm`. `/verify` dành cho `BRANCH_MANAGER`, bắt buộc ghi `note`, cùng quy tắc trạng thái/ca và có audit. Không có quyền admin thu tiền tại quầy; ADMIN có quyền đọc/hoàn tiền.
 
