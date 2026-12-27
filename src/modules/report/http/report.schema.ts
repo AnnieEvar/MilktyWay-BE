@@ -71,6 +71,7 @@ const expenseFields = {
   expenseDate: isoDate,
   description: z.string().trim().min(3).max(500),
   attachmentName: z.string().trim().min(1).max(200).nullable().optional(),
+  attachmentFileId: z.uuid().nullable().optional(),
 };
 export const expenseCreateSchema = z.object({ branchId: z.uuid(), ...expenseFields }).strict();
 export const expenseUpdateSchema = z
@@ -80,6 +81,7 @@ export const expenseUpdateSchema = z
     expenseDate: expenseFields.expenseDate.optional(),
     description: expenseFields.description.optional(),
     attachmentName: expenseFields.attachmentName,
+    attachmentFileId: expenseFields.attachmentFileId,
     lockVersion,
   })
   .strict();

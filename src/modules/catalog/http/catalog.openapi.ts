@@ -429,6 +429,27 @@ const recipe = recipeSummary.extend({
   steps: z.array(z.object({ stepNo: z.number().int(), instruction: z.string() })),
 });
 
+const recipeCost = z
+  .object({
+    basis: z.literal("AVERAGE_PASS_LOT"),
+    pricedAt: date,
+    totalVnd: z.number().int().nullable(),
+    perYieldUnitVnd: z.number().int().nullable(),
+    missingItems: z.array(z.object({ inventoryItemId: uuid, itemCode: z.string() })),
+    lines: z.array(
+      z.object({
+        inventoryItemId: uuid,
+        itemCode: z.string(),
+        quantity: decimal,
+        unitCostVnd: z.number().nullable(),
+        costVnd: z.number().int().nullable(),
+      }),
+    ),
+  })
+  .describe(
+    "M05: estimated cost priced now from the average PASS lot cost of each item, at the standard quantity (sugar/ice 100%). A VARIANT recipe is one size. totalVnd is never partial: null when any item has no priced lot (listed in missingItems).",
+  );
+
 const menuLock = z.object({
   id: uuid,
   branchId: uuid,
@@ -492,8 +513,19 @@ export const catalogOpenApi = {
     PriceListSummary: jsonSchema(priceListSummary),
     PriceList: jsonSchema(priceList),
     EffectivePrices: jsonSchema(effectivePrices),
-    RecipeSummary: jsonSchema(recipeSummary),
+    RecipeSummary: jsonSchema(
+      recipeSummary.extend({
+        estimatedCostVnd: z
+          .number()
+          .int()
+          .nullable()
+          .describe(
+            "M05: cost.totalVnd of GET /catalog/recipes/{id}; null when a price is missing.",
+          ),
+      }),
+    ),
     Recipe: jsonSchema(recipe),
+    RecipeDetail: jsonSchema(recipe.extend({ cost: recipeCost })),
     RecipeApproval: jsonSchema(z.object({ recipe, supersededRecipeId: uuid.nullable() })),
     MenuLock: jsonSchema(menuLock),
   },
@@ -833,7 +865,7 @@ export const catalogOpenApi = {
     "/api/v1/catalog/recipes/{recipeId}": {
       get: catalogOperation("getRecipe", "Get a recipe", {
         parameters: RECIPE,
-        response: data("Recipe"),
+        response: data("RecipeDetail"),
       }),
       patch: write("updateRecipe", "Update a draft recipe (ADMIN)", {
         parameters: RECIPE,

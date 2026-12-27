@@ -94,7 +94,8 @@ Trả `Promotion`. Ngoài phạm vi xem (nháp với người không phải ADMI
   "activate": false }
 ```
 
-- Mặc định khi bỏ trống: `description ""`, `minQuantity 1`, `branchMode ALL`, `usageScope CHAIN`, `oncePerMember false`, `stackWithMemberTier false`, `stacking EXCLUSIVE`, `priority 1`, `activate false`.
+- `benefit` (tối đa 200 ký tự) và `naturalRuleText` (tối đa 2000 ký tự) là nội dung ưu đãi và quy định viết tay (M07). Chỉ để hiển thị cho nhân viên và khách, việc tính giá không đọc hai trường này. Sửa được cả khi khuyến mãi đã có lượt dùng. Trả về trong `Promotion` và trong `GET /promotions/available`.
+- Mặc định khi bỏ trống: `description ""`, `benefit ""`, `naturalRuleText ""`, `minQuantity 1`, `branchMode ALL`, `usageScope CHAIN`, `oncePerMember false`, `stackWithMemberTier false`, `stacking EXCLUSIVE`, `priority 1`, `activate false`.
 - `BUY_X_GET_Y`: gửi `buyQuantity`, `giftQuantity`, bỏ `discountValue` (hoặc 0).
 - `activate: true` thì kiểm tra BR-P06 và tạo ở `ACTIVE`.
 - Response `201`: `{ "data": Promotion }`. Ghi audit `PROMOTION_CREATED` (thêm `PROMOTION_ACTIVATED` nếu kích hoạt).

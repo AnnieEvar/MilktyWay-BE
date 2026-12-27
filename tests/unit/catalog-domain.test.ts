@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { recipeCost } from "../../src/modules/catalog/application/recipes.service.js";
 import {
   NO_LOCKS,
   fromMilli,
@@ -582,5 +583,41 @@ describe("catalog requirements", () => {
     expect(toMilli("187.5")).toBe(187500);
     expect(fromMilli(toMilli("43.75"))).toBe("43.750");
     expect(() => toMilli("1.2345")).toThrow();
+  });
+});
+
+describe("M05 recipeCost", () => {
+  const items = [
+    { inventoryItemId: "a", itemCode: "TRA", quantity: "0.150" },
+    { inventoryItemId: "b", itemCode: "SUA", quantity: "0.040" },
+  ] as unknown as Parameters<typeof recipeCost>[0]["items"];
+  const at = new Date("2026-12-27T00:00:00Z");
+
+  it("sums exact line costs per yield unit", () => {
+    const cost = recipeCost(
+      { yieldQuantity: "2", items },
+      new Map([
+        ["a", 1000.5],
+        ["b", 333.33],
+      ]),
+      at,
+    );
+    expect(cost).toMatchObject({
+      totalVnd: 163,
+      perYieldUnitVnd: 82,
+      missingItems: [],
+      pricedAt: at,
+    });
+    expect(cost.lines.map((line) => line.costVnd)).toEqual([150, 13]);
+  });
+
+  it("never gives a partial total", () => {
+    const cost = recipeCost({ yieldQuantity: "1", items }, new Map([["a", 1000]]), at);
+    expect(cost).toMatchObject({
+      totalVnd: null,
+      perYieldUnitVnd: null,
+      missingItems: [{ inventoryItemId: "b", itemCode: "SUA" }],
+    });
+    expect(cost.lines[1]).toMatchObject({ unitCostVnd: null, costVnd: null });
   });
 });

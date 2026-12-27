@@ -17,6 +17,23 @@
 - Gửi `priority` cùng các trường nội dung khác thì đi theo quy tắc sửa nháp như cũ.
 - Tạo phiên bản mới từ phiên bản cũ thì giữ nguyên `priority`.
 
+## 2b. M05: giá vốn ước tính
+
+`GET /catalog/recipes/:id` trả thêm `cost`:
+
+```json
+{ "basis": "AVERAGE_PASS_LOT", "pricedAt": "2026-12-27T08:00:00.000Z",
+  "totalVnd": 9480, "perYieldUnitVnd": 9480,
+  "missingItems": [],
+  "lines": [ { "inventoryItemId": "uuid", "itemCode": "TRA-DEN", "quantity": "0.150",
+               "unitCostVnd": 42000, "costVnd": 6300 } ] }
+```
+
+- Giá lấy tại thời điểm gọi (`pricedAt`): bình quân gia quyền `unit_cost` của các lô `PASS` còn hàng của từng nguyên liệu. Lô `QUARANTINE` và lô đã hết không tính.
+- Tính theo định lượng chuẩn (đường, đá 100%). Công thức `VARIANT` là một size, nên `totalVnd` là giá vốn của size đó. `perYieldUnitVnd = totalVnd / yieldQuantity`, dùng cho công thức cốt.
+- Không bao giờ trả tổng thiếu: chỉ cần một nguyên liệu chưa có giá thì `totalVnd` và `perYieldUnitVnd` là `null`, nguyên liệu đó nằm trong `missingItems`, dòng của nó có `unitCostVnd` và `costVnd` là `null`.
+- `GET /catalog/recipes` trả `estimatedCostVnd` (bằng `cost.totalVnd`) cho từng dòng. Lọc theo `productId` để xem giá vốn từng size của một món.
+
 ## 3. RCP: thay nguyên liệu hàng loạt
 
 | Mã | Quy tắc |

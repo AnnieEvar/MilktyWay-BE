@@ -61,6 +61,8 @@ function toRecord(row: RecordRow): PromotionRecord {
   return {
     ...toRule({ ...row, branches: row.branches }),
     description: row.description,
+    benefit: row.benefit,
+    naturalRuleText: row.naturalRuleText,
     product: row.product,
     category: row.category,
     branches,
