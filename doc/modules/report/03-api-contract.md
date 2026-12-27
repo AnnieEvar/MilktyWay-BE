@@ -201,6 +201,8 @@ Query: `fromMonth`, `toMonth` (`YYYY-MM`, mặc định tháng trước; ≤ 12 
 { "id": "uuid", "code": "PC-CN01-0021", "branch": { "id": "uuid", "code": "CN01", "name": "Bến Nghé" },
   "category": "RENT", "amountVnd": 35000000, "expenseDate": "2026-10-28",
   "description": "Tiền thuê mặt bằng kỳ 2 tháng 10/2026", "attachmentName": "HD-VAT-892.pdf",
+  "attachmentFileId": "uuid",
+  "attachment": { "fileId": "uuid", "name": "HD-VAT-892.pdf", "contentType": "application/pdf", "sizeBytes": 182044 },
   "status": "APPROVED",
   "createdBy": { "id": "uuid", "name": "Trần Thu Hà" },
   "reviewedBy": { "id": "uuid", "name": "Chủ doanh nghiệp" }, "reviewedAt": "…", "reviewNote": null,
@@ -209,6 +211,8 @@ Query: `fromMonth`, `toMonth` (`YYYY-MM`, mặc định tháng trước; ≤ 12 
 ```
 
 `createdBy`, `reviewedBy` lấy tên từ bảng `users` lúc đọc.
+
+**Chứng từ đính kèm (M06).** Tải tệp bằng `POST /files?purpose=EXPENSE`, rồi gửi `attachmentFileId` ở E2 hoặc E3. Tệp phải ở trạng thái `READY`, đúng mục đích `EXPENSE`, do chính người gọi tải lên và chưa gắn với phiếu chi khác; sai thì trả `422 FILE_ATTACHMENT_INVALID`. Khi gắn tệp mà không gửi `attachmentName`, nhãn lấy theo tên tệp. `attachmentName` vẫn nhận chữ tự do như trước để tương thích. Xem tệp bằng `GET /files/{attachmentFileId}`: ADMIN và QLCN của chi nhánh phiếu chi được xem. Tệp đã gắn thì không xóa được (`409 FILE_IN_USE`).
 
 ### E1 `GET /expenses`
 
@@ -236,7 +240,7 @@ Response `201` `Expense`: `PENDING` khi người lập là QLCN; `APPROVED` (ng�
 
 ### E3 `PATCH /expenses/{expenseId}`
 
-Body: các field của E2 muốn đổi (trừ `branchId`) + `lockVersion`. Chỉ phiếu `PENDING`; QLCN chỉ sửa phiếu mình lập. Lỗi: `409 RP_INVALID_STATE`, `409 RP_VERSION_CONFLICT`, `403`.
+Body: các field của E2 muốn đổi (trừ `branchId`) + `lockVersion`. Chỉ phiếu `PENDING`; QLCN chỉ sửa phiếu mình lập. `attachmentFileId`: gửi id khác để thay tệp (tệp cũ được gỡ ra, người tải có thể xóa); `null` để gỡ tệp, khi đó `attachmentName` cũng về `null` nếu không gửi kèm; gửi lại đúng id đang gắn thì không đổi gì. Lỗi: `409 RP_INVALID_STATE`, `409 RP_VERSION_CONFLICT`, `403`.
 
 ### E4 `DELETE /expenses/{expenseId}?lockVersion=`
 

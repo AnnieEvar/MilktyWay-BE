@@ -39,6 +39,17 @@ const shift = z.object({
       inventory: z.array(z.object({ lotId: uuid, countedQuantity: z.string() })),
     })
     .nullable(),
+  lastRejection: z
+    .object({
+      handoverId: uuid,
+      requesterId: uuid,
+      reviewerId: uuid,
+      reviewerName: z.string(),
+      rejectedAt: z.iso.datetime(),
+      reason: z.string(),
+    })
+    .nullable()
+    .describe("Last handover sent back for a recount; cleared when a new handover is requested."),
   closedById: uuid.nullable(),
   openedAt: z.iso.datetime(),
   closedAt: z.iso.datetime().nullable(),
@@ -123,14 +134,6 @@ export const branchOpenApi = {
         response: dataResponse(schemaRef("PosTerminal")),
       }),
     },
-    "/api/v1/cash-shifts/{id}/handover/reject": {
-      post: branchOperation("rejectHandover", "Return the handover for recount", {
-        id: true,
-        browser: true,
-        body: schemas.rejectHandoverSchema,
-        response: shiftData,
-      }),
-    },
     "/api/v1/cash-shifts": {
       get: branchOperation("listCashShifts", "List visible cash shifts for a branch", {
         query: schemas.shiftListSchema,
@@ -206,6 +209,16 @@ export const branchOpenApi = {
           response: shiftData,
         },
       ),
+    },
+    "/api/v1/cash-shifts/{id}/handover/reject": {
+      post: branchOperation("rejectCashHandover", "Send a cash handover back for a recount", {
+        id: true,
+        browser: true,
+        body: schemas.rejectHandoverSchema,
+        response: shiftData,
+        description:
+          "HANDOVER-02. Only the designated reviewer (BRANCH_MANAGER with shifts.verifyHandover, not the requester). The shift goes back to OPEN with lastRejection { reason, reviewerName, rejectedAt }; the requester gets a notification and can count again and send a new handover. 409 when the handover is no longer pending (already confirmed, withdrawn or rejected).",
+      }),
     },
     "/api/v1/cash-shifts/{id}/handover/withdraw": {
       post: branchOperation("withdrawCashHandover", "Withdraw a pending cash shift handover", {

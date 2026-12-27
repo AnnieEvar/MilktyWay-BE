@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { notFound } from "../../../shared/application/errors.js";
 import { paError } from "../domain/payment.js";
+import { hasPendingHandover } from "../../branch/domain/handover-state.js";
 import type { OrderRepository } from "../../order/index.js";
 import type {
   PaymentRepository,
@@ -76,7 +77,7 @@ export function createPrismaPaymentRepository(db: Database): PaymentRepository {
             branchId: row.terminal.branchId,
             closedAt: row.closedAt,
             currentTerminal: row.terminal.archivedAt === null,
-            handoverPending: row.handover !== null && !row.closedAt,
+            handoverPending: hasPendingHandover(row.handover) && !row.closedAt,
             openingCashVnd: row.openingCashVnd,
             closingCashVnd: row.closingCashVnd,
           }

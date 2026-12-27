@@ -1715,6 +1715,8 @@ model Promotion {
   code                String                @unique
   name                String
   description         String                @default("")
+  benefit             String                @default("") @map("benefit_text")
+  naturalRuleText     String                @default("") @map("rule_text")
   status              PromotionStatus       @default(DRAFT)
   discountType        PromotionDiscountType @map("discount_type")
   discountValue       Int                   @map("discount_value")

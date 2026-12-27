@@ -73,6 +73,8 @@ const fieldsOf = (record: PromotionRecord): PromotionFields => ({
   code: record.code,
   name: record.name,
   description: record.description,
+  benefit: record.benefit,
+  naturalRuleText: record.naturalRuleText,
   discountType: record.discountType,
   discountValue: record.discountValue,
   buyQuantity: record.buyQuantity,

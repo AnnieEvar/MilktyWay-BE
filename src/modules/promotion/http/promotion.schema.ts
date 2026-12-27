@@ -21,6 +21,9 @@ const fields = {
     .pipe(z.string().regex(/^[A-Z0-9-]{3,30}$/)),
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(1000),
+  /** M07: shown with the promotion; pricing never reads it. */
+  benefit: z.string().trim().max(200),
+  naturalRuleText: z.string().trim().max(2000),
   discountType: z.enum(["PERCENT", "FIXED", "BUY_X_GET_Y"]),
   discountValue: z.number().int().min(0).max(10_000_000),
   buyQuantity: z.number().int().min(1).max(20).nullable(),
@@ -53,6 +56,8 @@ export const createSchema = z
   .object({
     ...fields,
     description: fields.description.default(""),
+    benefit: fields.benefit.default(""),
+    naturalRuleText: fields.naturalRuleText.default(""),
     discountValue: fields.discountValue.default(0),
     buyQuantity: fields.buyQuantity.default(null),
     giftQuantity: fields.giftQuantity.default(null),

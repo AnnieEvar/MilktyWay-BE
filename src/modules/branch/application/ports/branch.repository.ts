@@ -3,6 +3,7 @@ import type {
   BranchInput,
   CashShift,
   CashShiftHandover,
+  CashShiftRejection,
   DeliveryZoneInput,
   Page,
   PageInput,
@@ -40,10 +41,9 @@ export interface BranchRepository {
     id: string,
   ): Promise<{ cashReceivedVnd: number; cashRefundedVnd: number; pendingCount: number }>;
   handoverLots(branchId: string, ids: string[]): Promise<number>;
-  latestHandoverRejection(
-    id: string,
-  ): Promise<{ reason: string | null; createdAt: Date; actorId: string | null } | null>;
   saveHandover(id: string, handover: CashShiftHandover | null): Promise<CashShift>;
+  /** Clears the pending handover only if it is still `handoverId`; null when it changed. */
+  rejectHandover(id: string, rejection: CashShiftRejection): Promise<CashShift | null>;
   auditHandover(
     shift: CashShift,
     actorId: string,
@@ -51,6 +51,7 @@ export interface BranchRepository {
     handover: CashShiftHandover,
     reason?: string,
   ): Promise<void>;
+  notifyHandoverRejected(shift: CashShift, rejection: CashShiftRejection): Promise<void>;
   openShift(input: {
     terminalId: string;
     openedById: string;

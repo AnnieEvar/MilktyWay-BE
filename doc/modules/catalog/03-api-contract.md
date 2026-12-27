@@ -59,8 +59,8 @@ Thuộc [đặc tả Catalog](README.md). Đường dẫn gốc `/api/v1`. Mọi
 | L11 | POST | `/catalog/price-lists/{priceListId}/apply` | `catalog.manage` + `catalog.approve` | Áp dụng: `DRAFT → APPROVED` trong một bước (gửi duyệt + duyệt) |
 | L10 | GET | `/catalog/prices?productId=&at=` | `catalog.read` | Giá hiệu lực của một món (size và tùy chọn) tại một thời điểm |
 | **Công thức** | | | | |
-| E1 | GET | `/catalog/recipes?targetType=&productId=&optionValueId=&outputItemId=&status=&page=&pageSize=` | `catalog.read` | Danh sách |
-| E2 | GET | `/catalog/recipes/{recipeId}` | `catalog.read` | Chi tiết kèm dòng nguyên liệu và các bước |
+| E1 | GET | `/catalog/recipes?targetType=&productId=&optionValueId=&outputItemId=&status=&page=&pageSize=` | `catalog.read` | Danh sách, kèm `estimatedCostVnd` (M05) |
+| E2 | GET | `/catalog/recipes/{recipeId}` | `catalog.read` | Chi tiết kèm dòng nguyên liệu, các bước và `cost` giá vốn ước tính (M05) |
 | E3 | POST | `/catalog/recipes` | `catalog.manage` | Tạo nháp (mới, hoặc từ một phiên bản có sẵn) |
 | E4 | PATCH | `/catalog/recipes/{recipeId}` | `catalog.manage` | Sửa nháp |
 | E5 | DELETE | `/catalog/recipes/{recipeId}` | `catalog.manage` | Xóa nháp hoặc bản bị từ chối |

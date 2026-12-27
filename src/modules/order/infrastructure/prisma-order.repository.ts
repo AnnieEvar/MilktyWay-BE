@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { AppError, notFound } from "../../../shared/application/errors.js";
 import { createPrismaCatalogRepository } from "../../catalog/infrastructure/prisma-catalog.repository.js";
 import { createPrismaPromotionRepository } from "../../promotion/infrastructure/prisma-promotion.repository.js";
+import { hasPendingHandover } from "../../branch/domain/handover-state.js";
 import { createPrismaDraftRepository } from "./prisma-draft.repository.js";
 import { consumeStockForOrder } from "../../inventory/infrastructure/order-consumption.js";
 import { dateOnly } from "../domain/identity.js";
@@ -148,10 +149,10 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
       }),
     async openShiftIds(terminalId) {
       const shifts = await db.cashShift.findMany({
-        where: { terminalId, closedAt: null, handover: { equals: Prisma.DbNull } },
-        select: { id: true },
+        where: { terminalId, closedAt: null },
+        select: { id: true, handover: true },
       });
-      return shifts.map((shift) => shift.id);
+      return shifts.filter((shift) => !hasPendingHandover(shift.handover)).map((shift) => shift.id);
     },
     async openBranchShifts(branchId) {
       const shifts = await db.cashShift.findMany({

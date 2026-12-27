@@ -52,6 +52,16 @@ export interface CashShiftHandover {
   inventory: HandoverCheck[];
 }
 
+/** HANDOVER-02: the reviewer sent the handover back for a recount; the shift stays open. */
+export interface CashShiftRejection {
+  handoverId: string;
+  requesterId: string;
+  reviewerId: string;
+  reviewerName: string;
+  rejectedAt: string;
+  reason: string;
+}
+
 export interface CashShift {
   id: string;
   terminalId: string;
@@ -60,6 +70,7 @@ export interface CashShift {
   openedById: string;
   openedByName: string;
   handover: CashShiftHandover | null;
+  lastRejection: CashShiftRejection | null;
   closedById: string | null;
   openedAt: Date;
   closedAt: Date | null;

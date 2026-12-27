@@ -131,6 +131,17 @@ export function createBranchController(service: BranchService) {
         ),
       });
     },
+    async rejectHandover(req: Request, res: Response) {
+      res.json({
+        data: shiftResponse(
+          await service.rejectHandover(
+            context(res),
+            schemas.idSchema.parse(req.params.id),
+            schemas.rejectHandoverSchema.parse(req.body),
+          ),
+        ),
+      });
+    },
     async withdrawHandover(req: Request, res: Response) {
       const { handoverId } = schemas.withdrawHandoverSchema.parse(req.body);
       res.json({

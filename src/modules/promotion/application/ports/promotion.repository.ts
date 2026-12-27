@@ -18,6 +18,8 @@ export interface Ref {
 
 export interface PromotionRecord extends PromotionRule {
   description: string;
+  benefit: string;
+  naturalRuleText: string;
   product: Ref | null;
   category: Ref | null;
   branches: Ref[];
@@ -34,6 +36,9 @@ export interface PromotionFields {
   code: string;
   name: string;
   description: string;
+  /** M07: display text only; never read by pricing. */
+  benefit: string;
+  naturalRuleText: string;
   discountType: DiscountType;
   discountValue: number;
   buyQuantity: number | null;
