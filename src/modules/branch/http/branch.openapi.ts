@@ -30,6 +30,10 @@ const shift = z.object({
       requestedAt: z.iso.datetime(),
       reviewerId: uuid,
       reviewerName: z.string(),
+      reviewerEmployeeCode: z
+        .string()
+        .optional()
+        .describe("HANDOVER-01: absent on handovers requested before it was recorded."),
       confirmedAt: z.iso.datetime().nullable(),
       expectedCashVnd: z.number().int(),
       cashReceivedVnd: z.number().int(),
@@ -167,6 +171,11 @@ export const branchOpenApi = {
               cashReceivedVnd: z.number().int(),
               cashRefundedVnd: z.number().int(),
               pendingCount: z.number().int(),
+              eligibleReviewers: z
+                .array(z.object({ id: uuid, fullName: z.string(), employeeCode: z.string() }))
+                .describe(
+                  "HANDOVER-01: active managers assigned to the shift's branch, with shifts.verifyHandover, other than the caller. Send one id as reviewerId; [] means nobody can confirm now.",
+                ),
             }),
           ),
         ),

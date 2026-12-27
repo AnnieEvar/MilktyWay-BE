@@ -175,18 +175,25 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
       db.inventoryLot.count({
         where: { id: { in: ids }, warehouse: { branchId, isActive: true } },
       }),
-    findHandoverReviewer: (id, branchId, now) =>
-      db.user.findFirst({
+    async handoverReviewers({ branchId, now, excludeId, id }) {
+      // The role-level permission matrix may take shifts.verifyHandover away from managers.
+      const matrix = await db.permissionMatrix.findUnique({ where: { id: "staff" } });
+      const overrides = (matrix?.overrides ?? {}) as Record<string, boolean>;
+      if (overrides["BRANCH_MANAGER:shifts.verifyHandover"] === false) return [];
+      return db.user.findMany({
         where: {
-          id,
+          ...(id ? { id } : {}),
+          NOT: { id: excludeId },
           role: "BRANCH_MANAGER",
           status: "ACTIVE",
           assignments: {
             some: { branchId, startedAt: { lte: now }, endedAt: null, branch: { isActive: true } },
           },
         },
-        select: { id: true, fullName: true },
-      }),
+        select: { id: true, fullName: true, employeeCode: true },
+        orderBy: [{ fullName: "asc" }, { employeeCode: "asc" }],
+      });
+    },
     async saveHandover(id, handover) {
       return toShift(
         await db.cashShift.update({

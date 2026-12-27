@@ -6,6 +6,7 @@ import { createApp } from "../../src/app.js";
 import { createContainer } from "../../src/bootstrap/container.js";
 import { loadConfig } from "../../src/config/env.js";
 import { createPrismaClient } from "../../src/shared/infrastructure/database/prisma-client.js";
+import { Prisma } from "../../src/generated/prisma/client.js";
 
 const runtimeUrl = process.env.TEST_DATABASE_URL;
 const adminUrl = process.env.TEST_ADMIN_DATABASE_URL;
@@ -67,7 +68,7 @@ async function online(method = "BANK_TRANSFER", auth: Record<string, string> = b
       lines: lines(),
       expectedTotalVnd: quote.body.data.totalVnd,
       paymentMethod: method,
-      recipient: { name: "Khách kiểm thử", phone: "0909888777", address: "12 Nguyễn Huệ, TP.HCM" },
+      recipient: { name: "KhÃ¡ch kiá»ƒm thá»­", phone: "0909888777", address: "12 Nguyá»…n Huá»‡, TP.HCM" },
     })
     .expect(201);
   return {
@@ -380,7 +381,7 @@ describe("simulated payments", () => {
     await request(app)
       .post(api(`/payments/${payment.id}/verify`))
       .set(manager)
-      .send({ note: "Đã xác nhận chuyển khoản giả lập" })
+      .send({ note: "ÄÃ£ xÃ¡c nháº­n chuyá»ƒn khoáº£n giáº£ láº­p" })
       .expect(200);
     expect(
       await db.auditLog.count({ where: { targetId: payment.id, action: "PAYMENT_CONFIRMED" } }),
@@ -414,7 +415,7 @@ describe("simulated payments", () => {
     const path = api(`/payments/${payment.id}/refunds`);
     const part = Math.floor(payment.amountVnd / 2);
     const headers = key();
-    const input = { amountVnd: part, reason: "Hoàn giả lập lần một" };
+    const input = { amountVnd: part, reason: "HoÃ n giáº£ láº­p láº§n má»™t" };
     const first = (await request(app).post(path).set(manager).set(headers).send(input).expect(201))
       .body.data;
     expect(
@@ -429,7 +430,7 @@ describe("simulated payments", () => {
           .post(path)
           .set(manager)
           .set(key())
-          .send({ amountVnd: rest, reason: "Hoàn phần còn lại" }),
+          .send({ amountVnd: rest, reason: "HoÃ n pháº§n cÃ²n láº¡i" }),
       ),
     );
     expect(results.map((r) => r.status).sort()).toEqual([201, 422]);
@@ -536,7 +537,7 @@ describe("simulated payments", () => {
       where: { orderId: order.id, type: "EARN" },
     });
     const headers = key();
-    const input = { amountVnd: payment.amountVnd, reason: "Hoàn toàn bộ đơn thành viên" };
+    const input = { amountVnd: payment.amountVnd, reason: "HoÃ n toÃ n bá»™ Ä‘Æ¡n thÃ nh viÃªn" };
     await request(app)
       .post(api(`/payments/${payment.id}/refunds`))
       .set(manager)
@@ -613,7 +614,7 @@ describe("simulated payments", () => {
       .send({
         expectedStatus: "CONFIRMED",
         reason: "STORE_CANCELLED",
-        note: "Cần hoàn tiền sau đóng ca",
+        note: "Cáº§n hoÃ n tiá»n sau Ä‘Ã³ng ca",
       })
       .expect(409);
     shiftId = (
@@ -628,13 +629,13 @@ describe("simulated payments", () => {
       .post(refundPath)
       .set(manager)
       .set(key())
-      .send({ amountVnd: 1, reason: "Không hoàn một phần đơn đang xử lý", shiftId })
+      .send({ amountVnd: 1, reason: "KhÃ´ng hoÃ n má»™t pháº§n Ä‘Æ¡n Ä‘ang xá»­ lÃ½", shiftId })
       .expect(409);
     await request(app)
       .post(refundPath)
       .set(manager)
       .set(key())
-      .send({ amountVnd: order.totalVnd, reason: "Hoàn và hủy đơn", shiftId })
+      .send({ amountVnd: order.totalVnd, reason: "HoÃ n vÃ  há»§y Ä‘Æ¡n", shiftId })
       .expect(201);
     expect(await db.order.findUniqueOrThrow({ where: { id: order.id } })).toMatchObject({
       status: "CANCELLED",
@@ -648,4 +649,127 @@ describe("simulated payments", () => {
     ).body.data;
     expect(reconciliation.expectedCashVnd).toBe(200_000 - order.totalVnd);
   });
+  it("POS-TERM-02 lets a cashier assigned to the branch only collect and reconcile there", async () => {
+    const passwordHash = await container.passwords.hash("Test-password-2026!");
+    const other = await db.branch.findFirstOrThrow({ where: { code: "CN02" } });
+    for (const [code, at] of [
+      ["PA-POS-BR", branchId],
+      ["PA-POS-CN02", other.id],
+    ] as const)
+      await db.user.create({
+        data: {
+          employeeCode: code,
+          role: "POS_STAFF",
+          fullName: code,
+          email: `${code.toLowerCase()}@example.test`,
+          passwordHash,
+          assignments: {
+            create: { branchId: at, startedAt: new Date(now.getTime() - 86_400_000) },
+          },
+        },
+      });
+    const branchCashier = await login("pa-pos-br@example.test");
+    const outsider = await login("pa-pos-cn02@example.test");
+    const order = await cashOrder();
+    await request(app)
+      .post(api(`/orders/${order.id}/payments`))
+      .set(outsider)
+      .set(key())
+      .send({ method: "CASH", shiftId })
+      .expect(404);
+    const payment = (
+      await request(app)
+        .post(api(`/orders/${order.id}/payments`))
+        .set(branchCashier)
+        .set(key())
+        .send({ method: "CASH", shiftId })
+        .expect(201)
+    ).body.data;
+    await request(app)
+      .post(api(`/payments/${payment.id}/confirm`))
+      .set(branchCashier)
+      .send({ tenderedVnd: order.totalVnd })
+      .expect(200);
+    expect((await db.payment.findUniqueOrThrow({ where: { id: payment.id } })).shiftId).toBe(
+      shiftId,
+    );
+    await request(app)
+      .get(api(`/cash-shifts/${shiftId}/reconciliation`))
+      .set(branchCashier)
+      .expect(200);
+    await request(app)
+      .get(api(`/cash-shifts/${shiftId}/reconciliation`))
+      .set(outsider)
+      .expect(403);
+  });
+
+  it("POS-TERM-04 refuses a sale when the confirmed shift is no longer the open one", async () => {
+    const quote = await request(app)
+      .post(api("/orders/quote"))
+      .set(pos)
+      .send({ branchId, channel: "COUNTER", lines: lines() })
+      .expect(200);
+    const total: number = quote.body.data.totalVnd;
+    const sell = (expectedShiftId: string | undefined, idempotencyKey = randomUUID()) =>
+      request(app)
+        .post(api("/pos/orders"))
+        .set(pos)
+        .set({ "Idempotency-Key": idempotencyKey })
+        .send({
+          terminalId,
+          channel: "COUNTER",
+          lines: lines(),
+          expectedTotalVnd: total,
+          payment: { method: "CASH", tenderedVnd: total },
+          ...(expectedShiftId ? { expectedShiftId } : {}),
+        });
+    const first = shiftId;
+    const sold = await sell(first).expect(201);
+    expect((await db.order.findUniqueOrThrow({ where: { id: sold.body.data.id } })).shiftId).toBe(
+      first,
+    );
+
+    // A sale written at A whose response was lost; then A closes and B opens.
+    const lostKey = randomUUID();
+    const lost = await sell(first, lostKey).expect(201);
+    await closeShiftFixture(first, 100_000);
+    shiftId = (
+      await request(app)
+        .post(api("/cash-shifts/open"))
+        .set(manager)
+        .send({ terminalId, openingCashVnd: 300_000 })
+        .expect(201)
+    ).body.data.id;
+    const replay = await sell(first, lostKey).expect(200);
+    expect(replay.body.data.id).toBe(lost.body.data.id);
+    expect(await db.order.count({ where: { idempotencyKey: lostKey } })).toBe(1);
+
+    const stale = await sell(first).expect(409);
+    expect(stale.body.error).toMatchObject({
+      code: "OR_SHIFT_NOT_OPEN",
+      details: { currentShiftId: shiftId, handoverPending: false },
+    });
+    expect(await db.order.count({ where: { shiftId } })).toBe(0);
+    expect(await db.payment.count({ where: { shiftId } })).toBe(0);
+
+    // A shift waiting for its handover takes no more sales, confirmed or not.
+    await db.cashShift.update({
+      where: { id: shiftId },
+      data: { handover: { id: randomUUID(), requesterId: randomUUID() } },
+    });
+    for (const expected of [shiftId, undefined]) {
+      const waiting = await sell(expected).expect(409);
+      expect(waiting.body.error).toMatchObject({
+        code: "OR_SHIFT_NOT_OPEN",
+        details: { currentShiftId: shiftId, handoverPending: true },
+      });
+    }
+    await db.cashShift.update({ where: { id: shiftId }, data: { handover: Prisma.DbNull } });
+    expect(await db.order.count({ where: { shiftId } })).toBe(0);
+
+    const current = await sell(shiftId).expect(201);
+    expect(current.body.data.shiftId).toBe(shiftId);
+    await sell(undefined).expect(201);
+  });
+
 });

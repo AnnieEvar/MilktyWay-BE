@@ -568,6 +568,7 @@ export const orderOpenApi = {
           "orders.pos at the terminal the staff member is assigned to (409 OR_TERMINAL_MISMATCH), which must have an open shift (409 OR_SHIFT_NOT_OPEN). By default the order starts CONFIRMED and PAID. With payment.defer=true it starts AWAITING_PAYMENT/UNPAID; use PA to create and confirm a payment session before kitchen preparation.",
           "CASH needs tenderedVnd ≥ total (422 OR_PAYMENT_INSUFFICIENT); changeVnd is returned. Same idempotency rules as C1.",
           "M01: draft = { id, lockVersion } sells a held cart: in the same transaction the cart becomes CONVERTED and points to the order. Only whoever holds the claim (POS-05), or the holder of a cart nobody resumed, may sell it (409 OR_DRAFT_CLAIMED, OR_DRAFT_CLOSED, OR_VERSION_CONFLICT; no order is created then). The lines of this body are what is sold. A retry with the same Idempotency-Key returns the same order.",
+          "POS-TERM-04: send expectedShiftId = the open shift the cashier confirmed. The shift row is locked for the sale, so a close or handover cannot interleave. 409 OR_SHIFT_NOT_OPEN with details { currentShiftId, handoverPending } when the terminal has no open shift, its shift waits for a handover (always refused, with or without expectedShiftId) or its open shift is not expectedShiftId; nothing is written then (order, payment, redemption, held cart). A retry with the same Idempotency-Key and body returns the order already created, even after the shift changed.",
         ].join("\n\n"),
       }),
     },

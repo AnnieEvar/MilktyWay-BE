@@ -289,6 +289,11 @@ export interface OrderRepository extends PromotionPricingRepository, DraftReposi
   findTerminal(terminalId: string): Promise<TerminalRef | null>;
   /** Ids of the shifts of a terminal that are still open. */
   openShiftIds(terminalId: string): Promise<string[]>;
+  /**
+   * POS-TERM-04: the open shifts of a terminal, row-locked until the transaction ends so a close
+   * or handover request cannot slip in between the check and the sale.
+   */
+  lockOpenShifts(terminalId: string): Promise<{ id: string; handoverPending: boolean }[]>;
   /** Open cash shifts of every active terminal of a branch (COD collected by a manager). */
   openBranchShifts(branchId: string): Promise<{ id: string; terminalCode: string }[]>;
   /** Catalog data of a branch at a moment, read through the current transaction. */
