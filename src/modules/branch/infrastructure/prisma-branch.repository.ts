@@ -4,7 +4,16 @@ import type { BranchRepository, BranchUnitOfWork } from "../application/ports/br
 import type { CashShift, CashShiftHandover, CashShiftRejection } from "../domain/branch.js";
 
 type Database = PrismaClient | Prisma.TransactionClient;
-const terminalPublicFields = { id: true, branchId: true, code: true, isActive: true } as const;
+const terminalPublicFields = {
+  id: true,
+  branchId: true,
+  code: true,
+  isActive: true,
+  lockVersion: true,
+  statusReason: true,
+  statusChangedAt: true,
+  statusChangedById: true,
+} as const;
 const terminalProjection = { branchId: true, code: true } as const;
 const shiftInclude = {
   terminal: { select: terminalProjection },
@@ -102,6 +111,11 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
             branchId: terminal.branchId,
             code: terminal.code,
             isActive: terminal.isActive,
+            lockVersion: terminal.lockVersion,
+            statusReason: terminal.statusReason,
+            statusChangedAt: terminal.statusChangedAt,
+            statusChangedById: terminal.statusChangedById,
+            archivedAt: terminal.archivedAt,
             branchIsActive: terminal.branch.isActive,
           }
         : null;
@@ -232,6 +246,33 @@ export function createPrismaBranchRepository(db: Database): BranchRepository {
           },
         ],
         skipDuplicates: true,
+      });
+    },
+    async setTerminalStatus(id, lockVersion, change) {
+      const { count } = await db.posTerminal.updateMany({
+        where: { id, lockVersion, archivedAt: null },
+        data: {
+          isActive: change.isActive,
+          statusReason: change.reason,
+          statusChangedAt: change.at,
+          statusChangedById: change.actorId,
+          lockVersion: { increment: 1 },
+        },
+      });
+      if (!count) return null;
+      return db.posTerminal.findUniqueOrThrow({ where: { id }, select: terminalPublicFields });
+    },
+    async auditTerminal(terminal, actorId, action, reason, details) {
+      await db.auditLog.create({
+        data: {
+          actorId,
+          action,
+          targetId: terminal.id,
+          targetType: "POS_TERMINAL",
+          branchId: terminal.branchId,
+          reason,
+          details: { code: terminal.code, ...details } as Prisma.InputJsonValue,
+        },
       });
     },
     async auditHandover(shift, actorId, action, handover, reason) {

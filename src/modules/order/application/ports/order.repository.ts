@@ -130,6 +130,11 @@ export interface OrderRecord {
   memberDiscountVnd: number;
   promotionDiscountVnd: number;
   shippingFeeVnd: number;
+  /** M01: manual POS discount; percent, reason and author are null without one. */
+  manualDiscountVnd: number;
+  manualDiscountPercent: number | null;
+  manualDiscountReason: string | null;
+  manualDiscountById: string | null;
   totalVnd: number;
   terminalId: string | null;
   shiftId: string | null;
@@ -174,6 +179,10 @@ export interface NewOrder {
   memberDiscountVnd: number;
   promotionDiscountVnd: number;
   shippingFeeVnd: number;
+  manualDiscountVnd?: number;
+  manualDiscountPercent?: number | null;
+  manualDiscountReason?: string | null;
+  manualDiscountById?: string | null;
   totalVnd: number;
   terminalId: string | null;
   shiftId: string | null;

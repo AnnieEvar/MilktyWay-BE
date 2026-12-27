@@ -28,6 +28,8 @@ export interface OrderDeps {
   invoices: InvoiceRepository;
   /** B05 complaints. */
   complaints: ComplaintRepository;
+  /** RET-01..06: line returns (data access + PA refunds). */
+  returns?: import("./returns.service.js").ReturnDeps | undefined;
 }
 
 export type StaffPrincipal = Extract<Principal, { kind: "STAFF" }>;

@@ -15,7 +15,9 @@ import { pmError } from "../../promotion/domain/promotion.js";
 import { businessDate } from "../domain/identity.js";
 import { orError, type MemberTier, type SalesChannel } from "../domain/order.js";
 import {
+  allocateProportionally,
   computeTotals,
+  manualDiscountVnd,
   tierForPoints,
   type OrderTotals,
   type ShippingPolicy,
@@ -53,6 +55,8 @@ export async function memberOf(
 
 export interface PricedTotals extends OrderTotals {
   promotionDiscountVnd: number;
+  /** M01: manual POS discount, after member and promotion discounts. */
+  manualDiscountVnd: number;
   memberDiscountSuppressed: boolean;
 }
 
@@ -77,6 +81,8 @@ export async function priceOrder(
     at: Date;
     shipping: ShippingPolicy;
     promotionCodes?: readonly string[] | undefined;
+    /** M01: percent already checked against the caller's limit. */
+    manualDiscountPercent?: number | undefined;
   },
 ): Promise<PricedOrder> {
   const ctx = buildCatalogContext(await repo.loadCatalog(input.branchId, input.at), input.at);
@@ -114,6 +120,18 @@ export async function priceOrder(
     memberDiscountVnd: base.memberDiscountVnd,
   });
   const memberDiscountVnd = promotion.memberDiscountVnd;
+  // M01: a percent of what is left after member and promotion discounts, spread over the lines.
+  const lineNets = lineTotals.map(
+    (total, index) =>
+      total -
+      (promotion.memberLineDiscountsVnd[index] ?? 0) -
+      (promotion.promotionLineDiscountsVnd[index] ?? 0),
+  );
+  const manual = manualDiscountVnd(
+    base.subtotalVnd - memberDiscountVnd - promotion.promotionDiscountVnd,
+    input.manualDiscountPercent ?? 0,
+  );
+  const manualLines = allocateProportionally(manual, lineNets);
   return {
     branchId: input.branchId,
     channel: input.channel,
@@ -126,14 +144,20 @@ export async function priceOrder(
       memberDiscountVnd,
       memberDiscountSuppressed: promotion.memberDiscountSuppressed,
       promotionDiscountVnd: promotion.promotionDiscountVnd,
+      manualDiscountVnd: manual,
       totalVnd: Math.max(
         0,
-        base.subtotalVnd - memberDiscountVnd - promotion.promotionDiscountVnd + base.shippingFeeVnd,
+        base.subtotalVnd -
+          memberDiscountVnd -
+          promotion.promotionDiscountVnd -
+          manual +
+          base.shippingFeeVnd,
       ),
       lineDiscountsVnd: lineTotals.map(
         (_total, index) =>
           (promotion.memberLineDiscountsVnd[index] ?? 0) +
-          (promotion.promotionLineDiscountsVnd[index] ?? 0),
+          (promotion.promotionLineDiscountsVnd[index] ?? 0) +
+          (manualLines[index] ?? 0),
       ),
     },
   };
@@ -163,6 +187,7 @@ export function quoteView(quote: PricedOrder) {
     memberDiscountSuppressed: quote.totals.memberDiscountSuppressed,
     promotionDiscountVnd: quote.totals.promotionDiscountVnd,
     promotions: quote.promotion.promotions,
+    manualDiscountVnd: quote.totals.manualDiscountVnd,
     shippingFeeVnd: quote.totals.shippingFeeVnd,
     totalVnd: quote.totals.totalVnd,
   };

@@ -65,6 +65,7 @@ function commonView(order: OrderRecord) {
       discountVnd: promotion.discountVnd,
       status: promotion.status,
     })),
+    manualDiscountVnd: order.manualDiscountVnd,
     shippingFeeVnd: order.shippingFeeVnd,
     totalVnd: order.totalVnd,
     createdAt: order.createdAt,
@@ -118,6 +119,13 @@ export function staffOrderView(order: OrderRecord) {
     terminalId: order.terminalId,
     shiftId: order.shiftId,
     createdById: order.createdById,
+    manualDiscount: order.manualDiscountVnd
+      ? {
+          percent: order.manualDiscountPercent,
+          reason: order.manualDiscountReason,
+          byId: order.manualDiscountById,
+        }
+      : null,
   };
 }
 

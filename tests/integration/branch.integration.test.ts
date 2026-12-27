@@ -430,6 +430,61 @@ describe("branch operations through HTTP and PostgreSQL", () => {
     }
   });
 
+  it("SHIFT-01 suspends and resumes a terminal with a reason and lockVersion", async () => {
+    const manager = await login("MANAGER");
+    const pos = await login("POS");
+    const path = `/api/v1/pos-terminals/${terminalId}`;
+    const suspend = { isActive: false, reason: "Máy in hỏng", lockVersion: 0 };
+    await request(app).patch(path).set(pos).send(suspend).expect(403);
+    const suspended = await request(app).patch(path).set(manager).send(suspend).expect(200);
+    expect(suspended.body.data).toMatchObject({
+      isActive: false,
+      lockVersion: 1,
+      statusReason: "Máy in hỏng",
+      statusChangedById: managerId,
+    });
+    expect(
+      await admin.auditLog.count({ where: { targetId: terminalId, action: "POS_TERMINAL_SUSPENDED" } }),
+    ).toBe(1);
+    const stale = await request(app).patch(path).set(manager).send(suspend).expect(409);
+    expect(stale.body.error.code).toBe("BR_VERSION_CONFLICT");
+    const same = await request(app)
+      .patch(path)
+      .set(manager)
+      .send({ ...suspend, lockVersion: 1 })
+      .expect(409);
+    expect(same.body.error.code).toBe("BR_TERMINAL_STATUS_UNCHANGED");
+    const closed = await request(app)
+      .post("/api/v1/cash-shifts/open")
+      .set(manager)
+      .send({ terminalId, openingCashVnd: 100000 })
+      .expect(409);
+    expect(closed.body.error.code).toBe("BR_TERMINAL_INACTIVE");
+    await request(app)
+      .get(`/api/v1/pos-terminals/${terminalId}/status`)
+      .set(manager)
+      .expect(200)
+      .expect(({ body }) => expect(body.data.status).toBe("INACTIVE"));
+
+    const resumed = await request(app)
+      .patch(path)
+      .set(manager)
+      .send({ isActive: true, reason: "Đã thay máy in", lockVersion: 1 })
+      .expect(200);
+    expect(resumed.body.data).toMatchObject({ isActive: true, lockVersion: 2 });
+    await request(app)
+      .post("/api/v1/cash-shifts/open")
+      .set(manager)
+      .send({ terminalId, openingCashVnd: 100000 })
+      .expect(201);
+    const busy = await request(app)
+      .patch(path)
+      .set(manager)
+      .send({ isActive: false, reason: "Thử khi đang mở ca", lockVersion: 2 })
+      .expect(409);
+    expect(busy.body.error.code).toBe("BR_TERMINAL_HAS_OPEN_SHIFT");
+  });
+
   it("prevents duplicate open shifts and operations outside the assigned branch", async () => {
     const manager = await login("MANAGER");
     const open = () =>

@@ -51,6 +51,7 @@ export function createOrderRouter(
       "/invoices",
       "/complaints",
       "/customers/me/complaints",
+      "/returns",
     ],
     (_req, res, next) => {
       res.set("Cache-Control", "no-store");
@@ -91,6 +92,12 @@ export function createOrderRouter(
   router.post("/orders/:orderId/invoice", browserBoundary, protect, c.issueInvoice);
   router.get("/orders/:orderId/invoice", protect, c.orderInvoice);
   router.get("/invoices", protect, c.listInvoices);
+  router.get("/orders/:orderId/returnable-items", protect, c.returnableItems);
+  router.get("/returns", protect, c.listReturns);
+  router.post("/returns", browserBoundary, protect, c.createReturn);
+  router.get("/returns/:returnId", protect, c.getReturn);
+  router.post("/returns/:returnId/decision", browserBoundary, protect, c.decideReturn);
+  router.post("/returns/:returnId/complete", browserBoundary, protect, c.completeReturn);
   router.get("/complaints", protect, c.listComplaints);
   router.get("/complaints/:complaintId", protect, c.getComplaint);
   router.post("/complaints/:complaintId/respond", browserBoundary, protect, c.respondComplaint);

@@ -62,6 +62,15 @@ export function createBranchController(service: BranchService) {
         ),
       });
     },
+    async setTerminalStatus(req: Request, res: Response) {
+      res.json({
+        data: await service.setTerminalStatus(
+          context(res),
+          schemas.idSchema.parse(req.params.id),
+          schemas.terminalStatusSchema.parse(req.body),
+        ),
+      });
+    },
     async shifts(req: Request, res: Response) {
       const input = schemas.shiftListSchema.parse(req.query);
       const result = await service.listShifts(context(res), input);

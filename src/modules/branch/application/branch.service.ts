@@ -113,6 +113,60 @@ export function createBranchService(deps: {
         return repo.createTerminal(input);
       });
     },
+    /**
+     * SHIFT-01: suspend or resume the branch's terminal. A terminal with an open shift (or a
+     * pending handover) cannot be suspended; resuming needs an active branch. Held carts stay
+     * held and can be resumed once the terminal is active again.
+     */
+    async setTerminalStatus(
+      context: AuthContext,
+      id: string,
+      input: { isActive: boolean; reason: string; lockVersion: number },
+    ) {
+      const principal = await identity.me(context);
+      if (principal.kind !== "STAFF") throw forbidden();
+      return unitOfWork.run(async (repo) => {
+        const terminal = await repo.findTerminal(id);
+        if (!terminal || terminal.archivedAt) throw notFound();
+        assertBranchPermission(principal, "terminals.manage", terminal.branchId);
+        if (terminal.lockVersion !== input.lockVersion)
+          throw new AppError(409, "BR_VERSION_CONFLICT", "Reload the terminal and retry.", {
+            lockVersion: terminal.lockVersion,
+          });
+        if (terminal.isActive === input.isActive)
+          throw new AppError(
+            409,
+            "BR_TERMINAL_STATUS_UNCHANGED",
+            input.isActive
+              ? "The terminal is already active."
+              : "The terminal is already suspended.",
+          );
+        if (input.isActive && !terminal.branchIsActive)
+          throw new AppError(409, "BR_TERMINAL_INACTIVE", "Activate the branch first.");
+        if (!input.isActive && (await repo.findActiveShift(id)))
+          throw new AppError(
+            409,
+            "BR_TERMINAL_HAS_OPEN_SHIFT",
+            "Close the open shift (and its handover) before suspending the terminal.",
+          );
+        const updated = await repo.setTerminalStatus(id, input.lockVersion, {
+          isActive: input.isActive,
+          reason: input.reason,
+          actorId: principal.user.id,
+          at: clock(),
+        });
+        if (!updated)
+          throw new AppError(409, "BR_VERSION_CONFLICT", "Reload the terminal and retry.");
+        await repo.auditTerminal(
+          updated,
+          principal.user.id,
+          input.isActive ? "POS_TERMINAL_RESUMED" : "POS_TERMINAL_SUSPENDED",
+          input.reason,
+          { isActive: input.isActive, lockVersion: updated.lockVersion },
+        );
+        return updated;
+      });
+    },
     async listShifts(
       context: AuthContext,
       input: PageInput & { branchId: string; status?: "OPEN" | "CLOSED" },
