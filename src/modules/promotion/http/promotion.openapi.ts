@@ -14,6 +14,8 @@ const promotion = z.object({
   code: z.string(),
   name: z.string(),
   description: z.string(),
+  benefit: z.string().describe("M07: benefit text shown to staff and customers; display only."),
+  naturalRuleText: z.string().describe("M07: hand-written rules; display only."),
   status: z.enum(["DRAFT", "ACTIVE", "ENDED"]).describe("Stored status, changed by ADMIN."),
   effectiveStatus: z
     .enum(["DRAFT", "SCHEDULED", "ACTIVE", "ENDED"])
@@ -80,6 +82,8 @@ const available = z.object({
   code: z.string(),
   name: z.string(),
   description: z.string(),
+  benefit: z.string(),
+  naturalRuleText: z.string(),
   discountType: z.enum(["PERCENT", "FIXED", "BUY_X_GET_Y"]),
   discountValue: z.number().int(),
   buyQuantity: z.number().int().nullable(),

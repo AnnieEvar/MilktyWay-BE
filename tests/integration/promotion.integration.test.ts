@@ -650,6 +650,38 @@ describe("PM management", () => {
     expect(budget.body.error.details.field).toBe("budgetVnd");
   });
 
+  it("M07 keeps benefit and rule text, editable after redemptions", async () => {
+    const plain = await getPromotion((await createPromotion({ code: "T-TEXT0" })).id);
+    expect(plain).toMatchObject({ benefit: "", naturalRuleText: "" });
+    const current = await getPromotion(ts20.id);
+    expect(current.hasRedemptions).toBe(true);
+    const edited = await request(app)
+      .patch(api(`/promotions/${ts20.id}`))
+      .set(as.admin)
+      .send({
+        lockVersion: current.lockVersion,
+        benefit: "  Giảm 20% trà sữa  ",
+        naturalRuleText: "Áp dụng cho ly size M trở lên.",
+      })
+      .expect(200);
+    expect(edited.body.data).toMatchObject({
+      benefit: "Giảm 20% trà sữa",
+      naturalRuleText: "Áp dụng cho ly size M trở lên.",
+      lockVersion: current.lockVersion + 1,
+    });
+    const online = await request(app)
+      .get(api(`/promotions/available?branchId=${branch.A}&channel=ONLINE`))
+      .expect(200);
+    expect(online.body.data.find((p: { code: string }) => p.code === "T-TS20")).toMatchObject({
+      benefit: "Giảm 20% trà sữa",
+    });
+    await request(app)
+      .patch(api(`/promotions/${ts20.id}`))
+      .set(as.admin)
+      .send({ lockVersion: current.lockVersion + 1, benefit: "x".repeat(201) })
+      .expect(422);
+  });
+
   it("AT-PM-32 ends a promotion for good", async () => {
     const short = await createPromotion({ code: "T-END" });
     const ended = await request(app)

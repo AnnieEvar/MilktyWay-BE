@@ -699,6 +699,87 @@ describe("RP expenses and profit/loss", () => {
     expect(audits.map((a) => a.action).sort()).toEqual(["EXPENSE_APPROVED", "EXPENSE_CREATED"]);
   });
 
+  it("M06 links, replaces and unlinks an EXPENSE file", async () => {
+    const file = async (name: string, ownerId = user.mgrC, purpose = "EXPENSE") =>
+      (
+        await db.sharedFile.create({
+          data: {
+            ownerId,
+            name,
+            purpose,
+            contentType: "application/pdf",
+            sizeBytes: 1200,
+            state: "READY",
+          },
+        })
+      ).id;
+    const first = await file("hoa-don-1.pdf");
+    const second = await file("hoa-don-2.pdf");
+    const receipt = await file("phieu-nhap.pdf", user.mgrC, "RECEIPT");
+    const foreign = await file("cua-nguoi-khac.pdf", user.mgrA);
+    const noName = { attachmentName: undefined };
+
+    for (const attachmentFileId of [receipt, foreign, randomUUID()]) {
+      const bad = await request(app)
+        .post(api("/expenses"))
+        .set(as.mgrC)
+        .send(body({ ...noName, attachmentFileId }))
+        .expect(422);
+      expect(bad.body.error.code).toBe("FILE_ATTACHMENT_INVALID");
+    }
+    const created = (
+      await request(app)
+        .post(api("/expenses"))
+        .set(as.mgrC)
+        .send(body({ ...noName, attachmentFileId: first }))
+        .expect(201)
+    ).body.data;
+    expect(created).toMatchObject({
+      attachmentFileId: first,
+      attachmentName: "hoa-don-1.pdf",
+      attachment: { fileId: first, name: "hoa-don-1.pdf", contentType: "application/pdf" },
+    });
+    // One file backs one voucher.
+    await request(app)
+      .post(api("/expenses"))
+      .set(as.mgrC)
+      .send(body({ attachmentFileId: first }))
+      .expect(422);
+
+    const replaced = await request(app)
+      .patch(api(`/expenses/${created.id as string}`))
+      .set(as.mgrC)
+      .send({ lockVersion: 0, attachmentFileId: second })
+      .expect(200);
+    expect(replaced.body.data).toMatchObject({
+      attachmentFileId: second,
+      attachmentName: "hoa-don-2.pdf",
+    });
+    expect(await db.expense.count({ where: { attachmentFileId: first } })).toBe(0);
+    const kept = await request(app)
+      .patch(api(`/expenses/${created.id as string}`))
+      .set(as.mgrC)
+      .send({ lockVersion: 1, attachmentFileId: second, attachmentName: "HD-VAT-01" })
+      .expect(200);
+    expect(kept.body.data).toMatchObject({ attachmentFileId: second, attachmentName: "HD-VAT-01" });
+    const unlinked = await request(app)
+      .patch(api(`/expenses/${created.id as string}`))
+      .set(as.mgrC)
+      .send({ lockVersion: 2, attachmentFileId: null })
+      .expect(200);
+    expect(unlinked.body.data).toMatchObject({
+      attachmentFileId: null,
+      attachmentName: null,
+      attachment: null,
+    });
+
+    await request(app)
+      .delete(api(`/expenses/${created.id as string}?lockVersion=3`))
+      .set(as.mgrC)
+      .expect(204);
+    await db.sharedFile.deleteMany({ where: { id: { in: [first, second, receipt, foreign] } } });
+  });
+
   it("AT-RP-21 summarises the filtered vouchers", async () => {
     const list = await get(`/expenses?branchId=${branch.A}&from=2026-12-01&to=2026-12-31`);
     expect(list.meta.summary).toMatchObject({

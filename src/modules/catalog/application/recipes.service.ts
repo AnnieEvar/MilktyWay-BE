@@ -45,6 +45,44 @@ export type CreateRecipeInput =
       priority?: number | undefined;
     });
 
+/**
+ * M05: estimated cost of one recipe version, priced at `pricedAt` from the average cost of the
+ * usable lots (PASS, quantity > 0) of each item, at the standard quantity (sugar/ice 100%).
+ * A VARIANT recipe is one size, so this is the cost per size. Never a partial total: one item
+ * without a price makes totalVnd null and lists it in missingItems.
+ */
+export function recipeCost(
+  recipe: Pick<RecipeRecord, "yieldQuantity" | "items">,
+  unitCosts: ReadonlyMap<string, number>,
+  pricedAt: Date,
+) {
+  let exact = 0;
+  const lines = recipe.items.map((item) => {
+    const unit = unitCosts.get(item.inventoryItemId);
+    const cost = unit === undefined ? null : unit * Number(item.quantity);
+    if (cost !== null) exact += cost;
+    return {
+      inventoryItemId: item.inventoryItemId,
+      itemCode: item.itemCode,
+      quantity: item.quantity,
+      unitCostVnd: unit === undefined ? null : Math.round(unit * 100) / 100,
+      costVnd: cost === null ? null : Math.round(cost),
+    };
+  });
+  const missingItems = lines
+    .filter((line) => line.costVnd === null)
+    .map(({ inventoryItemId, itemCode }) => ({ inventoryItemId, itemCode }));
+  const complete = missingItems.length === 0;
+  return {
+    basis: "AVERAGE_PASS_LOT" as const,
+    pricedAt,
+    totalVnd: complete ? Math.round(exact) : null,
+    perYieldUnitVnd: complete ? Math.round(exact / Number(recipe.yieldQuantity)) : null,
+    missingItems,
+    lines,
+  };
+}
+
 /** RCP-01: a preview can be applied for this long. */
 export const SUBSTITUTION_PREVIEW_MINUTES = 30;
 
@@ -457,11 +495,25 @@ export function createRecipesService(deps: CatalogDeps) {
     async listRecipes(context: AuthContext, filter: RecipeFilter) {
       await requireStaff(deps, context, "catalog.read");
       const page = await repository.listRecipes(filter);
-      return { items: page.items.map(recipeSummary), total: page.total };
+      const costs = await repository.itemUnitCosts([
+        ...new Set(page.items.flatMap((r) => r.items.map((item) => item.inventoryItemId))),
+      ]);
+      const now = clock();
+      return {
+        items: page.items.map((r) => ({
+          ...recipeSummary(r),
+          estimatedCostVnd: recipeCost(r, costs, now).totalVnd,
+        })),
+        total: page.total,
+      };
     },
     async getRecipe(context: AuthContext, id: string) {
       await requireStaff(deps, context, "catalog.read");
-      return find(repository, id);
+      const recipe = await find(repository, id);
+      const costs = await repository.itemUnitCosts(
+        recipe.items.map((item) => item.inventoryItemId),
+      );
+      return { ...recipe, cost: recipeCost(recipe, costs, clock()) };
     },
 
     /** E3: a new draft, or a new version copied from an existing recipe (CA-UC-05). */

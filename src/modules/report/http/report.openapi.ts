@@ -84,6 +84,15 @@ const expense = z.object({
   expenseDate: z.string(),
   description: z.string(),
   attachmentName: z.string().nullable(),
+  attachmentFileId: uuid.nullable().describe("M06: download with GET /files/{id}."),
+  attachment: z
+    .object({
+      fileId: uuid,
+      name: z.string(),
+      contentType: z.string(),
+      sizeBytes: z.number().int(),
+    })
+    .nullable(),
   status: z.enum(["PENDING", "APPROVED", "REJECTED", "VOIDED"]),
   createdBy: person,
   reviewedBy: person,
@@ -117,6 +126,8 @@ const ID = [
 const SCOPE =
   "reports.read (ADMIN, BRANCH_MANAGER). Branch managers only see their assigned branches (403 for another branchId). Sales count COMPLETED orders by business date (Vietnam).";
 const LOCK = "Send the lockVersion read last; 409 RP_VERSION_CONFLICT (details.current) otherwise.";
+const ATTACH =
+  "attachmentFileId must be a READY file of purpose EXPENSE that the caller uploaded (POST /files?purpose=EXPENSE) and that no other voucher uses; 422 FILE_ATTACHMENT_INVALID otherwise. attachmentName defaults to the file name.";
 const one = dataResponse(schemaRef("Expense"));
 
 export const reportOpenApi = {
@@ -269,8 +280,7 @@ export const reportOpenApi = {
         body: schemas.expenseCreateSchema,
         status: 201,
         response: one,
-        description:
-          "expenses.create. Branch managers create PENDING vouchers for their branch; the ADMIN's vouchers are APPROVED at once. 422 RP_EXPENSE_DATE_INVALID before 2026-01-01 or after today.",
+        description: `expenses.create. Branch managers create PENDING vouchers for their branch; the ADMIN's vouchers are APPROVED at once. 422 RP_EXPENSE_DATE_INVALID before 2026-01-01 or after today. ${ATTACH}`,
       }),
     },
     "/api/v1/expenses/{expenseId}": {
@@ -278,7 +288,7 @@ export const reportOpenApi = {
         parameters: ID,
         body: schemas.expenseUpdateSchema,
         response: one,
-        description: `expenses.create. PENDING only (409 RP_INVALID_STATE); managers only their own vouchers. ${LOCK}`,
+        description: `expenses.create. PENDING only (409 RP_INVALID_STATE); managers only their own vouchers. ${ATTACH} Another file id replaces the link and frees the old file; null unlinks it; the same id changes nothing. ${LOCK}`,
       }),
       delete: write("deleteExpense", "Delete a pending voucher (E4)", {
         parameters: ID,

@@ -989,6 +989,67 @@ describe("recipes", () => {
       .expect(200);
   });
 
+  it("M05 estimates a size's cost from PASS lots and reports missing prices", async () => {
+    const recipe = await db.recipe.findFirstOrThrow({
+      where: { targetType: "VARIANT", status: "APPROVED", items: { some: {} } },
+      include: { items: { orderBy: { sortOrder: "asc" } } },
+    });
+    const [first, ...rest] = recipe.items;
+    if (!first) throw new Error("Expected recipe items.");
+    const warehouse = await db.warehouse.findFirstOrThrow();
+    const lot = (itemId: string, code: string, quantity: string, unitCost: string, quality: "PASS" | "QUARANTINE" = "PASS") =>
+      db.inventoryLot.create({
+        data: {
+          code,
+          inventoryItemId: itemId,
+          warehouseId: warehouse.id,
+          quantity,
+          unitCost,
+          quality,
+        },
+      });
+    // Average of the usable lots: (10×100 + 30×200) / 40 = 175 per unit; QUARANTINE lots never count.
+    await lot(first.inventoryItemId, "M05-A", "10", "100");
+    await lot(first.inventoryItemId, "M05-B", "30", "200");
+    await lot(first.inventoryItemId, "M05-C", "50", "9999", "QUARANTINE");
+    const read = async () =>
+      (
+        await request(app)
+          .get(api(`/recipes/${recipe.id}`))
+          .set(as.manager)
+          .expect(200)
+      ).body.data.cost;
+
+    const firstLine = { inventoryItemId: first.inventoryItemId, unitCostVnd: 175 };
+    if (rest.length) {
+      const partial = await read();
+      expect(partial).toMatchObject({ basis: "AVERAGE_PASS_LOT", totalVnd: null, perYieldUnitVnd: null });
+      expect(partial.lines[0]).toMatchObject(firstLine);
+      expect(partial.missingItems.map((m: { inventoryItemId: string }) => m.inventoryItemId)).toEqual(
+        rest.map((item) => item.inventoryItemId),
+      );
+      for (const [index, item] of rest.entries())
+        await lot(item.inventoryItemId, `M05-R${index}`, "5", "40");
+    }
+    const priced = await read();
+    const expected =
+      175 * Number(first.quantity) + rest.reduce((sum, item) => sum + 40 * Number(item.quantity), 0);
+    expect(priced).toMatchObject({
+      totalVnd: Math.round(expected),
+      perYieldUnitVnd: Math.round(expected / Number(recipe.yieldQuantity)),
+      missingItems: [],
+    });
+    expect(priced.lines[0]).toMatchObject({ ...firstLine, costVnd: Math.round(175 * Number(first.quantity)) });
+    const list = await request(app)
+      .get(api(`/recipes?status=APPROVED&pageSize=100`))
+      .set(as.manager)
+      .expect(200);
+    expect(list.body.data.find((r: { id: string }) => r.id === recipe.id)).toMatchObject({
+      estimatedCostVnd: Math.round(expected),
+    });
+    await db.inventoryLot.deleteMany({ where: { code: { startsWith: "M05-" } } });
+  });
+
   it("validates recipe targets and content", async () => {
     const combo = await request(app)
       .post(api("/recipes"))

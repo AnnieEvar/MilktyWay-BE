@@ -33,6 +33,8 @@ export interface ExpenseInput {
   expenseDate: string;
   description: string;
   attachmentName?: string | null | undefined;
+  /** M06: a READY `EXPENSE` file the caller uploaded; null unlinks it. */
+  attachmentFileId?: string | null | undefined;
 }
 export type ExpenseUpdate = {
   [K in Exclude<keyof ExpenseInput, "branchId">]?: ExpenseInput[K] | undefined;
@@ -74,6 +76,8 @@ export function createExpenseService(deps: ReportDeps) {
       expenseDate: r.expenseDate,
       description: r.description,
       attachmentName: r.attachmentName,
+      attachmentFileId: r.attachment?.fileId ?? null,
+      attachment: r.attachment,
       status: r.status,
       createdBy: person(r.createdById),
       reviewedBy: person(r.reviewedById),
@@ -214,6 +218,9 @@ export function createExpenseService(deps: ReportDeps) {
       const id = await unitOfWork.run(async (repo) => {
         const [branch] = await repo.branches([input.branchId]);
         if (!branch) throw notFound();
+        const file = input.attachmentFileId
+          ? await repo.claimExpenseFile(input.attachmentFileId, principal.user.id)
+          : null;
         const code = expenseCode(branch.code, await repo.nextExpenseSequence(branch.id));
         const now = clock();
         const created = await repo.createExpense({
@@ -223,7 +230,10 @@ export function createExpenseService(deps: ReportDeps) {
           amountVnd: input.amountVnd,
           expenseDate: input.expenseDate,
           description: input.description,
-          attachmentName: input.attachmentName ?? null,
+          // M06: the label defaults to the linked file's name.
+          attachmentName:
+            input.attachmentName !== undefined ? input.attachmentName : (file?.name ?? null),
+          attachmentFileId: input.attachmentFileId ?? null,
           // D-R5: the single ADMIN applies in one step.
           status: admin ? "APPROVED" : "PENDING",
           createdById: principal.user.id,
@@ -260,6 +270,17 @@ export function createExpenseService(deps: ReportDeps) {
         const patch: ExpensePatch = Object.fromEntries(
           Object.entries(changes).filter(([, value]) => value !== undefined),
         );
+        // M06: replacing links the new file and frees the old one (its uploader may delete it);
+        // the label follows the file unless the request sets attachmentName itself.
+        const current = record.attachment?.fileId ?? null;
+        if (changes.attachmentFileId === undefined || changes.attachmentFileId === current)
+          delete patch.attachmentFileId;
+        else if (changes.attachmentFileId === null) {
+          if (changes.attachmentName === undefined) patch.attachmentName = null;
+        } else {
+          const file = await repo.claimExpenseFile(changes.attachmentFileId, principal.user.id, id);
+          if (changes.attachmentName === undefined) patch.attachmentName = file.name;
+        }
         if (!(await repo.updateExpense(id, { lockVersion, status: "PENDING" }, patch)))
           throw conflict();
         await audit(repo, principal, record, "EXPENSE_UPDATED", record.description, {

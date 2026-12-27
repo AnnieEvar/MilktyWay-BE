@@ -89,6 +89,7 @@ export interface ExpenseRecord {
   expenseDate: string;
   description: string;
   attachmentName: string | null;
+  attachment: ExpenseAttachment | null;
   status: ExpenseStatus;
   createdById: string;
   reviewedById: string | null;
@@ -100,6 +101,14 @@ export interface ExpenseRecord {
   lockVersion: number;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/** M06: the private file (purpose EXPENSE) linked to a voucher. */
+export interface ExpenseAttachment {
+  fileId: string;
+  name: string;
+  contentType: string;
+  sizeBytes: number;
 }
 
 export interface ExpenseFilter {
@@ -117,6 +126,7 @@ export interface ExpensePatch {
   expenseDate?: string;
   description?: string;
   attachmentName?: string | null;
+  attachmentFileId?: string | null;
   status?: ExpenseStatus;
   reviewedById?: string;
   reviewedAt?: Date;
@@ -200,6 +210,11 @@ export interface ReportRepository {
     amountByStatus: Record<ExpenseStatus, number>;
   }>;
   findExpense(id: string): Promise<ExpenseRecord | null>;
+  /**
+   * M06: locks a READY `EXPENSE` file uploaded by `ownerId` and not linked to another voucher
+   * (422 FILE_ATTACHMENT_INVALID otherwise), returning its name.
+   */
+  claimExpenseFile(fileId: string, ownerId: string, expenseId?: string): Promise<{ name: string }>;
   nextExpenseSequence(branchId: string): Promise<number>;
   createExpense(input: {
     code: string;
@@ -209,6 +224,7 @@ export interface ReportRepository {
     expenseDate: string;
     description: string;
     attachmentName: string | null;
+    attachmentFileId: string | null;
     status: ExpenseStatus;
     createdById: string;
     reviewedById: string | null;

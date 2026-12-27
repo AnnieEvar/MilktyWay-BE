@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { AppError, notFound } from "../../../shared/application/errors.js";
 import { orderListWhere } from "../../order/infrastructure/prisma-order.repository.js";
+import { assertFileAttachable } from "../../../shared/infrastructure/storage/private-files.js";
 import { expenseCategories, type ExpenseCategory, type PlCell } from "../domain/profit-loss.js";
 import { lastDayOfMonth } from "../domain/period.js";
 import type {
@@ -50,10 +51,13 @@ function orderScope(filter: SalesFilter, status: string | string[], extra?: Pris
     ${extra ?? Prisma.empty}`;
 }
 
+const expenseInclude = {
+  branch: { select: { id: true, code: true, name: true } },
+  attachmentFile: { select: { id: true, name: true, contentType: true, sizeBytes: true } },
+} as const;
+
 const toExpense = (
-  row: Prisma.ExpenseGetPayload<{
-    include: { branch: { select: { id: true; code: true; name: true } } };
-  }>,
+  row: Prisma.ExpenseGetPayload<{ include: typeof expenseInclude }>,
 ): ExpenseRecord => ({
   id: row.id,
   code: row.code,
@@ -63,6 +67,14 @@ const toExpense = (
   expenseDate: fromDate(row.expenseDate),
   description: row.description,
   attachmentName: row.attachmentName,
+  attachment: row.attachmentFile
+    ? {
+        fileId: row.attachmentFile.id,
+        name: row.attachmentFile.name,
+        contentType: row.attachmentFile.contentType,
+        sizeBytes: row.attachmentFile.sizeBytes,
+      }
+    : null,
   status: row.status,
   createdById: row.createdById,
   reviewedById: row.reviewedById,
@@ -490,7 +502,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
           where,
           orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
           ...(page ? { skip: (page.page - 1) * page.pageSize, take: page.pageSize } : {}),
-          include: { branch: { select: { id: true, code: true, name: true } } },
+          include: expenseInclude,
         }),
         db.expense.count({ where }),
       ]);
@@ -536,9 +548,25 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
     async findExpense(id) {
       const row = await db.expense.findUnique({
         where: { id },
-        include: { branch: { select: { id: true, code: true, name: true } } },
+        include: expenseInclude,
       });
       return row ? toExpense(row) : null;
+    },
+    async claimExpenseFile(fileId, ownerId, expenseId) {
+      await assertFileAttachable(db as Prisma.TransactionClient, fileId, ownerId, "EXPENSE");
+      const [file, linked] = await Promise.all([
+        db.sharedFile.findUniqueOrThrow({ where: { id: fileId }, select: { name: true } }),
+        db.expense.count({
+          where: { attachmentFileId: fileId, ...(expenseId ? { id: { not: expenseId } } : {}) },
+        }),
+      ]);
+      if (linked)
+        throw new AppError(
+          422,
+          "FILE_ATTACHMENT_INVALID",
+          "Choose a ready file of the correct purpose that you uploaded.",
+        );
+      return file;
     },
     async nextExpenseSequence(branchId) {
       const rows = await db.$queryRaw<{ last_value: number }[]>`
