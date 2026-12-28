@@ -1471,6 +1471,8 @@ model Order {
   manualDiscountReason  String?             @map("manual_discount_reason")
   manualDiscountById    String?             @map("manual_discount_by") @db.Uuid
   manualDiscountBy      User?               @relation("OrderManualDiscount", fields: [manualDiscountById], references: [id], onDelete: Restrict)
+  /// VND spent per loyalty point when the order earned points.
+  loyaltySpendPerPointVnd Int?              @map("loyalty_spend_per_point_vnd")
   totalVnd             Int                  @map("total_vnd")
   /// Real cost of goods from the lots issued at completion (FR-20); null = estimated in reports.
   costOfGoodsVnd       Int?                 @map("cost_of_goods_vnd")
@@ -2083,6 +2085,11 @@ model SalesReturn {
   refundVnd           Int               @map("refund_vnd")
   replacementLines    Json              @default("[]") @map("replacement_lines")
   replacementTotalVnd Int?              @map("replacement_total_vnd")
+  replacementSubtotalVnd Int?           @map("replacement_subtotal_vnd")
+  /// [{ paymentId, method, amountVnd }] reserved on approval.
+  refundPlan          Json              @default("[]") @map("refund_plan")
+  idempotencyKey      String?           @map("idempotency_key")
+  requestHash         String?           @map("request_hash")
   replacementOrderId  String?           @map("replacement_order_id") @db.Uuid
   requestedById       String            @map("requested_by") @db.Uuid
   decidedById         String?           @map("decided_by") @db.Uuid

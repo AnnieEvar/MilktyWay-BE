@@ -357,7 +357,11 @@ export function createPrismaOrderRepository(db: Database): OrderRepository {
         },
       });
     },
-    async earnPoints({ customerId, orderId, points, expiresAt, at }) {
+    async earnPoints({ customerId, orderId, points, spendPerPointVnd, expiresAt, at }) {
+      await db.order.update({
+        where: { id: orderId },
+        data: { loyaltySpendPerPointVnd: spendPerPointVnd },
+      });
       await db.loyaltyTransaction.create({
         data: {
           customerId,

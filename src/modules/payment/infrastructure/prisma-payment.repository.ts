@@ -42,6 +42,19 @@ export function createPrismaPaymentRepository(db: Database): PaymentRepository {
     refunds: (paymentId) =>
       db.refund.findMany({ where: { paymentId }, orderBy: { createdAt: "asc" } }),
     createRefund: (data) => db.refund.create({ data }),
+    async reservedForReturns(paymentId, exceptReturnId) {
+      const rows = await db.$queryRaw<{ reserved: bigint | null }[]>`
+        SELECT sum((part->>'amountVnd')::int)::bigint AS reserved
+        FROM sales_returns sr, jsonb_array_elements(sr.refund_plan) AS part
+        WHERE sr.status = 'APPROVED'
+          AND part->>'paymentId' = ${paymentId}
+          AND (${exceptReturnId ?? null}::uuid IS NULL OR sr.return_id <> ${exceptReturnId ?? null}::uuid)
+          AND NOT EXISTS (
+            SELECT 1 FROM refunds r
+            WHERE r.payment_id = ${paymentId}::uuid AND r.return_reference_id = sr.return_id
+          )`;
+      return Number(rows[0]?.reserved ?? 0);
+    },
     shiftPayments: (shiftId) => db.payment.findMany({ where: { shiftId } }),
     async shiftRefunds(shiftId) {
       const rows = await db.refund.findMany({

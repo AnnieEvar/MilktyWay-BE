@@ -89,8 +89,12 @@ export function computeTotals(input: {
   };
 }
 
-/** BR-20: points earned by a completed, paid order. */
-export const pointsEarned = (totalVnd: number) => Math.floor(totalVnd / 10000);
+/** Default VND spent per loyalty point (settings may choose 20.000). */
+export const DEFAULT_SPEND_PER_POINT_VND = 10000;
+
+/** BR-20: points earned by a completed, paid order at the order's earn rate. */
+export const pointsEarned = (totalVnd: number, spendPerPointVnd = DEFAULT_SPEND_PER_POINT_VND) =>
+  Math.floor(totalVnd / spendPerPointVnd);
 
 /** M01: the largest manual discount (percent of the amount after member and promotion
  * discounts) each role may give at the POS; other roles may not give one. */

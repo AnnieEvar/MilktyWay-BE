@@ -13,15 +13,27 @@ export const HOLDING_STATUSES: readonly ReturnStatus[] = ["PENDING", "APPROVED",
 export const returnCode = (branchCode: string, sequence: number) =>
   `TR-${branchCode}-${String(sequence).padStart(4, "0")}`;
 
+/** Quantity and money of a line already returned (COMPLETED) or held (PENDING/APPROVED). */
+export interface LineUse {
+  returned: number;
+  held: number;
+  returnedVnd: number;
+  heldVnd: number;
+}
+export const NO_USE: LineUse = { returned: 0, held: 0, returnedVnd: 0, heldVnd: 0 };
+
 /**
  * The refundable amount of `count` more units of a line whose net value (total − discounts) is
- * `netVnd` for `quantity` units, `taken` units being already returned or held. Cumulative
- * rounding: all returns of a line add up to exactly its net value.
+ * `netVnd` for `quantity` units. It shares what is really left (net − money of the returns
+ * that hold or returned units), so all returns of a line add up to exactly its net value even
+ * after a rejected return; the last units take the rest.
  */
-export function lineReturnAmount(netVnd: number, quantity: number, taken: number, count: number) {
-  if (quantity <= 0 || count <= 0) return 0;
-  const at = (units: number) => Math.round((netVnd * units) / quantity);
-  return at(taken + count) - at(taken);
+export function lineReturnAmount(netVnd: number, quantity: number, use: LineUse, count: number) {
+  const remainingQuantity = quantity - use.returned - use.held;
+  const remainingVnd = Math.max(0, netVnd - use.returnedVnd - use.heldVnd);
+  if (count <= 0 || remainingQuantity <= 0) return 0;
+  if (count >= remainingQuantity) return remainingVnd;
+  return Math.min(remainingVnd, Math.round((remainingVnd * count) / remainingQuantity));
 }
 
 export interface ReturnableItem {
@@ -33,6 +45,8 @@ export interface ReturnableItem {
   netVnd: number;
   returnedQuantity: number;
   heldQuantity: number;
+  returnedVnd: number;
+  heldVnd: number;
   remainingQuantity: number;
   /** Refundable amount of the remaining quantity. */
   maxRefundVnd: number;
@@ -49,13 +63,12 @@ export function returnableItems(
     lineTotalVnd: number;
     discountVnd: number;
   }[],
-  taken: ReadonlyMap<string, { returned: number; held: number }>,
+  uses: ReadonlyMap<string, LineUse>,
 ): ReturnableItem[] {
   return items.map((item) => {
-    const use = taken.get(item.id) ?? { returned: 0, held: 0 };
+    const use = uses.get(item.id) ?? NO_USE;
     const netVnd = item.lineTotalVnd - item.discountVnd;
-    const used = use.returned + use.held;
-    const remainingQuantity = Math.max(0, item.quantity - used);
+    const remainingQuantity = Math.max(0, item.quantity - use.returned - use.held);
     return {
       orderItemId: item.id,
       lineNo: item.lineNo,
@@ -65,8 +78,10 @@ export function returnableItems(
       netVnd,
       returnedQuantity: use.returned,
       heldQuantity: use.held,
+      returnedVnd: use.returnedVnd,
+      heldVnd: use.heldVnd,
       remainingQuantity,
-      maxRefundVnd: lineReturnAmount(netVnd, item.quantity, used, remainingQuantity),
+      maxRefundVnd: lineReturnAmount(netVnd, item.quantity, use, remainingQuantity),
     };
   });
 }

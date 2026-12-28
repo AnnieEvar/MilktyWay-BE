@@ -124,7 +124,9 @@ describe("order totals (BR-05..09)", () => {
   });
 
   it("earns one point per 10.000 VND (BR-20)", () => {
-    expect([0, 9999, 10000, 117600].map(pointsEarned)).toEqual([0, 0, 1, 11]);
+    expect([0, 9999, 10000, 117600].map((total) => pointsEarned(total))).toEqual([0, 0, 1, 11]);
+    // Settings may choose 20.000 VND per point; the order keeps its rate for later refunds.
+    expect([100000, 80000, 19999].map((total) => pointsEarned(total, 20000))).toEqual([5, 4, 0]);
   });
 });
 
@@ -276,5 +278,19 @@ describe("codes, dates, phones and idempotency", () => {
   it("accepts only UUID idempotency keys", () => {
     expect(isUuid("3f1c2b6e-8d4a-4c3b-9e2f-1a2b3c4d5e6f")).toBe(true);
     expect(isUuid("seed-order-0001")).toBe(false);
+  });
+});
+
+describe("RET line return amounts", () => {
+  it("shares what is really left, so a rejected return never strands a dong", async () => {
+    const { lineReturnAmount, NO_USE } = await import("../../src/modules/order/domain/returns.js");
+    // 3 cups, 102.000 − 2.000 = 100.000 net.
+    const a = lineReturnAmount(100000, 3, NO_USE, 1);
+    const b = lineReturnAmount(100000, 3, { ...NO_USE, held: 1, heldVnd: a }, 1);
+    expect([a, b]).toEqual([33333, 33334]);
+    // A is rejected, B completed: the last 2 cups refund exactly the rest.
+    const rest = lineReturnAmount(100000, 3, { ...NO_USE, returned: 1, returnedVnd: b }, 2);
+    expect(rest).toBe(66666);
+    expect(b + rest).toBe(100000);
   });
 });

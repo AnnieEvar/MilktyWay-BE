@@ -870,14 +870,20 @@ describe("simulated payments", () => {
     const member = await db.customer.findFirstOrThrow({ where: { joinedAt: { not: null } } });
     await db.order.update({
       where: { id: order.id },
-      data: { status: "COMPLETED", completedAt: now, customerId: member.id },
+      // It earned at 20.000 VND per point; partial refunds must keep that rate.
+      data: {
+        status: "COMPLETED",
+        completedAt: now,
+        customerId: member.id,
+        loyaltySpendPerPointVnd: 20000,
+      },
     });
     await db.loyaltyTransaction.create({
       data: {
         customerId: member.id,
         orderId: order.id,
         type: "EARN",
-        points: Math.floor(order.totalVnd / 10000),
+        points: Math.floor(order.totalVnd / 20000),
         createdAt: now,
       },
     });
@@ -890,6 +896,8 @@ describe("simulated payments", () => {
     expect(returnable).toMatchObject({ eligible: true, refundableVnd: order.totalVnd });
     const net: number = returnable.items[0].netVnd;
     expect(returnable.items[0]).toMatchObject({ remainingQuantity: 3, maxRefundVnd: net });
+    // No ingredient was issued to this order: nothing can go back to stock.
+    expect(returnable.restockableLots).toEqual([]);
 
     const body = (extra: Record<string, unknown> = {}) => ({
       orderId: order.id,
@@ -904,8 +912,42 @@ describe("simulated payments", () => {
       .send(body({ lines: [{ orderItemId: itemId, quantity: 1, disposition: "RESTOCK" }] }))
       .expect(422);
     expect(restockWithoutLots.body.error.code).toBe("OR_RETURN_DISPOSITION_INVALID");
-    const created = (await request(app).post(api("/returns")).set(pos).send(body()).expect(201))
-      .body.data;
+    const foreignLot = await request(app)
+      .post(api("/returns"))
+      .set(pos)
+      .send(
+        body({
+          lines: [
+            {
+              orderItemId: itemId,
+              quantity: 1,
+              disposition: "RESTOCK",
+              stockItems: [{ lotId: randomUUID(), quantity: "1" }],
+            },
+          ],
+        }),
+      )
+      .expect(422);
+    expect(foreignLot.body.error.code).toBe("OR_RETURN_RESTOCK_INVALID");
+    // The same key and body give the same return; another body under that key is refused.
+    const returnKey = { "Idempotency-Key": randomUUID() };
+    const created = (
+      await request(app).post(api("/returns")).set(pos).set(returnKey).send(body()).expect(201)
+    ).body.data;
+    const again = await request(app)
+      .post(api("/returns"))
+      .set(pos)
+      .set(returnKey)
+      .send(body())
+      .expect(200);
+    expect(again.body.data.id).toBe(created.id);
+    const reused = await request(app)
+      .post(api("/returns"))
+      .set(pos)
+      .set(returnKey)
+      .send(body({ reason: "Nội dung khác" }))
+      .expect(409);
+    expect(reused.body.error.code).toBe("OR_IDEMPOTENCY_CONFLICT");
     const firstAmount = Math.round((net * 2) / 3);
     expect(created).toMatchObject({
       code: "TR-PAA-0001",
@@ -927,12 +969,31 @@ describe("simulated payments", () => {
       .set(manager)
       .send({ decision: "APPROVE", lockVersion: 0 })
       .expect(200);
-    expect(approved.body.data).toMatchObject({ status: "APPROVED", lockVersion: 1 });
+    expect(approved.body.data).toMatchObject({
+      status: "APPROVED",
+      lockVersion: 1,
+      pendingRefundVnd: firstAmount,
+      refundPlan: [{ amountVnd: firstAmount, refundedVnd: 0, status: "PENDING" }],
+    });
+    // The approved return keeps its money: a separate refund may only use the rest.
+    const paymentId: string = order.payments[0].id;
+    const tooMuch = await request(app)
+      .post(api(`/payments/${paymentId}/refunds`))
+      .set(manager)
+      .set(key())
+      .send({ amountVnd: order.totalVnd - firstAmount + 1, reason: "Hoàn riêng", shiftId })
+      .expect(422);
+    expect(tooMuch.body.error).toMatchObject({
+      code: "PA_REFUND_EXCEEDS_PAYMENT",
+      details: { reservedVnd: firstAmount },
+    });
 
     const complete = api(`/returns/${created.id as string}/complete`);
     await request(app).post(complete).set(pos).send({ lockVersion: 1, shiftId }).expect(403);
     const noShift = await request(app).post(complete).set(manager).send({ lockVersion: 1 }).expect(422);
     expect(noShift.body.error.code).toBe("PA_SHIFT_REQUIRED");
+    // Checked before any money moved.
+    expect(await db.refund.count({ where: { payment: { orderId: order.id } } })).toBe(0);
     const done = await request(app)
       .post(complete)
       .set(manager)
@@ -955,7 +1016,12 @@ describe("simulated payments", () => {
       where: { orderId: order.id },
       _sum: { points: true },
     });
-    expect(points._sum.points).toBe(Math.floor((order.totalVnd - firstAmount) / 10000));
+    expect(points._sum.points).toBe(
+      Math.min(
+        Math.floor(order.totalVnd / 20000),
+        Math.floor((order.totalVnd - firstAmount) / 20000),
+      ),
+    );
 
     const after = (
       await request(app)
@@ -968,6 +1034,29 @@ describe("simulated payments", () => {
       remainingQuantity: 1,
       maxRefundVnd: net - firstAmount,
     });
+
+    // An approved return that refunded nothing can be released, freeing its cup and money.
+    const stuck = (
+      await request(app)
+        .post(api("/returns"))
+        .set(pos)
+        .send(body({ lines: [{ orderItemId: itemId, quantity: 1, disposition: "DISCARD" }] }))
+        .expect(201)
+    ).body.data;
+    await request(app)
+      .post(api(`/returns/${stuck.id as string}/decision`))
+      .set(manager)
+      .send({ decision: "APPROVE", lockVersion: 0 })
+      .expect(200);
+    const released = await request(app)
+      .post(api(`/returns/${stuck.id as string}/decision`))
+      .set(manager)
+      .send({ decision: "REJECT", note: "Khách không trả nữa", lockVersion: 1 })
+      .expect(200);
+    expect(released.body.data).toMatchObject({ status: "REJECTED", pendingRefundVnd: 0 });
+    expect(
+      await db.auditLog.count({ where: { targetId: stuck.id, action: "SALES_RETURN_RELEASED" } }),
+    ).toBe(1);
 
     // Exchange the last cup; the replacement sale is linked on completion.
     const exchange = (
@@ -990,6 +1079,19 @@ describe("simulated payments", () => {
       .set(manager)
       .send({ decision: "APPROVE", note: "Đổi ly mới", lockVersion: 0 })
       .expect(200);
+    const unlinked = await request(app)
+      .post(api(`/returns/${exchange.id as string}/complete`))
+      .set(manager)
+      .send({ lockVersion: 1, shiftId })
+      .expect(422);
+    expect(unlinked.body.error.code).toBe("OR_RETURN_REPLACEMENT_REQUIRED");
+    const twoCups = await sell(2);
+    const mismatch = await request(app)
+      .post(api(`/returns/${exchange.id as string}/complete`))
+      .set(manager)
+      .send({ lockVersion: 1, shiftId, replacementOrderId: twoCups.id })
+      .expect(422);
+    expect(mismatch.body.error.details.reason).toBe("ITEMS_MISMATCH");
     const invalid = await request(app)
       .post(api(`/returns/${exchange.id as string}/complete`))
       .set(manager)
@@ -1019,7 +1121,19 @@ describe("simulated payments", () => {
       .get(api(`/returns?orderId=${order.id}`))
       .set(manager)
       .expect(200);
-    expect(list.body.meta.total).toBe(2);
+    expect(list.body.meta.total).toBe(3);
+
+    // Customer revenue subtracts refunds like the sales report (same filter).
+    const day = (await db.order.findUniqueOrThrow({ where: { id: order.id } })).businessDate
+      .toISOString()
+      .slice(0, 10);
+    const range = `branchId=${branchId}&from=${day}&to=${day}`;
+    const customers = (
+      await request(app).get(api(`/reports/customers?${range}`)).set(manager).expect(200)
+    ).body.data.summary;
+    const sales = (await request(app).get(api(`/reports/sales?${range}`)).set(manager).expect(200))
+      .body.data.totals;
+    expect(customers.memberNetSalesVnd + customers.guestNetSalesVnd).toBe(sales.netSalesVnd);
     expect(
       await db.auditLog.count({
         where: { targetId: created.id, action: { startsWith: "SALES_RETURN_" } },
