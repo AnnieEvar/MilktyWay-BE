@@ -2,8 +2,11 @@
 import { Prisma, type PrismaClient } from "../../../generated/prisma/client.js";
 import { AppError, notFound } from "../../../shared/application/errors.js";
 import { HOLDING_STATUSES } from "../domain/returns.js";
-import { pointsEarned } from "../domain/totals.js";
+import { DEFAULT_SPEND_PER_POINT_VND, pointsEarned } from "../domain/totals.js";
 import type {
+  LineUse,
+  RefundPlanPart,
+  ReplacementLine,
   ReturnRecord,
   ReturnRepository,
   ReturnStockItem,
@@ -28,6 +31,11 @@ const returnInclude = {
 } as const;
 type ReturnRow = Prisma.SalesReturnGetPayload<{ include: typeof returnInclude }>;
 
+const MILLI = 1000;
+const milli = (value: string | number | Prisma.Decimal) =>
+  Math.round(Number(value.toString()) * MILLI);
+const fromMilli = (value: number) => (value / MILLI).toFixed(3);
+
 const named = (user: { id: string; fullName: string } | null) =>
   user ? { id: user.id, name: user.fullName } : null;
 const vietnamDay = (date: string, plusDays = 0) => {
@@ -37,13 +45,16 @@ const vietnamDay = (date: string, plusDays = 0) => {
 
 export function createPrismaReturnRepository(db: Database): ReturnRepository {
   async function toRecord(row: ReturnRow): Promise<ReturnRecord> {
-    const refunds = row.refundIds.length
-      ? await db.refund.findMany({
-          where: { id: { in: row.refundIds } },
-          select: { id: true, paymentId: true, amountVnd: true, createdAt: true },
-          orderBy: { createdAt: "asc" },
-        })
-      : [];
+    const refunds = await db.refund.findMany({
+      where: {
+        OR: [
+          { returnReferenceId: row.id },
+          ...(row.refundIds.length ? [{ id: { in: row.refundIds } }] : []),
+        ],
+      },
+      select: { id: true, paymentId: true, amountVnd: true, createdAt: true },
+      orderBy: { createdAt: "asc" },
+    });
     return {
       id: row.id,
       code: row.code,
@@ -54,7 +65,9 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
       mode: row.mode,
       reason: row.reason,
       refundVnd: row.refundVnd,
-      replacementLines: row.replacementLines,
+      refundPlan: row.refundPlan as unknown as RefundPlanPart[],
+      replacementLines: row.replacementLines as unknown as ReplacementLine[],
+      replacementSubtotalVnd: row.replacementSubtotalVnd,
       replacementTotalVnd: row.replacementTotalVnd,
       replacementOrder: row.replacementOrder,
       requestedBy: { id: row.requestedBy.id, name: row.requestedBy.fullName },
@@ -78,14 +91,38 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
           stockItems: line.stockItems as unknown as ReturnStockItem[],
         }))
         .sort((a, b) => a.lineNo - b.lineNo),
+      requestHash: row.requestHash,
       lockVersion: row.lockVersion,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
   }
 
+  /** Money of each payment reserved by APPROVED returns and not refunded yet. */
+  async function reserved(paymentIds: string[], exceptReturnId?: string) {
+    if (!paymentIds.length) return new Map<string, number>();
+    const rows = await db.$queryRaw<{ payment_id: string; reserved: bigint }[]>`
+      SELECT part->>'paymentId' AS payment_id, sum((part->>'amountVnd')::int)::bigint AS reserved
+      FROM sales_returns sr, jsonb_array_elements(sr.refund_plan) AS part
+      WHERE sr.status = 'APPROVED'
+        AND part->>'paymentId' = ANY(${paymentIds}::text[])
+        AND (${exceptReturnId ?? null}::uuid IS NULL OR sr.return_id <> ${exceptReturnId ?? null}::uuid)
+        AND NOT EXISTS (
+          SELECT 1 FROM refunds r
+          WHERE r.payment_id = (part->>'paymentId')::uuid AND r.return_reference_id = sr.return_id
+        )
+      GROUP BY 1`;
+    return new Map(rows.map((row) => [row.payment_id, Number(row.reserved)]));
+  }
+
+  const holdingWhere = (orderId: string, excludeReturnId?: string) => ({
+    orderId,
+    status: { in: [...HOLDING_STATUSES] },
+    ...(excludeReturnId ? { id: { not: excludeReturnId } } : {}),
+  });
+
   return {
-    async lockOrder(orderId) {
+    async lockOrder(orderId, exceptReturnId) {
       const locked = await db.$queryRaw<{ id: string }[]>`
         SELECT order_id::text AS id FROM orders WHERE order_id = ${orderId}::uuid FOR UPDATE`;
       if (!locked.length) return null;
@@ -101,6 +138,10 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
           },
         },
       });
+      const holds = await reserved(
+        order.payments.map((payment) => payment.id),
+        exceptReturnId,
+      );
       return {
         id: order.id,
         code: order.code,
@@ -123,30 +164,108 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
           id: payment.id,
           method: payment.method,
           amountVnd: payment.amountVnd,
-          refundableVnd:
-            payment.amountVnd - payment.refunds.reduce((sum, row) => sum + row.amountVnd, 0),
+          refundableVnd: Math.max(
+            0,
+            payment.amountVnd -
+              payment.refunds.reduce((sum, row) => sum + row.amountVnd, 0) -
+              (holds.get(payment.id) ?? 0),
+          ),
         })),
       };
     },
-    async takenQuantities(orderId, excludeReturnId) {
+    async lineUse(orderId, excludeReturnId) {
       const lines = await db.salesReturnLine.findMany({
+        where: { salesReturn: holdingWhere(orderId, excludeReturnId) },
+        select: {
+          orderItemId: true,
+          quantity: true,
+          amountVnd: true,
+          salesReturn: { select: { status: true } },
+        },
+      });
+      const use = new Map<string, LineUse>();
+      for (const line of lines) {
+        const row = use.get(line.orderItemId) ?? {
+          returned: 0,
+          held: 0,
+          returnedVnd: 0,
+          heldVnd: 0,
+        };
+        if (line.salesReturn.status === "COMPLETED") {
+          row.returned += line.quantity;
+          row.returnedVnd += line.amountVnd;
+        } else {
+          row.held += line.quantity;
+          row.heldVnd += line.amountVnd;
+        }
+        use.set(line.orderItemId, row);
+      }
+      return use;
+    },
+    async restockableLots(orderId, excludeReturnId) {
+      const issued = await db.inventoryMovement.findMany({
+        where: { referenceId: orderId, kind: "USE" },
+        include: {
+          lot: {
+            select: {
+              code: true,
+              inventoryItemId: true,
+              inventoryItem: {
+                select: { code: true, name: true, baseUnit: { select: { code: true } } },
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      });
+      if (!issued.length) return [];
+      const postings = await db.customerReturnStockPosting.findMany({
+        where: { orderId },
+        select: { id: true },
+      });
+      const returnedRows = postings.length
+        ? await db.inventoryMovement.groupBy({
+            by: ["lotId"],
+            where: { referenceId: { in: postings.map((row) => row.id) }, kind: "CUSTOMER_RETURN" },
+            _sum: { quantity: true },
+          })
+        : [];
+      const returned = new Map(
+        returnedRows.map((row) => [row.lotId, milli(row._sum.quantity ?? 0)]),
+      );
+      // Lots named by RESTOCK lines of returns that are not posted yet.
+      const open = await db.salesReturnLine.findMany({
         where: {
+          disposition: "RESTOCK",
           salesReturn: {
             orderId,
-            status: { in: [...HOLDING_STATUSES] },
+            status: { in: ["PENDING", "APPROVED"] },
             ...(excludeReturnId ? { id: { not: excludeReturnId } } : {}),
           },
         },
-        select: { orderItemId: true, quantity: true, salesReturn: { select: { status: true } } },
+        select: { stockItems: true },
       });
-      const taken = new Map<string, { returned: number; held: number }>();
-      for (const line of lines) {
-        const use = taken.get(line.orderItemId) ?? { returned: 0, held: 0 };
-        if (line.salesReturn.status === "COMPLETED") use.returned += line.quantity;
-        else use.held += line.quantity;
-        taken.set(line.orderItemId, use);
-      }
-      return taken;
+      const held = new Map<string, number>();
+      for (const line of open)
+        for (const item of line.stockItems as unknown as ReturnStockItem[])
+          held.set(item.lotId, (held.get(item.lotId) ?? 0) + milli(item.quantity));
+      return issued.map((movement) => {
+        const issuedMilli = -milli(movement.quantity);
+        const returnedMilli = returned.get(movement.lotId) ?? 0;
+        const heldMilli = held.get(movement.lotId) ?? 0;
+        return {
+          lotId: movement.lotId,
+          lotCode: movement.lot.code,
+          inventoryItemId: movement.lot.inventoryItemId,
+          itemCode: movement.lot.inventoryItem.code,
+          itemName: movement.lot.inventoryItem.name,
+          unitCode: movement.lot.inventoryItem.baseUnit.code,
+          issuedQuantity: fromMilli(issuedMilli),
+          returnedQuantity: fromMilli(returnedMilli),
+          heldQuantity: fromMilli(heldMilli),
+          maxQuantity: fromMilli(Math.max(0, issuedMilli - returnedMilli - heldMilli)),
+        };
+      });
     },
     async nextSequence(branchId) {
       const rows = await db.$queryRaw<{ last_value: number }[]>`
@@ -157,11 +276,21 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
       if (value === undefined) throw new Error("Return sequence allocation failed.");
       return Number(value);
     },
+    async findByKey(requestedById, key) {
+      const row = await db.salesReturn.findFirst({
+        where: { requestedById, idempotencyKey: key },
+        include: returnInclude,
+      });
+      return row ? toRecord(row) : null;
+    },
     async create({ lines, replacementLines, ...input }) {
       await db.salesReturn.create({
         data: {
           ...input,
-          replacementLines: replacementLines as Prisma.InputJsonValue,
+          replacementLines: replacementLines.map((line) => ({
+            ...line,
+            options: line.options.map((option) => ({ ...option })),
+          })),
           lines: {
             create: lines.map((line) => ({
               id: crypto.randomUUID(),
@@ -212,17 +341,44 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
       ]);
       return { items: await Promise.all(rows.map(toRecord)), total };
     },
-    async update(id, guard, patch) {
+    async update(id, guard, { refundPlan, ...patch }) {
       const { count } = await db.salesReturn.updateMany({
         where: { id, lockVersion: guard.lockVersion, status: guard.status },
-        data: { ...patch, lockVersion: { increment: 1 }, updatedAt: new Date() },
+        data: {
+          ...patch,
+          ...(refundPlan ? { refundPlan: refundPlan.map((part) => ({ ...part })) } : {}),
+          lockVersion: { increment: 1 },
+          updatedAt: new Date(),
+        },
       });
       return count === 1;
     },
+    shift: (id) =>
+      db.cashShift
+        .findUnique({
+          where: { id },
+          select: { id: true, closedAt: true, terminal: { select: { branchId: true } } },
+        })
+        .then((row) =>
+          row ? { id: row.id, branchId: row.terminal.branchId, closedAt: row.closedAt } : null,
+        ),
     async replacementOrder(orderId, returnId) {
       const order = await db.order.findUnique({
         where: { id: orderId },
-        select: { id: true, branchId: true, status: true },
+        select: {
+          id: true,
+          branchId: true,
+          status: true,
+          paymentStatus: true,
+          subtotalVnd: true,
+          items: {
+            select: {
+              variantId: true,
+              quantity: true,
+              options: { select: { optionValueId: true, quantity: true } },
+            },
+          },
+        },
       });
       if (!order) return null;
       const linked = await db.salesReturn.count({
@@ -239,16 +395,19 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
         select: {
           totalVnd: true,
           paymentStatus: true,
+          loyaltySpendPerPointVnd: true,
           payments: { select: { refunds: { select: { amountVnd: true } } } },
         },
       });
       const refunded = order.payments
         .flatMap((payment) => payment.refunds)
         .reduce((sum, row) => sum + row.amountVnd, 0);
+      // The rate the order earned at; orders earned before it was stored used the default.
+      const rate = order.loyaltySpendPerPointVnd ?? DEFAULT_SPEND_PER_POINT_VND;
       const target =
         order.paymentStatus === "REFUNDED"
           ? 0
-          : pointsEarned(Math.max(0, order.totalVnd - refunded));
+          : Math.min(earned.points, pointsEarned(Math.max(0, order.totalVnd - refunded), rate));
       const current = rows.reduce((sum, row) => sum + row.points, 0);
       if (current === target) return;
       // One ADJUST row per order (unique order/type): later returns move it.
@@ -305,6 +464,8 @@ export function createPrismaReturnUnitOfWork(prisma: PrismaClient): ReturnUnitOf
                 "OR_CONCURRENT_UPDATE",
                 "Phiếu trả hàng đang được cập nhật đồng thời. Vui lòng thử lại.",
               );
+            if (error.code === "P2002")
+              throw new AppError(409, "OR_CONFLICT", "Dữ liệu bị trùng với bản ghi đã có.");
             if (error.code === "P2025") throw notFound();
           }
           throw error;

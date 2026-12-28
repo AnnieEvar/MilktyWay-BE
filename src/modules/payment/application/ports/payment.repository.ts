@@ -56,6 +56,11 @@ export interface PaymentRepository {
   findShift(id: string): Promise<PaymentShift | null>;
   refundByKey(key: string): Promise<Refund | null>;
   refunds(paymentId: string): Promise<Refund[]>;
+  /**
+   * RET: money of this payment reserved by APPROVED returns (their refund plan) and not refunded
+   * yet, `exceptReturnId` excluded. Other refunds may only use what is left.
+   */
+  reservedForReturns(paymentId: string, exceptReturnId?: string): Promise<number>;
   createRefund(input: Omit<Refund, "id">): Promise<Refund>;
   shiftPayments(shiftId: string): Promise<Payment[]>;
   shiftRefunds(shiftId: string): Promise<(Refund & { method: PaymentMethod })[]>;

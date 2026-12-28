@@ -375,7 +375,8 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
       const rows = await db.$queryRaw<Record<string, unknown>[]>`
         SELECT o.customer_id::text AS id, c.full_name AS name, c.phone AS phone,
                count(*)::int AS order_count,
-               sum(o.subtotal_vnd - o.member_discount_vnd - o.promotion_discount_vnd - o.manual_discount_vnd)::bigint AS net,
+               sum(o.subtotal_vnd - o.member_discount_vnd - o.promotion_discount_vnd - o.manual_discount_vnd
+                   - coalesce((SELECT sum(rf.amount_vnd) FROM payments p JOIN refunds rf ON rf.payment_id = p.payment_id WHERE p.order_id = o.order_id), 0))::bigint AS net,
                max(o.created_at) AS last_at,
                (mode() WITHIN GROUP (ORDER BY o.branch_id))::text AS favorite,
                array_agg(to_char(o.business_date, 'YYYY-MM-DD')) AS dates,
@@ -403,7 +404,8 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
     async guestSales(filter) {
       const rows = await db.$queryRaw<Record<string, unknown>[]>`
         SELECT count(*)::int AS n,
-               coalesce(sum(o.subtotal_vnd - o.member_discount_vnd - o.promotion_discount_vnd - o.manual_discount_vnd), 0)::bigint AS net
+               coalesce(sum(o.subtotal_vnd - o.member_discount_vnd - o.promotion_discount_vnd - o.manual_discount_vnd
+                   - coalesce((SELECT sum(rf.amount_vnd) FROM payments p JOIN refunds rf ON rf.payment_id = p.payment_id WHERE p.order_id = o.order_id), 0)), 0)::bigint AS net
         FROM orders o LEFT JOIN customers c ON c.customer_id = o.customer_id
         WHERE ${orderScope(filter, "COMPLETED")} AND c.joined_at IS NULL`;
       return { orderCount: num(rows[0]?.n), netSales: num(rows[0]?.net) };
@@ -643,6 +645,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
             subtotalVnd: true,
             memberDiscountVnd: true,
             promotionDiscountVnd: true,
+            manualDiscountVnd: true,
             shippingFeeVnd: true,
             totalVnd: true,
             branch: { select: { code: true } },
@@ -665,6 +668,7 @@ export function createPrismaReportRepository(db: Database): ReportRepository {
           subtotalVnd: r.subtotalVnd,
           memberDiscountVnd: r.memberDiscountVnd,
           promotionDiscountVnd: r.promotionDiscountVnd,
+          manualDiscountVnd: r.manualDiscountVnd,
           shippingFeeVnd: r.shippingFeeVnd,
           totalVnd: r.totalVnd,
           promotionCodes: r.promotions.map((p) => p.code),

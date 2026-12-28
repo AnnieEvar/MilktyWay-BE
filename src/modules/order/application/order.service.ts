@@ -31,7 +31,11 @@ import {
   type PaymentMethod,
   type SalesChannel,
 } from "../domain/order.js";
-import { MANUAL_DISCOUNT_MAX_PERCENT, pointsEarned } from "../domain/totals.js";
+import {
+  DEFAULT_SPEND_PER_POINT_VND,
+  MANUAL_DISCOUNT_MAX_PERCENT,
+  pointsEarned,
+} from "../domain/totals.js";
 import { loyaltyExpiresAt } from "../../auth-users/index.js";
 import {
   assertOrderInScope,
@@ -987,14 +991,14 @@ export function createOrderService(deps: OrderDeps) {
           if (target === "COMPLETED" && paid && order.customerId) {
             const customer = await repo.findCustomer(order.customerId);
             const policy = await deps.salesPolicies?.sales();
-            const points = policy
-              ? Math.floor(order.totalVnd / policy.loyaltySpendPerPointVnd)
-              : pointsEarned(order.totalVnd);
+            const spendPerPointVnd = policy?.loyaltySpendPerPointVnd ?? DEFAULT_SPEND_PER_POINT_VND;
+            const points = pointsEarned(order.totalVnd, spendPerPointVnd);
             if (customer?.joinedAt && points > 0)
               await repo.earnPoints({
                 customerId: customer.id,
                 orderId: order.id,
                 points,
+                spendPerPointVnd,
                 at: now,
                 ...(policy ? { expiresAt: loyaltyExpiresAt(now, policy.loyaltyRetention) } : {}),
               });

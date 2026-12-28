@@ -233,8 +233,11 @@ export function createOrderController(service: OrderService) {
       res.json({ data: await service.returnableItems(context(res), param(req, "orderId")) });
     },
     async createReturn(req: Request, res: Response) {
+      // Optional: a retry with the same key and body returns the same return (200).
+      const key = req.get("idempotency-key")?.trim() ? idempotencyKey(req) : null;
       const input = schemas.createReturnSchema.parse(req.body);
-      res.status(201).json({ data: await service.createReturn(context(res), input) });
+      const { view, created } = await service.createReturn(context(res), key, input);
+      res.status(created ? 201 : 200).json({ data: view });
     },
     async listReturns(req: Request, res: Response) {
       const query = schemas.returnListQuerySchema.parse(req.query);

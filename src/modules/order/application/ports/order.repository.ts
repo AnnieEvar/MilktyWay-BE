@@ -357,6 +357,8 @@ export interface OrderRepository extends PromotionPricingRepository, DraftReposi
     customerId: string;
     orderId: string;
     points: number;
+    /** Stored on the order so later partial refunds use the same rate. */
+    spendPerPointVnd: number;
     expiresAt?: Date;
     at?: Date;
   }): Promise<void>;

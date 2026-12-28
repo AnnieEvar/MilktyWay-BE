@@ -400,6 +400,22 @@ const salesReturn = z.object({
   mode: z.enum(["REFUND", "EXCHANGE"]),
   reason: z.string(),
   refundVnd: vnd.describe("Sum of the line amounts, refunded on completion."),
+  refundPlan: z
+    .array(
+      z.object({
+        paymentId: uuid,
+        method: z.string(),
+        amountVnd: vnd,
+        refundedVnd: vnd,
+        refundIds: z.array(uuid),
+        status: z.enum(["PENDING", "REFUNDED"]),
+      }),
+    )
+    .describe(
+      "Reserved on approval: other refunds of these payments only use what is left. Each part shows what was already refunded for this return (refunds carry the return as reference), so a lost response can be reconciled without payments.read.",
+    ),
+  refundedVnd: vnd,
+  pendingRefundVnd: vnd.describe("APPROVED: what completion still has to refund."),
   lines: z.array(
     z.object({
       id: uuid,
@@ -414,7 +430,29 @@ const salesReturn = z.object({
       stockItems: z.array(stockLine),
     }),
   ),
-  replacementLines: z.unknown(),
+  replacementLines: z
+    .array(
+      z.object({
+        variantId: uuid,
+        sku: z.string(),
+        productName: z.string(),
+        quantity: z.number().int(),
+        options: z.array(
+          z.object({
+            optionValueId: uuid,
+            code: z.string(),
+            quantity: z.number().int(),
+            isDefaultApplied: z.boolean(),
+          }),
+        ),
+        unitPriceVnd: vnd,
+        lineTotalVnd: vnd,
+      }),
+    )
+    .describe(
+      "EXCHANGE: the replacement as priced, defaults included; the replacement sale must match it.",
+    ),
+  replacementSubtotalVnd: vnd.nullable(),
   replacementTotalVnd: vnd.nullable(),
   differenceVnd: z
     .number()
@@ -462,10 +500,31 @@ const returnableItems = z.object({
       netVnd: vnd.describe("Line total − member, promotion and manual discounts."),
       returnedQuantity: z.number().int(),
       heldQuantity: z.number().int().describe("In PENDING or APPROVED returns."),
+      returnedVnd: vnd,
+      heldVnd: vnd,
       remainingQuantity: z.number().int(),
-      maxRefundVnd: vnd,
+      maxRefundVnd: vnd.describe(
+        "netVnd − returnedVnd − heldVnd: what the remaining units refund.",
+      ),
     }),
   ),
+  restockableLots: z
+    .array(
+      z.object({
+        lotId: uuid,
+        lotCode: z.string(),
+        inventoryItemId: uuid,
+        itemCode: z.string(),
+        itemName: z.string(),
+        unitCode: z.string(),
+        issuedQuantity: z.string(),
+        returnedQuantity: z.string(),
+        heldQuantity: z.string().describe("Named by RESTOCK lines of PENDING/APPROVED returns."),
+        maxQuantity: z.string(),
+      }),
+    )
+    .describe("Lots issued to this order (stock is issued per order, not per line)."),
+  canRestock: z.boolean(),
 });
 
 const orderQuote: ApiSchema = (() => {
@@ -687,11 +746,13 @@ export const orderOpenApi = {
           "orders.read. Newest first; q matches the return code, order code or customer phone; from/to are Vietnam dates of creation. Branch scope as the order list.",
       }),
       post: returnWrite("createReturn", "Create a return or exchange (RET-02)", {
+        parameters: [{ ...IDEMPOTENCY_KEY, required: false }],
         body: schemas.createReturnSchema,
         status: 201,
         response: data("SalesReturn"),
         description: [
-          "returns.create (POS_STAFF, BRANCH_MANAGER) in the order's branch. Only COMPLETED orders that are PAID or PARTIALLY_REFUNDED (409 OR_RETURN_ORDER_NOT_COMPLETED / NOT_PAID); an order in progress is cancelled instead.",
+          "returns.create (POS_STAFF, BRANCH_MANAGER) in the order's branch. Only COMPLETED orders that are PAID or PARTIALLY_REFUNDED (409 OR_RETURN_ORDER_NOT_COMPLETED / NOT_PAID); an order in progress is cancelled instead. Optional Idempotency-Key per requester: the same key and body return the same return (200), another body 409 OR_IDEMPOTENCY_CONFLICT; without a key, two identical requests are two returns.",
+          "RESTOCK lots come from restockableLots of RET-01 and must fit their maxQuantity across the return (422 OR_RETURN_RESTOCK_INVALID, details lotId and maxQuantity).",
           "Each line: orderItemId, quantity ≤ remaining (422 OR_RETURN_QUANTITY_EXCEEDED), disposition DISCARD (thrown away), NO_RESTOCK (kept aside) or RESTOCK with stockItems [{ lotId, quantity }] of lots issued to this order (422 OR_RETURN_DISPOSITION_INVALID otherwise). Prepared drinks never put ingredients back by themselves.",
           "The amount of each line comes from its net value; refundVnd is their sum and must fit what the payments can still refund (422 OR_RETURN_EXCEEDS_PAYMENTS). mode EXCHANGE needs replacementLines, priced at the counter: differenceVnd = replacementTotalVnd − refundVnd. The return starts PENDING and holds its quantities.",
         ].join("\n\n"),
@@ -711,7 +772,7 @@ export const orderOpenApi = {
         body: schemas.decideReturnSchema,
         response: data("SalesReturn"),
         description:
-          "returns.approve (ADMIN, BRANCH_MANAGER) in the branch. PENDING only (409 OR_RETURN_INVALID_STATE); stale lockVersion 409 OR_VERSION_CONFLICT (details.current). REJECT needs a note and frees the quantities. APPROVE checks the remaining quantities and refundable money again.",
+          "returns.approve (ADMIN, BRANCH_MANAGER) in the branch; stale lockVersion 409 OR_VERSION_CONFLICT (details.current). APPROVE (PENDING only) checks quantities, money and lots again and reserves the refund plan on the payments: other refunds and approvals only use what is left (422 PA_REFUND_EXCEEDS_PAYMENT / OR_RETURN_EXCEEDS_PAYMENTS). REJECT needs a note and frees the quantities; on an APPROVED return that refunded nothing it releases the reservation (audit SALES_RETURN_RELEASED), after a partial refund 409 OR_RETURN_REFUND_STARTED.",
       }),
     },
     "/api/v1/returns/{returnId}/complete": {
@@ -720,9 +781,9 @@ export const orderOpenApi = {
         body: schemas.completeReturnSchema,
         response: data("SalesReturn"),
         description: [
-          "payments.refund (ADMIN, BRANCH_MANAGER) in the branch. APPROVED only. The BE refunds refundVnd over the order's successful payments (oldest first) through the PA refund flow, posts the RESTOCK lots as CUSTOMER_RETURN movements, brings the member's points down to what the net paid amount earns and writes SALES_RETURN_COMPLETED. The FE must not call /payments/{id}/refunds for a return.",
-          "A cash refund needs shiftId of an open shift (PA errors such as 422 PA_SHIFT_REQUIRED, 409 PA_SHIFT_CLOSED pass through). EXCHANGE may link replacementOrderId: another order of the same branch, not cancelled, not linked to another return (422 OR_RETURN_REPLACEMENT_INVALID).",
-          "Retrying after a lost response is safe: every refund and the stock posting use keys bound to the return, so nothing is refunded, restocked or revoked twice; a COMPLETED return is returned as is. Retry with the same body and user.",
+          "payments.refund (ADMIN, BRANCH_MANAGER) in the branch. APPROVED only. Everything is checked before money moves: the plan parts still to refund, an open shift of the branch when one of them is cash (422 PA_SHIFT_REQUIRED, 409 PA_SHIFT_CLOSED) and, for EXCHANGE, the replacement. Then the BE refunds each missing part through the PA refund flow with the return as reference (one refund per payment), posts the RESTOCK lots with the first refund, brings the member's points to what the net paid amount earns at the order's own earn rate and writes SALES_RETURN_COMPLETED. A plan that no longer fits (legacy, or a payment that moved) is planned again (audit SALES_RETURN_REPLANNED). The FE must not call /payments/{id}/refunds for a return.",
+          "EXCHANGE requires replacementOrderId (422 OR_RETURN_REPLACEMENT_REQUIRED): another PAID order of the same branch, not cancelled, not linked to another return, whose items (variant, quantity, options with defaults) and subtotal match replacementLines (422 OR_RETURN_REPLACEMENT_INVALID with details.reason NOT_FOUND, OTHER_BRANCH, CANCELLED, NOT_PAID, ALREADY_LINKED, ITEMS_MISMATCH or TOTAL_MISMATCH). REFUND returns take no replacementOrderId.",
+          "Retrying after a failure, a lost response or a second user at the same time is safe: only the missing parts run, so money, stock and points are written once (refundPlan shows the progress); a COMPLETED return is returned as is.",
         ].join("\n\n"),
       }),
     },

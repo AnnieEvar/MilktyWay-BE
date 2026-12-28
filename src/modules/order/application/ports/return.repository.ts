@@ -1,9 +1,29 @@
 /** Data access of RET-01..06. Implemented with Prisma in infrastructure/. */
-import type { ReturnDisposition, ReturnMode, ReturnStatus } from "../../domain/returns.js";
+import type { LineUse, ReturnDisposition, ReturnMode, ReturnStatus } from "../../domain/returns.js";
+
+export type { LineUse };
 
 export interface ReturnStockItem {
   lotId: string;
   quantity: string;
+}
+
+/** One part of the refund of an approved return, reserved on that payment. */
+export interface RefundPlanPart {
+  paymentId: string;
+  method: string;
+  amountVnd: number;
+}
+
+/** A priced replacement line of an exchange (options include the defaults applied). */
+export interface ReplacementLine {
+  variantId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  options: { optionValueId: string; code: string; quantity: number; isDefaultApplied: boolean }[];
+  unitPriceVnd: number;
+  lineTotalVnd: number;
 }
 
 /** The order as a return sees it; locked for the transaction by `lockOrder`. */
@@ -25,8 +45,25 @@ export interface ReturnOrder {
     lineTotalVnd: number;
     discountVnd: number;
   }[];
-  /** Successful payments, oldest first, with what each can still refund. */
+  /**
+   * Successful payments, oldest first. `refundableVnd` = amount − refunded − money reserved by
+   * other APPROVED returns (the return given to `lockOrder` excluded).
+   */
   payments: { id: string; method: string; amountVnd: number; refundableVnd: number }[];
+}
+
+/** A lot issued to the order (USE movement), with what may still go back to it. */
+export interface RestockableLot {
+  lotId: string;
+  lotCode: string;
+  inventoryItemId: string;
+  itemCode: string;
+  itemName: string;
+  unitCode: string;
+  issuedQuantity: string;
+  returnedQuantity: string;
+  heldQuantity: string;
+  maxQuantity: string;
 }
 
 export interface NewReturnLine {
@@ -47,7 +84,9 @@ export interface ReturnRecord {
   mode: ReturnMode;
   reason: string;
   refundVnd: number;
-  replacementLines: unknown;
+  refundPlan: RefundPlanPart[];
+  replacementLines: ReplacementLine[];
+  replacementSubtotalVnd: number | null;
   replacementTotalVnd: number | null;
   replacementOrder: { id: string; code: string } | null;
   requestedBy: { id: string; name: string };
@@ -56,6 +95,7 @@ export interface ReturnRecord {
   decisionNote: string | null;
   completedBy: { id: string; name: string } | null;
   completedAt: Date | null;
+  /** Refunds of this return (by return reference, or recorded before references existed). */
   refunds: { id: string; paymentId: string; amountVnd: number; createdAt: Date }[];
   lines: (NewReturnLine & {
     id: string;
@@ -64,6 +104,7 @@ export interface ReturnRecord {
     sku: string;
     orderedQuantity: number;
   })[];
+  requestHash: string | null;
   lockVersion: number;
   createdAt: Date;
   updatedAt: Date;
@@ -80,14 +121,26 @@ export interface ReturnFilter {
   pageSize: number;
 }
 
+export interface ReplacementOrder {
+  id: string;
+  branchId: string;
+  status: string;
+  paymentStatus: string;
+  subtotalVnd: number;
+  linked: boolean;
+  items: {
+    variantId: string;
+    quantity: number;
+    options: { optionValueId: string; quantity: number }[];
+  }[];
+}
+
 export interface ReturnRepository {
-  lockOrder(orderId: string): Promise<ReturnOrder | null>;
-  /** Quantities of each order line in COMPLETED (returned) and PENDING/APPROVED (held) returns. */
-  takenQuantities(
-    orderId: string,
-    excludeReturnId?: string,
-  ): Promise<Map<string, { returned: number; held: number }>>;
+  lockOrder(orderId: string, exceptReturnId?: string): Promise<ReturnOrder | null>;
+  lineUse(orderId: string, excludeReturnId?: string): Promise<Map<string, LineUse>>;
+  restockableLots(orderId: string, excludeReturnId?: string): Promise<RestockableLot[]>;
   nextSequence(branchId: string): Promise<number>;
+  findByKey(requestedById: string, key: string): Promise<ReturnRecord | null>;
   create(input: {
     id: string;
     code: string;
@@ -96,9 +149,12 @@ export interface ReturnRepository {
     mode: ReturnMode;
     reason: string;
     refundVnd: number;
-    replacementLines: unknown;
+    replacementLines: ReplacementLine[];
+    replacementSubtotalVnd: number | null;
     replacementTotalVnd: number | null;
     requestedById: string;
+    idempotencyKey: string | null;
+    requestHash: string | null;
     lines: NewReturnLine[];
   }): Promise<void>;
   find(id: string): Promise<ReturnRecord | null>;
@@ -108,7 +164,8 @@ export interface ReturnRepository {
     id: string,
     guard: { lockVersion: number; status: ReturnStatus },
     patch: {
-      status: ReturnStatus;
+      status?: ReturnStatus;
+      refundPlan?: RefundPlanPart[];
       decidedById?: string;
       decidedAt?: Date;
       decisionNote?: string | null;
@@ -118,14 +175,12 @@ export interface ReturnRepository {
       replacementOrderId?: string | null;
     },
   ): Promise<boolean>;
-  /** A replacement sale: same branch, not cancelled, not linked to another return. */
-  replacementOrder(
-    orderId: string,
-    returnId: string,
-  ): Promise<{ id: string; branchId: string; status: string; linked: boolean } | null>;
+  /** The open shift a cash refund would use, if it exists. */
+  shift(id: string): Promise<{ id: string; branchId: string; closedAt: Date | null } | null>;
+  replacementOrder(orderId: string, returnId: string): Promise<ReplacementOrder | null>;
   /**
-   * Brings the order's points to what its net paid amount earns (none once fully refunded),
-   * with an ADJUST row; no-op without earned points.
+   * Brings the order's points to what its net paid amount earns at the order's own earn rate
+   * (none once fully refunded), with one ADJUST row per order; no-op without earned points.
    */
   settlePoints(orderId: string, note: string, at: Date): Promise<void>;
   audit(entry: {

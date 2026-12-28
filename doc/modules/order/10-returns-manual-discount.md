@@ -57,3 +57,19 @@ Gửi lại sau lỗi kết nối an toàn: hoàn tiền, nhập kho và điểm
 
 - M01: giới hạn 10% của thu ngân, quản lý giảm 50%, bắt buộc lý do, không áp dụng online, tổng và chia dòng khớp, ghi audit.
 - RET: đơn chưa hoàn tất bị chặn; trả 2/3 ly, vượt số lượng, nhập lại kho thiếu lô; duyệt, từ chối thiếu lý do, hoàn tất thiếu ca; hoàn đúng một lần khi gửi lại; điểm còn lại đúng; đổi ly cuối với đơn thay thế, chặn đơn thay thế không hợp lệ; đơn hoàn hết và điểm về 0.
+
+## 4. Bản sửa độ tin cậy (đợt 11K của FE)
+
+Migration: `202612280002_returns_reliability`.
+
+| Mục FE | Cách BE xử lý |
+|---|---|
+| P0 · Hoàn tiền dở dang | Trước khi hoàn, BE kiểm tra mọi khoản còn thiếu: giao dịch còn đủ tiền, có ca đang mở của chi nhánh nếu có khoản tiền mặt (`422 PA_SHIFT_REQUIRED`, `409 PA_SHIFT_CLOSED`), đơn thay thế hợp lệ. Mỗi khoản hoàn gắn `return_reference_id` = ID phiếu, tối đa một khoản cho mỗi giao dịch. Gửi lại sau lỗi hoặc hai người cùng gửi chỉ chạy phần còn thiếu; tiền, tồn và điểm ghi một lần. `GET /returns/:id` trả `refundPlan` (từng khoản: đã hoàn, mã hoàn, `PENDING`/`REFUNDED`), `refundedVnd`, `pendingRefundVnd`. |
+| P0 · Hoàn riêng làm kẹt phiếu | Khi duyệt, BE lưu kế hoạch hoàn (`refund_plan`) và giữ số tiền đó trên giao dịch. `POST /payments/:id/refunds` và việc duyệt phiếu khác chỉ dùng phần còn lại (`422 PA_REFUND_EXCEEDS_PAYMENT`, `details.reservedVnd`). Phiếu `APPROVED` chưa hoàn khoản nào có thể trả lại bằng `decision REJECT` (audit `SALES_RETURN_RELEASED`). Kế hoạch không còn khớp (phiếu cũ, giao dịch đã đổi) được lập lại khi hoàn tất (audit `SALES_RETURN_REPLANNED`). |
+| P0 · Lệch tiền do làm tròn | Phần còn lại của dòng = giá trị sau giảm − tiền thực tế của các phiếu đã hoàn hoặc đang giữ; lần trả cuối nhận đúng phần còn lại. RET-01 trả thêm `returnedVnd`, `heldVnd`. Duyệt lại kiểm tra số tiền đã lưu (`422 OR_RETURN_AMOUNT_EXCEEDED`). |
+| P1 · Lập phiếu trùng | `POST /returns` nhận `Idempotency-Key` (không bắt buộc) theo người lập: cùng khóa và nội dung trả phiếu cũ (`200`), khác nội dung `409 OR_IDEMPOTENCY_CONFLICT`, gửi đồng thời vẫn chỉ một phiếu. |
+| P1 · Lô có thể nhập lại | RET-01 trả `restockableLots` (lô đã xuất cho đơn: mã lô, mặt hàng, đơn vị, đã xuất, đã nhập lại, đang giữ, tối đa) và `canRestock`. Kho xuất theo đơn chứ không theo dòng, nên danh sách ở cấp đơn. Tạo, duyệt và hoàn tất kiểm tra lại (`422 OR_RETURN_RESTOCK_INVALID`). |
+| P1 · Món thay thế | Phiếu đổi lưu cấu hình sau báo giá (biến thể, số lượng, tùy chọn kể cả mặc định, giá) và `replacementSubtotalVnd`. Hoàn tất đổi món **bắt buộc** `replacementOrderId` (`422 OR_RETURN_REPLACEMENT_REQUIRED`): đơn khác, cùng chi nhánh, chưa hủy, đã thu (`PAID`), chưa gắn phiếu khác, món và tạm tính khớp (`422 OR_RETURN_REPLACEMENT_INVALID`, `details.reason`). |
+| P1 · CSV | CSV đơn hàng thêm cột "Giảm thủ công". CSV bán hàng thêm "Giảm thủ công" và "Tiền hoàn". |
+| P1 · Điểm khi hoàn một phần | Đơn lưu `loyalty_spend_per_point_vnd` lúc tích điểm; điều chỉnh điểm dùng đúng mức này (đơn cũ dùng mặc định 10.000). Điểm sau điều chỉnh không vượt số điểm đã tích. |
+| P1 · Doanh thu khách hàng | `GET /reports/customers` và CSV khách hàng trừ tiền hoàn theo ngày kinh doanh của đơn gốc, khớp với `GET /reports/sales` cùng bộ lọc. |

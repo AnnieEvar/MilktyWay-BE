@@ -285,7 +285,7 @@ export function createPaymentService(deps: {
           (previous.returnReferenceId ?? null) !== (customerReturn?.id ?? null)
         )
           throw paError("PA_IDEMPOTENCY_CONFLICT", "Mã hoàn tiền đã dùng với nội dung khác.");
-        if (customerReturn) {
+        if (customerReturn?.items.length) {
           await repos.postReturnStock({
             returnId: customerReturn.id,
             items: customerReturn.items,
@@ -304,8 +304,17 @@ export function createPaymentService(deps: {
         (sum, row) => sum + row.amountVnd,
         0,
       );
-      if (input.amountVnd > payment.amountVnd - refunded)
-        throw paError("PA_REFUND_EXCEEDS_PAYMENT", "Tiền hoàn vượt số tiền còn lại.", 422);
+      // RET: approved returns keep their planned money; other refunds use only the rest.
+      const reservedVnd = await repos.payments.reservedForReturns(id, customerReturn?.id);
+      if (input.amountVnd > payment.amountVnd - refunded - reservedVnd)
+        throw paError(
+          "PA_REFUND_EXCEEDS_PAYMENT",
+          reservedVnd
+            ? "Tiền hoàn vượt số tiền còn lại sau phần đang giữ cho phiếu trả hàng đã duyệt."
+            : "Tiền hoàn vượt số tiền còn lại.",
+          422,
+          { refundableVnd: payment.amountVnd - refunded - reservedVnd, reservedVnd },
+        );
       const cancelActive = !["COMPLETED", "CANCELLED"].includes(order.status);
       if (customerReturn && order.status !== "COMPLETED")
         throw paError(
@@ -327,7 +336,7 @@ export function createPaymentService(deps: {
         idempotencyKey: key,
         createdAt: now,
       });
-      if (customerReturn) {
+      if (customerReturn?.items.length) {
         await repos.postReturnStock({
           returnId: customerReturn.id,
           items: customerReturn.items,
