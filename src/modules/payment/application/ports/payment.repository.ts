@@ -61,6 +61,12 @@ export interface PaymentRepository {
    * yet, `exceptReturnId` excluded. Other refunds may only use what is left.
    */
   reservedForReturns(paymentId: string, exceptReturnId?: string): Promise<number>;
+  /**
+   * RET: writes the sales return's row when it is still APPROVED, so a refund or a stock posting
+   * of the return and a concurrent rejection cannot both commit. False only for a sales return
+   * in another status; a reference that is no sales return passes.
+   */
+  holdApprovedReturn(returnId: string): Promise<boolean>;
   createRefund(input: Omit<Refund, "id">): Promise<Refund>;
   shiftPayments(shiftId: string): Promise<Payment[]>;
   shiftRefunds(shiftId: string): Promise<(Refund & { method: PaymentMethod })[]>;

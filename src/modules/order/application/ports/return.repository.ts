@@ -24,6 +24,8 @@ export interface ReplacementLine {
   options: { optionValueId: string; code: string; quantity: number; isDefaultApplied: boolean }[];
   unitPriceVnd: number;
   lineTotalVnd: number;
+  /** Free text of the line (e.g. "ít ngọt"), kept on the return; not part of the match. */
+  note?: string | null;
 }
 
 /** The order as a return sees it; locked for the transaction by `lockOrder`. */
@@ -95,8 +97,17 @@ export interface ReturnRecord {
   decisionNote: string | null;
   completedBy: { id: string; name: string } | null;
   completedAt: Date | null;
-  /** Refunds of this return (by return reference, or recorded before references existed). */
-  refunds: { id: string; paymentId: string; amountVnd: number; createdAt: Date }[];
+  /**
+   * Refunds of this return: by return reference (`referenced`, one per payment), or recorded
+   * before references existed (refund_ids, key sales-return:<return>:<payment>).
+   */
+  refunds: {
+    id: string;
+    paymentId: string;
+    amountVnd: number;
+    createdAt: Date;
+    referenced: boolean;
+  }[];
   lines: (NewReturnLine & {
     id: string;
     lineNo: number;
@@ -131,7 +142,12 @@ export interface ReplacementOrder {
   items: {
     variantId: string;
     quantity: number;
-    options: { optionValueId: string; quantity: number }[];
+    options: {
+      optionValueId: string;
+      quantity: number;
+      isDefaultApplied: boolean;
+      unitPriceVnd: number;
+    }[];
   }[];
 }
 
@@ -178,6 +194,8 @@ export interface ReturnRepository {
   /** The open shift a cash refund would use, if it exists. */
   shift(id: string): Promise<{ id: string; branchId: string; closedAt: Date | null } | null>;
   replacementOrder(orderId: string, returnId: string): Promise<ReplacementOrder | null>;
+  /** Whether the return's stock was posted back (one posting per return). */
+  stockPosted(returnId: string): Promise<boolean>;
   /**
    * Brings the order's points to what its net paid amount earns at the order's own earn rate
    * (none once fully refunded), with one ADJUST row per order; no-op without earned points.

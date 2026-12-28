@@ -33,6 +33,7 @@ import {
 import type {
   RefundPlanPart,
   ReplacementLine,
+  ReplacementOrder,
   ReturnOrder,
   ReturnRecord,
   ReturnRepository,
@@ -119,15 +120,47 @@ function planProgress(record: ReturnRecord) {
   });
 }
 
-const itemSignature = (item: {
+type SignedItem = {
   variantId: string;
   quantity: number;
   options: { optionValueId: string; quantity: number }[];
-}) =>
+};
+const itemSignature = (item: SignedItem) =>
   `${item.variantId}|${item.quantity}|${item.options
     .map((option) => `${option.optionValueId}:${option.quantity}`)
     .sort()
     .join(",")}`;
+
+/**
+ * Replacement lines and the replacement sale as comparable signatures. Exchanges priced before
+ * the configuration was stored (no replacementSubtotalVnd) kept only the options asked for: the
+ * free defaults the counter applied on the sale are left out of the comparison; any other extra
+ * option (a surcharge, a different choice) still makes the sale differ.
+ */
+export function replacementSignatures(
+  record: Pick<ReturnRecord, "replacementLines" | "replacementSubtotalVnd">,
+  items: ReplacementOrder["items"],
+) {
+  const legacy = record.replacementSubtotalVnd === null;
+  const asked = new Set(
+    record.replacementLines.flatMap((line) => line.options.map((option) => option.optionValueId)),
+  );
+  const expected = record.replacementLines.map(itemSignature).sort();
+  const actual = items
+    .map((item) => ({
+      ...item,
+      options: legacy
+        ? item.options.filter(
+            (option) =>
+              !(option.isDefaultApplied && option.unitPriceVnd === 0) ||
+              asked.has(option.optionValueId),
+          )
+        : item.options,
+    }))
+    .map(itemSignature)
+    .sort();
+  return { expected: expected.join(";"), actual: actual.join(";"), legacy };
+}
 
 export function returnView(record: ReturnRecord) {
   const refundedVnd = record.refunds.reduce((sum, refund) => sum + refund.amountVnd, 0);
@@ -314,9 +347,9 @@ export function createReturnService(deps: OrderDeps & { returns?: ReturnDeps | u
     if (order.status === "CANCELLED") throw invalid("CANCELLED");
     if (order.paymentStatus !== "PAID") throw invalid("NOT_PAID");
     if (order.linked) throw invalid("ALREADY_LINKED");
-    const expected = record.replacementLines.map(itemSignature).sort();
-    const actual = order.items.map(itemSignature).sort();
-    if (expected.join(";") !== actual.join(";")) throw invalid("ITEMS_MISMATCH");
+    const signatures = replacementSignatures(record, order.items);
+    if (signatures.expected !== signatures.actual)
+      throw invalid("ITEMS_MISMATCH", { legacy: signatures.legacy });
     if (
       record.replacementSubtotalVnd !== null &&
       order.subtotalVnd !== record.replacementSubtotalVnd
@@ -398,10 +431,12 @@ export function createReturnService(deps: OrderDeps & { returns?: ReturnDeps | u
       const previous = await replay();
       if (previous) return previous;
 
-      let id: string;
+      let id: string | null;
       try {
         id = await unitOfWork.run(async (repo) => {
           const order = await lockedOrder(repo, principal, input.orderId);
+          // The same key won the order lock first: answer with its return, not a quantity error.
+          if (key && (await repo.findByKey(principal.user.id, key))) return null;
           assertBranchPermission(principal, "returns.create", order.branchId);
           assertReturnableOrder(order);
           const amounts = await priceLines(repo, order, input.lines);
@@ -429,7 +464,7 @@ export function createReturnService(deps: OrderDeps & { returns?: ReturnDeps | u
                 lines: quote.priced.lines,
               });
             // The configuration as priced, defaults included: the replacement sale must match it.
-            replacementLines = quote.priced.lines.flatMap((line) =>
+            replacementLines = quote.priced.lines.flatMap((line, index) =>
               line.snapshot
                 ? [
                     {
@@ -445,6 +480,7 @@ export function createReturnService(deps: OrderDeps & { returns?: ReturnDeps | u
                       })),
                       unitPriceVnd: line.snapshot.unitPriceVnd,
                       lineTotalVnd: line.lineTotalVnd ?? 0,
+                      note: input.replacementLines?.[index]?.note || null,
                     },
                   ]
                 : [],
@@ -487,12 +523,18 @@ export function createReturnService(deps: OrderDeps & { returns?: ReturnDeps | u
           return created;
         });
       } catch (error) {
-        // Two requests with the same key at once: the loser reads the winner's return.
-        if (error instanceof AppError && error.code === "OR_CONFLICT") {
+        // Two requests with the same key at once: whatever the loser hit (the unique key, the
+        // quantities the winner holds), it answers with the winner's return (409 if it differs).
+        if (error instanceof AppError && key) {
           const raced = await replay();
           if (raced) return raced;
         }
         throw error;
+      }
+      if (id === null) {
+        const raced = await replay();
+        if (raced) return raced;
+        throw orError(409, "OR_CONFLICT", "Phiếu trả hàng đang được tạo, thử lại.");
       }
       return { view: await reload(unitOfWork, id), created: true };
     },
@@ -567,6 +609,8 @@ export function createReturnService(deps: OrderDeps & { returns?: ReturnDeps | u
               decidedAt: now,
               decisionNote: input.note ?? null,
               ...(refundPlan ? { refundPlan } : {}),
+              // A released exchange frees the replacement sale it had claimed.
+              ...(approve ? {} : { replacementOrderId: null }),
             },
           ))
         )
@@ -605,87 +649,119 @@ export function createReturnService(deps: OrderDeps & { returns?: ReturnDeps | u
       const { unitOfWork, refunds } = required();
 
       // 1. Check everything before any money moves.
-      const plan = await unitOfWork.run(async (repo) => {
-        const record = await loadScoped(repo, principal, id);
-        assertBranchPermission(principal, "payments.refund", record.branch.id);
-        // A retry after a lost response reads the finished return; nothing runs twice.
-        if (record.status === "COMPLETED") return { record, pending: null };
-        assertReturnStatus(record.status, ["APPROVED"]);
-        if (record.lockVersion !== input.lockVersion) throw versionConflict(record);
-        const order = await lockedOrder(repo, principal, record.orderId, record.id);
-        await assertReplacement(repo, record, input.replacementOrderId);
-        let lockVersion = record.lockVersion;
-        let parts = record.refundPlan;
-        const refundedVnd = record.refunds.reduce((sum, refund) => sum + refund.amountVnd, 0);
-        const payable = new Map(order.payments.map((payment) => [payment.id, payment]));
-        const pendingOf = (planParts: RefundPlanPart[]) =>
-          planParts
-            .map((part) => ({
-              ...part,
-              amountVnd:
-                part.amountVnd -
-                record.refunds
-                  .filter((refund) => refund.paymentId === part.paymentId)
-                  .reduce((sum, refund) => sum + refund.amountVnd, 0),
-            }))
-            .filter((part) => part.amountVnd > 0);
-        let pending = pendingOf(parts);
-        const feasible = pending.every(
-          (part) => (payable.get(part.paymentId)?.refundableVnd ?? 0) >= part.amountVnd,
-        );
-        if (
-          record.refundVnd > refundedVnd &&
-          (!feasible ||
-            pending.reduce((sum, part) => sum + part.amountVnd, 0) !==
-              record.refundVnd - refundedVnd)
-        ) {
-          // A return approved before plans existed, or whose payment moved: plan the rest again.
-          const rest = allocateRefund(
-            record.refundVnd - refundedVnd,
-            order.payments.filter(
-              (payment) => !record.refunds.some((refund) => refund.paymentId === payment.id),
-            ),
+      const checkAndClaim = () =>
+        unitOfWork.run(async (repo) => {
+          const record = await loadScoped(repo, principal, id);
+          assertBranchPermission(principal, "payments.refund", record.branch.id);
+          // A retry after a lost response reads the finished return; nothing runs twice.
+          if (record.status === "COMPLETED") return { record, pending: null };
+          assertReturnStatus(record.status, ["APPROVED"]);
+          if (record.lockVersion !== input.lockVersion) throw versionConflict(record);
+          const order = await lockedOrder(repo, principal, record.orderId, record.id);
+          await assertReplacement(repo, record, input.replacementOrderId);
+          let lockVersion = record.lockVersion;
+          const bump = async (patch: Parameters<ReturnRepository["update"]>[2]) => {
+            if (!(await repo.update(id, { lockVersion, status: "APPROVED" }, patch)))
+              throw versionConflict(record);
+            lockVersion += 1;
+          };
+          const payable = new Map(order.payments.map((payment) => [payment.id, payment]));
+          const refundedOn = (paymentId: string) =>
+            record.refunds
+              .filter((refund) => refund.paymentId === paymentId)
+              .reduce((sum, refund) => sum + refund.amountVnd, 0);
+          const refundedVnd = record.refunds.reduce((sum, refund) => sum + refund.amountVnd, 0);
+          const refundedPayments = [...new Set(record.refunds.map((refund) => refund.paymentId))];
+          // A payment takes one referenced refund per return; legacy refunds leave room for it.
+          const blocked = new Set(
+            record.refunds.filter((refund) => refund.referenced).map((refund) => refund.paymentId),
           );
-          parts = [
-            ...record.refundPlan.filter((part) =>
-              record.refunds.some((refund) => refund.paymentId === part.paymentId),
-            ),
-            ...rest.map((part) => ({
-              paymentId: part.paymentId,
-              method: payable.get(part.paymentId)?.method ?? "",
-              amountVnd: part.amountVnd,
-            })),
-          ];
-          if (!(await repo.update(id, { lockVersion, status: "APPROVED" }, { refundPlan: parts })))
-            throw versionConflict(record);
-          lockVersion += 1;
-          await repo.audit({
-            actorId: principal.user.id,
-            targetId: id,
-            branchId: record.branch.id,
-            action: "SALES_RETURN_REPLANNED",
-            reason: record.reason,
-            details: { code: record.code, refundPlan: parts.map((part) => ({ ...part })) },
-          });
-          pending = pendingOf(parts);
-        }
-        if (pending.some((part) => CASH_METHODS.has(part.method))) {
-          if (!input.shiftId)
-            throw new AppError(422, "PA_SHIFT_REQUIRED", "Hoàn tiền mặt cần chọn ca đang mở.");
-          const shift = await repo.shift(input.shiftId);
-          if (!shift || shift.branchId !== record.branch.id) throw notFound();
-          if (shift.closedAt) throw new AppError(409, "PA_SHIFT_CLOSED", "Ca thu tiền đã đóng.");
-        }
-        const items = mergeStock(
-          record.lines.flatMap((line) => (line.disposition === "RESTOCK" ? line.stockItems : [])),
-        );
-        // Stock is posted with the first refund of the return (same transaction in PA).
-        const stockPosted = record.refunds.some((refund) =>
-          record.refundPlan.some((part) => part.paymentId === refund.paymentId),
-        );
-        if (items.length && !stockPosted) await assertRestock(repo, order.id, items, record.id);
-        return { record, pending, items: stockPosted ? [] : items, lockVersion };
-      });
+          const pendingOf = (planParts: RefundPlanPart[]) =>
+            planParts
+              .map((part) => ({ ...part, amountVnd: part.amountVnd - refundedOn(part.paymentId) }))
+              .filter((part) => part.amountVnd > 0);
+          let parts = record.refundPlan;
+          let pending = pendingOf(parts);
+          // A payment refunds a return once (one reference per payment): a part already started
+          // cannot take more, so its rest moves to the other payments.
+          const feasible = pending.every(
+            (part) =>
+              !blocked.has(part.paymentId) &&
+              (payable.get(part.paymentId)?.refundableVnd ?? 0) >= part.amountVnd,
+          );
+          const unplanned = refundedPayments.some(
+            (paymentId) => !parts.some((part) => part.paymentId === paymentId),
+          );
+          const missingVnd = record.refundVnd - refundedVnd;
+          if (
+            unplanned ||
+            (missingVnd > 0 &&
+              (!feasible || pending.reduce((sum, part) => sum + part.amountVnd, 0) !== missingVnd))
+          ) {
+            // A return approved before plans existed (refunds of the first release included),
+            // or whose payment moved: keep what was refunded and plan the rest again.
+            const rest =
+              missingVnd > 0
+                ? allocateRefund(
+                    missingVnd,
+                    order.payments.filter((payment) => !blocked.has(payment.id)),
+                  )
+                : [];
+            const methodOf = (paymentId: string) =>
+              payable.get(paymentId)?.method ??
+              record.refundPlan.find((part) => part.paymentId === paymentId)?.method ??
+              "";
+            const restOn = new Map(rest.map((part) => [part.paymentId, part.amountVnd]));
+            parts = [...new Set([...refundedPayments, ...restOn.keys()])].map((paymentId) => ({
+              paymentId,
+              method: methodOf(paymentId),
+              amountVnd: refundedOn(paymentId) + (restOn.get(paymentId) ?? 0),
+            }));
+            await bump({ refundPlan: parts });
+            await repo.audit({
+              actorId: principal.user.id,
+              targetId: id,
+              branchId: record.branch.id,
+              action: "SALES_RETURN_REPLANNED",
+              reason: record.reason,
+              details: { code: record.code, refundPlan: parts.map((part) => ({ ...part })) },
+            });
+            pending = pendingOf(parts);
+          }
+          if (pending.some((part) => CASH_METHODS.has(part.method))) {
+            if (!input.shiftId)
+              throw new AppError(422, "PA_SHIFT_REQUIRED", "Hoàn tiền mặt cần chọn ca đang mở.");
+            const shift = await repo.shift(input.shiftId);
+            if (!shift || shift.branchId !== record.branch.id) throw notFound();
+            if (shift.closedAt) throw new AppError(409, "PA_SHIFT_CLOSED", "Ca thu tiền đã đóng.");
+          }
+          const items = mergeStock(
+            record.lines.flatMap((line) => (line.disposition === "RESTOCK" ? line.stockItems : [])),
+          );
+          // Stock is posted once per return (with its first refund, same transaction in PA).
+          const stockPosted = await repo.stockPosted(record.id);
+          if (items.length && !stockPosted) await assertRestock(repo, order.id, items, record.id);
+          // EXCHANGE: claim the replacement sale before any money moves. The unique link makes a
+          // concurrent completion naming the same sale fail here, with nothing refunded.
+          if (input.replacementOrderId && record.replacementOrder?.id !== input.replacementOrderId)
+            await bump({ replacementOrderId: input.replacementOrderId });
+          return { record, pending, items: stockPosted ? [] : items, lockVersion };
+        });
+      let plan: Awaited<ReturnType<typeof checkAndClaim>>;
+      try {
+        plan = await checkAndClaim();
+      } catch (error) {
+        if (error instanceof AppError && error.code === "OR_CONFLICT" && input.replacementOrderId)
+          throw orError(
+            422,
+            "OR_RETURN_REPLACEMENT_INVALID",
+            "Đơn thay thế không khớp phiếu đổi món.",
+            {
+              reason: "ALREADY_LINKED",
+            },
+          );
+        throw error;
+      }
       if (!plan.pending) return returnView(plan.record);
 
       // 2. Refund what is missing, one reference per payment; a replay or a race is harmless.
@@ -704,7 +780,16 @@ export function createReturnService(deps: OrderDeps & { returns?: ReturnDeps | u
           });
         } catch (error) {
           const current = await unitOfWork.run((repo) => repo.find(id));
-          if (!current?.refunds.some((refund) => refund.paymentId === part.paymentId)) throw error;
+          if (
+            current?.refunds.some(
+              (refund) => refund.referenced && refund.paymentId === part.paymentId,
+            )
+          )
+            continue;
+          // Rejected meanwhile: PA refused to refund it, nothing moved.
+          if (current && current.status !== "APPROVED" && current.status !== "COMPLETED")
+            assertReturnStatus(current.status, ["APPROVED"]);
+          throw error;
         }
       }
       if (!pending.length && items.length)

@@ -258,6 +258,16 @@ export function createPaymentService(deps: {
     return result;
   }
 
+  /** Money or stock of a customer return moves only while the return is APPROVED. */
+  async function holdReturn(repos: PaymentWork, returnId: string) {
+    if (!(await repos.payments.holdApprovedReturn(returnId)))
+      throw paError(
+        "PA_RETURN_NOT_APPROVED",
+        "Phiếu trả hàng không còn ở trạng thái đã duyệt; không hoàn tiền.",
+        409,
+      );
+  }
+
   async function refund(
     access: PaymentAccess,
     id: string,
@@ -300,6 +310,7 @@ export function createPaymentService(deps: {
       }
       if (payment.status !== "SUCCEEDED")
         throw paError("PA_REFUND_NOT_ALLOWED", "Chỉ hoàn giao dịch đã thu thành công.");
+      if (customerReturn) await holdReturn(repos, customerReturn.id);
       const refunded = (await repos.payments.refunds(id)).reduce(
         (sum, row) => sum + row.amountVnd,
         0,
@@ -592,6 +603,7 @@ export function createPaymentService(deps: {
             "PA_RETURN_REQUIRES_COMPLETED_ORDER",
             "Customer returns require a completed order.",
           );
+        await holdReturn(repos, input.returnId);
         await repos.postReturnStock({
           ...input,
           actorId: staff.user.id,

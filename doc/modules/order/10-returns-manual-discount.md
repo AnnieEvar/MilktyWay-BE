@@ -73,3 +73,19 @@ Migration: `202612280002_returns_reliability`.
 | P1 · CSV | CSV đơn hàng thêm cột "Giảm thủ công". CSV bán hàng thêm "Giảm thủ công" và "Tiền hoàn". |
 | P1 · Điểm khi hoàn một phần | Đơn lưu `loyalty_spend_per_point_vnd` lúc tích điểm; điều chỉnh điểm dùng đúng mức này (đơn cũ dùng mặc định 10.000). Điểm sau điều chỉnh không vượt số điểm đã tích. |
 | P1 · Doanh thu khách hàng | `GET /reports/customers` và CSV khách hàng trừ tiền hoàn theo ngày kinh doanh của đơn gốc, khớp với `GET /reports/sales` cùng bộ lọc. |
+
+## 5. Đồng thời và dữ liệu cũ (đợt 12F của FE)
+
+Migration `202612280003_returns_concurrency_legacy`.
+
+| Tình huống | Cách BE xử lý |
+|---|---|
+| P0 · Từ chối đồng thời với hoàn tất | Payment chỉ ghi khoản hoàn hoặc nhập kho của phiếu khi phiếu còn `APPROVED`. Trong cùng giao dịch, Payment ghi vào dòng phiếu (`holdApprovedReturn`), nên không thể cùng lúc từ chối và hoàn tiền. Nếu từ chối trước, hoàn tất nhận `409 OR_RETURN_INVALID_STATE` và không phát sinh tiền, tồn hay điểm. Nếu hoàn trước, từ chối nhận `409 OR_RETURN_REFUND_STARTED`, sau đó gọi hoàn tất để hoàn phần còn thiếu. Tham chiếu không phải phiếu trả hàng (luồng chung của PA) không bị ảnh hưởng. |
+| P0 · Dùng chung đơn thay thế | Bước kiểm tra của hoàn tất **giữ** đơn thay thế cho phiếu (ghi `replacement_order_id`) trước khi hoàn tiền. Index duy nhất `sales_returns_replacement_order_id_key` bảo đảm mỗi đơn chỉ phục vụ một phiếu. Nếu hai phiếu gửi đồng thời, phiếu thứ hai nhận `422 OR_RETURN_REPLACEMENT_INVALID` với `reason: ALREADY_LINKED` và chưa phát sinh gì. Từ chối hoặc giải phóng phiếu sẽ trả lại đơn đã giữ. Trước khi tạo index, migration dừng và liệt kê đơn nếu dữ liệu đã có liên kết trùng. |
+| P0 · Phiếu cũ đã hoàn một phần | Khoản hoàn của bản RET đầu tiên mang khóa `sales-return:<returnId>:<paymentId>` và không có tham chiếu. Migration ghép khoản này vào `refund_ids` của phiếu khi giao dịch thuộc đơn của phiếu và tổng tiền không vượt `refundVnd`. Các trường hợp còn lại cần đối soát thủ công. Khi chạy, BE cũng nhận khoản theo khóa cũ. Chi tiết phiếu hiển thị đủ tiền đã hoàn. Phiếu không giải phóng được (`OR_RETURN_REFUND_STARTED`). Hoàn tất lập lại kế hoạch: giữ phần đã hoàn và hoàn phần thiếu, kể cả trên cùng giao dịch, vì khoản cũ không chiếm chỗ của khoản có tham chiếu. Tồn chỉ nhập một lần theo bút toán của phiếu. |
+| P1 · Hai yêu cầu tạo cùng khóa | Sau khi khóa đơn, BE kiểm tra lại khóa. Nếu bên gửi đến sau gặp lỗi (trùng khóa hoặc vượt số lượng do lần tạo đầu đang giữ), BE trả phiếu của lần đầu: một bên `201`, một bên `200` cùng ID. Cùng khóa nhưng khác nội dung vẫn trả `409 OR_IDEMPOTENCY_CONFLICT`. |
+| P1 · Đổi món trên phiếu cũ | Phiếu đổi tạo trước khi lưu cấu hình (`replacementSubtotalVnd: null`) chỉ có tùy chọn khách chọn. Khi so khớp, BE bỏ qua các tùy chọn **mặc định miễn phí** (`isDefaultApplied`, giá 0) mà POS tự áp dụng trên đơn thay thế. Tùy chọn khác, sai số lượng hoặc có phụ thu vẫn báo `ITEMS_MISMATCH` (`details.legacy: true`). Nếu không khớp, quản lý từ chối phiếu (giải phóng nếu chưa hoàn) rồi lập phiếu đổi mới. |
+
+**Ghi chú món thay thế** · `replacementLines[].note` được lưu trên phiếu và trả về trong phản hồi tạo và `GET /returns/:id`. Ghi chú không tham gia so khớp đơn thay thế.
+
+**Kiểm thử** · `payment.integration.test.ts` có kịch bản "RET keeps money, stock and links consistent…": hai lần tạo cùng khóa gửi đồng thời, hai vòng từ chối song song với hoàn tất, hai phiếu đổi dùng chung một đơn, phiếu cũ đã hoàn 10.000 đ theo khóa cũ, và phiếu đổi cũ gặp phụ thu so với tùy chọn mặc định. Khi tắt chốt chặn bên Payment, kịch bản từ chối song song báo lỗi ở cả 3/3 lần chạy.

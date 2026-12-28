@@ -447,6 +447,11 @@ const salesReturn = z.object({
         ),
         unitPriceVnd: vnd,
         lineTotalVnd: vnd,
+        note: z
+          .string()
+          .nullable()
+          .optional()
+          .describe("replacementLines[].note as sent; not matched."),
       }),
     )
     .describe(
@@ -751,7 +756,7 @@ export const orderOpenApi = {
         status: 201,
         response: data("SalesReturn"),
         description: [
-          "returns.create (POS_STAFF, BRANCH_MANAGER) in the order's branch. Only COMPLETED orders that are PAID or PARTIALLY_REFUNDED (409 OR_RETURN_ORDER_NOT_COMPLETED / NOT_PAID); an order in progress is cancelled instead. Optional Idempotency-Key per requester: the same key and body return the same return (200), another body 409 OR_IDEMPOTENCY_CONFLICT; without a key, two identical requests are two returns.",
+          "returns.create (POS_STAFF, BRANCH_MANAGER) in the order's branch. Only COMPLETED orders that are PAID or PARTIALLY_REFUNDED (409 OR_RETURN_ORDER_NOT_COMPLETED / NOT_PAID); an order in progress is cancelled instead. Optional Idempotency-Key per requester: the same key and body return the same return (200), also when both requests arrive at once (never a quantity error), another body 409 OR_IDEMPOTENCY_CONFLICT; without a key, two identical requests are two returns.",
           "RESTOCK lots come from restockableLots of RET-01 and must fit their maxQuantity across the return (422 OR_RETURN_RESTOCK_INVALID, details lotId and maxQuantity).",
           "Each line: orderItemId, quantity ≤ remaining (422 OR_RETURN_QUANTITY_EXCEEDED), disposition DISCARD (thrown away), NO_RESTOCK (kept aside) or RESTOCK with stockItems [{ lotId, quantity }] of lots issued to this order (422 OR_RETURN_DISPOSITION_INVALID otherwise). Prepared drinks never put ingredients back by themselves.",
           "The amount of each line comes from its net value; refundVnd is their sum and must fit what the payments can still refund (422 OR_RETURN_EXCEEDS_PAYMENTS). mode EXCHANGE needs replacementLines, priced at the counter: differenceVnd = replacementTotalVnd − refundVnd. The return starts PENDING and holds its quantities.",
@@ -772,7 +777,7 @@ export const orderOpenApi = {
         body: schemas.decideReturnSchema,
         response: data("SalesReturn"),
         description:
-          "returns.approve (ADMIN, BRANCH_MANAGER) in the branch; stale lockVersion 409 OR_VERSION_CONFLICT (details.current). APPROVE (PENDING only) checks quantities, money and lots again and reserves the refund plan on the payments: other refunds and approvals only use what is left (422 PA_REFUND_EXCEEDS_PAYMENT / OR_RETURN_EXCEEDS_PAYMENTS). REJECT needs a note and frees the quantities; on an APPROVED return that refunded nothing it releases the reservation (audit SALES_RETURN_RELEASED), after a partial refund 409 OR_RETURN_REFUND_STARTED.",
+          "returns.approve (ADMIN, BRANCH_MANAGER) in the branch; stale lockVersion 409 OR_VERSION_CONFLICT (details.current). APPROVE (PENDING only) checks quantities, money and lots again and reserves the refund plan on the payments: other refunds and approvals only use what is left (422 PA_REFUND_EXCEEDS_PAYMENT / OR_RETURN_EXCEEDS_PAYMENTS). REJECT needs a note and frees the quantities; on an APPROVED return that refunded nothing it releases the reservation (audit SALES_RETURN_RELEASED), after a partial refund (refunds of the first RET release included) 409 OR_RETURN_REFUND_STARTED. A rejection and a completion at the same time never both apply: the refund only commits while the return is APPROVED (otherwise the completion gets 409 OR_RETURN_INVALID_STATE with nothing refunded), and a rejection after it gets 409 OR_RETURN_REFUND_STARTED. REJECT also frees a replacement sale the return had claimed.",
       }),
     },
     "/api/v1/returns/{returnId}/complete": {
@@ -782,7 +787,7 @@ export const orderOpenApi = {
         response: data("SalesReturn"),
         description: [
           "payments.refund (ADMIN, BRANCH_MANAGER) in the branch. APPROVED only. Everything is checked before money moves: the plan parts still to refund, an open shift of the branch when one of them is cash (422 PA_SHIFT_REQUIRED, 409 PA_SHIFT_CLOSED) and, for EXCHANGE, the replacement. Then the BE refunds each missing part through the PA refund flow with the return as reference (one refund per payment), posts the RESTOCK lots with the first refund, brings the member's points to what the net paid amount earns at the order's own earn rate and writes SALES_RETURN_COMPLETED. A plan that no longer fits (legacy, or a payment that moved) is planned again (audit SALES_RETURN_REPLANNED). The FE must not call /payments/{id}/refunds for a return.",
-          "EXCHANGE requires replacementOrderId (422 OR_RETURN_REPLACEMENT_REQUIRED): another PAID order of the same branch, not cancelled, not linked to another return, whose items (variant, quantity, options with defaults) and subtotal match replacementLines (422 OR_RETURN_REPLACEMENT_INVALID with details.reason NOT_FOUND, OTHER_BRANCH, CANCELLED, NOT_PAID, ALREADY_LINKED, ITEMS_MISMATCH or TOTAL_MISMATCH). REFUND returns take no replacementOrderId.",
+          "EXCHANGE requires replacementOrderId (422 OR_RETURN_REPLACEMENT_REQUIRED): another PAID order of the same branch, not cancelled, not linked to another return, whose items (variant, quantity, options with defaults) and subtotal match replacementLines (422 OR_RETURN_REPLACEMENT_INVALID with details.reason NOT_FOUND, OTHER_BRANCH, CANCELLED, NOT_PAID, ALREADY_LINKED, ITEMS_MISMATCH or TOTAL_MISMATCH). The sale is claimed by the return before any money moves and one sale serves one return (unique), so a concurrent completion naming it gets ALREADY_LINKED with nothing refunded. Exchanges priced before the configuration was stored (replacementSubtotalVnd null) ignore the free defaults applied on the sale; other options, quantities and surcharges must still match (details.legacy). REFUND returns take no replacementOrderId.",
           "Retrying after a failure, a lost response or a second user at the same time is safe: only the missing parts run, so money, stock and points are written once (refundPlan shows the progress); a COMPLETED return is returned as is.",
         ].join("\n\n"),
       }),

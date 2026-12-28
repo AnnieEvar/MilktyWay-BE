@@ -51,9 +51,24 @@ export function createPrismaPaymentRepository(db: Database): PaymentRepository {
           AND (${exceptReturnId ?? null}::uuid IS NULL OR sr.return_id <> ${exceptReturnId ?? null}::uuid)
           AND NOT EXISTS (
             SELECT 1 FROM refunds r
-            WHERE r.payment_id = ${paymentId}::uuid AND r.return_reference_id = sr.return_id
+            WHERE r.payment_id = ${paymentId}::uuid
+              AND (r.return_reference_id = sr.return_id
+                OR r.refund_id = ANY(sr.refund_ids)
+                OR r.idempotency_key = 'sales-return:' || sr.return_id::text || ':' || r.payment_id::text)
           )`;
       return Number(rows[0]?.reserved ?? 0);
+    },
+    async holdApprovedReturn(returnId) {
+      const rows = await db.$queryRaw<{ held: bigint; known: bigint }[]>`
+        WITH hit AS (
+          UPDATE sales_returns SET updated_at = now()
+          WHERE return_id = ${returnId}::uuid AND status = 'APPROVED'
+          RETURNING 1
+        )
+        SELECT (SELECT count(*) FROM hit) AS held,
+               (SELECT count(*) FROM sales_returns WHERE return_id = ${returnId}::uuid) AS known`;
+      const row = rows[0];
+      return Boolean(row && (row.held > 0n || row.known === 0n));
     },
     shiftPayments: (shiftId) => db.payment.findMany({ where: { shiftId } }),
     async shiftRefunds(shiftId) {
@@ -85,8 +100,11 @@ export function createPrismaPaymentUnitOfWork(
           );
         } catch (error) {
           if (error instanceof Prisma.PrismaClientKnownRequestError) {
-            if ((error.code === "P2034" || error.code === "P2002") && attempt < 3) continue;
-            if (error.code === "P2034" || error.code === "P2002")
+            const serialization =
+              error.code === "P2034" ||
+              (error.code === "P2010" && /40001|could not serialize/i.test(error.message));
+            if ((serialization || error.code === "P2002") && attempt < 3) continue;
+            if (serialization || error.code === "P2002")
               throw paError(
                 "PA_CONCURRENT_UPDATE",
                 "Giao dịch đang được cập nhật. Vui lòng thử lại.",
