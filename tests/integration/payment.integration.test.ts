@@ -1141,4 +1141,250 @@ describe("simulated payments", () => {
     ).toBe(3);
   });
 
+  it("RET keeps money, stock and links consistent under concurrency and with legacy returns", async () => {
+    const sold = async (quantity: number) => {
+      const quote = (
+        await request(app)
+          .post(api("/orders/quote"))
+          .set(pos)
+          .send({ branchId, channel: "COUNTER", lines: [{ variantId, quantity }] })
+          .expect(200)
+      ).body.data;
+      return (
+        await request(app)
+          .post(api("/pos/orders"))
+          .set(pos)
+          .set(key())
+          .send({
+            terminalId,
+            channel: "COUNTER",
+            lines: [{ variantId, quantity }],
+            expectedTotalVnd: quote.totalVnd,
+            payment: { method: "CASH", tenderedVnd: quote.totalVnd },
+          })
+          .expect(201)
+      ).body.data;
+    };
+    const completed = async (quantity: number) => {
+      const order = await sold(quantity);
+      await db.order.update({
+        where: { id: order.id },
+        data: { status: "COMPLETED", completedAt: now },
+      });
+      return order;
+    };
+    const open = async (order: { id: string; items: { id: string }[] }, extra = {}) =>
+      (
+        await request(app)
+          .post(api("/returns"))
+          .set(pos)
+          .send({
+            orderId: order.id,
+            mode: "REFUND",
+            reason: "Kiểm thử đồng thời",
+            lines: [{ orderItemId: order.items[0]?.id, quantity: 1, disposition: "DISCARD" }],
+            ...extra,
+          })
+          .expect(201)
+      ).body.data as { id: string; refundVnd: number };
+    const approve = (id: string) =>
+      request(app)
+        .post(api(`/returns/${id}/decision`))
+        .set(manager)
+        .send({ decision: "APPROVE", lockVersion: 0 })
+        .expect(200);
+    const refundsOf = (returnId: string) =>
+      db.refund.findMany({
+        where: { OR: [{ returnReferenceId: returnId }, { idempotencyKey: { contains: returnId } }] },
+      });
+
+    // P1: two creations with the same key at once give one return, 201 and 200 with its id.
+    const triple = await completed(3);
+    const sameKey = { "Idempotency-Key": randomUUID() };
+    const createBody = {
+      orderId: triple.id,
+      mode: "REFUND",
+      reason: "Trả cả 3 ly",
+      lines: [{ orderItemId: triple.items[0].id, quantity: 3, disposition: "DISCARD" }],
+    };
+    const raced = await Promise.all(
+      [0, 1].map(() => request(app).post(api("/returns")).set(pos).set(sameKey).send(createBody)),
+    );
+    expect(raced.map((res) => res.status).sort()).toEqual([200, 201]);
+    expect(raced[0]?.body.data.id).toBe(raced[1]?.body.data.id);
+    expect(await db.salesReturn.count({ where: { orderId: triple.id } })).toBe(1);
+
+    // P0: a rejection and a completion of the same approved return never both apply.
+    for (let round = 0; round < 2; round += 1) {
+      const order = await completed(1);
+      const ret = await open(order);
+      await approve(ret.id);
+      const [completion, rejection] = await Promise.all([
+        request(app)
+          .post(api(`/returns/${ret.id}/complete`))
+          .set(manager)
+          .send({ lockVersion: 1, shiftId }),
+        request(app)
+          .post(api(`/returns/${ret.id}/decision`))
+          .set(manager)
+          .send({ decision: "REJECT", note: "Khách đổi ý", lockVersion: 1 }),
+      ]);
+      const after = await db.salesReturn.findUniqueOrThrow({ where: { id: ret.id } });
+      const moved = await refundsOf(ret.id);
+      if (after.status === "REJECTED") {
+        expect(rejection.status).toBe(200);
+        expect(completion.status).toBeGreaterThanOrEqual(409);
+        expect(moved).toEqual([]);
+      } else {
+        expect(after.status).toBe("COMPLETED");
+        expect(completion.status).toBe(200);
+        expect(rejection.status).toBe(409);
+        expect(moved.map((row) => row.amountVnd)).toEqual([ret.refundVnd]);
+      }
+    }
+
+    // P0: two exchanges naming the same replacement sale at once: one links it, the other gets
+    // ALREADY_LINKED with nothing refunded.
+    const exchanges = [];
+    for (let i = 0; i < 2; i += 1) {
+      const order = await completed(1);
+      const ret = await open(order, {
+        mode: "EXCHANGE",
+        lines: [{ orderItemId: order.items[0].id, quantity: 1, disposition: "NO_RESTOCK" }],
+        replacementLines: [{ variantId, quantity: 1 }],
+      });
+      await approve(ret.id);
+      exchanges.push(ret);
+    }
+    const shared = await sold(1);
+    const linking = await Promise.all(
+      exchanges.map((ret) =>
+        request(app)
+          .post(api(`/returns/${ret.id}/complete`))
+          .set(manager)
+          .send({ lockVersion: 1, shiftId, replacementOrderId: shared.id }),
+      ),
+    );
+    expect(linking.map((res) => res.status).sort()).toEqual([200, 422]);
+    const loser = linking.findIndex((res) => res.status === 422);
+    expect(linking[loser]?.body.error.details.reason).toBe("ALREADY_LINKED");
+    expect(await refundsOf(exchanges[loser]?.id ?? "")).toEqual([]);
+    expect(await db.salesReturn.count({ where: { replacementOrderId: shared.id } })).toBe(1);
+
+    // P0: a return of the first release, refunded in part under the old key, without plan or
+    // link: it shows the money, cannot be released and completes only the missing part.
+    const legacyOrder = await completed(3);
+    const legacy = await open(legacyOrder, {
+      lines: [{ orderItemId: legacyOrder.items[0].id, quantity: 2, disposition: "DISCARD" }],
+    });
+    await approve(legacy.id);
+    const paymentId: string = legacyOrder.payments[0].id;
+    const mgr = await db.user.findFirstOrThrow({ where: { employeeCode: "PA-MGR" } });
+    await db.salesReturn.update({ where: { id: legacy.id }, data: { refundPlan: [] } });
+    await db.refund.create({
+      data: {
+        paymentId,
+        amountVnd: 10_000,
+        reason: "Hoàn bản cũ",
+        approvedById: mgr.id,
+        shiftId,
+        idempotencyKey: `sales-return:${legacy.id}:${paymentId}`,
+      },
+    });
+    const detail = (
+      await request(app)
+        .get(api(`/returns/${legacy.id}`))
+        .set(manager)
+        .expect(200)
+    ).body.data;
+    expect(detail).toMatchObject({
+      refundedVnd: 10_000,
+      pendingRefundVnd: legacy.refundVnd - 10_000,
+    });
+    const blocked = await request(app)
+      .post(api(`/returns/${legacy.id}/decision`))
+      .set(manager)
+      .send({ decision: "REJECT", note: "Trả lại phiếu", lockVersion: 1 })
+      .expect(409);
+    expect(blocked.body.error.code).toBe("OR_RETURN_REFUND_STARTED");
+    const finished = await request(app)
+      .post(api(`/returns/${legacy.id}/complete`))
+      .set(manager)
+      .send({ lockVersion: 1, shiftId })
+      .expect(200);
+    expect(finished.body.data).toMatchObject({
+      status: "COMPLETED",
+      refundedVnd: legacy.refundVnd,
+      refundPlan: [{ paymentId, amountVnd: legacy.refundVnd, status: "REFUNDED" }],
+    });
+    expect((await refundsOf(legacy.id)).map((row) => row.amountVnd).sort()).toEqual(
+      [10_000, legacy.refundVnd - 10_000].sort(),
+    );
+
+    // P1: an exchange priced before the configuration was stored (no defaults, no subtotal)
+    // matches a sale whose only extra options are free defaults; a surcharge still differs.
+    const oldOrder = await completed(1);
+    const oldExchange = await open(oldOrder, {
+      mode: "EXCHANGE",
+      lines: [{ orderItemId: oldOrder.items[0].id, quantity: 1, disposition: "NO_RESTOCK" }],
+      replacementLines: [{ variantId, quantity: 1 }],
+    });
+    await approve(oldExchange.id);
+    const variant = await db.productVariant.findUniqueOrThrow({ where: { id: variantId } });
+    await db.salesReturn.update({
+      where: { id: oldExchange.id },
+      data: {
+        replacementSubtotalVnd: null,
+        replacementLines: [
+          {
+            variantId,
+            sku: variant.sku,
+            productName: "Legacy",
+            quantity: 1,
+            options: [],
+            unitPriceVnd: 0,
+            lineTotalVnd: 0,
+          },
+        ],
+      },
+    });
+    const addOption = async (orderId: string, price: number, isDefaultApplied: boolean) => {
+      const item = await db.orderItem.findFirstOrThrow({
+        where: { orderId },
+        include: { options: true },
+      });
+      const value = await db.optionValue.findFirstOrThrow({
+        where: { id: { notIn: item.options.map((option) => option.optionValueId) } },
+        include: { group: true },
+      });
+      await db.orderItemOption.create({
+        data: {
+          orderItemId: item.id,
+          optionValueId: value.id,
+          optionGroupCode: value.group.code,
+          code: value.code,
+          name: value.name,
+          quantity: 1,
+          unitPriceVnd: price,
+          isDefaultApplied,
+        },
+      });
+    };
+    const surcharged = await sold(1);
+    await addOption(surcharged.id, 5_000, false);
+    const differs = await request(app)
+      .post(api(`/returns/${oldExchange.id}/complete`))
+      .set(manager)
+      .send({ lockVersion: 1, shiftId, replacementOrderId: surcharged.id })
+      .expect(422);
+    expect(differs.body.error.details).toMatchObject({ reason: "ITEMS_MISMATCH", legacy: true });
+    const withDefaults = await sold(1);
+    await addOption(withDefaults.id, 0, true);
+    await request(app)
+      .post(api(`/returns/${oldExchange.id}/complete`))
+      .set(manager)
+      .send({ lockVersion: 1, shiftId, replacementOrderId: withDefaults.id })
+      .expect(200);
+  });
+
 });

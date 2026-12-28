@@ -31,6 +31,9 @@ const returnInclude = {
 } as const;
 type ReturnRow = Prisma.SalesReturnGetPayload<{ include: typeof returnInclude }>;
 
+/** Key prefix of return refunds made before `return_reference_id`: sales-return:<return>:<payment>. */
+export const LEGACY_REFUND_KEY = "sales-return:";
+
 const MILLI = 1000;
 const milli = (value: string | number | Prisma.Decimal) =>
   Math.round(Number(value.toString()) * MILLI);
@@ -50,9 +53,21 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
         OR: [
           { returnReferenceId: row.id },
           ...(row.refundIds.length ? [{ id: { in: row.refundIds } }] : []),
+          // Refunds made before return references existed (key of the first RET release).
+          {
+            returnReferenceId: null,
+            idempotencyKey: { startsWith: `${LEGACY_REFUND_KEY}${row.id}:` },
+            payment: { orderId: row.orderId },
+          },
         ],
       },
-      select: { id: true, paymentId: true, amountVnd: true, createdAt: true },
+      select: {
+        id: true,
+        paymentId: true,
+        amountVnd: true,
+        createdAt: true,
+        returnReferenceId: true,
+      },
       orderBy: { createdAt: "asc" },
     });
     return {
@@ -76,7 +91,10 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
       decisionNote: row.decisionNote,
       completedBy: named(row.completedBy),
       completedAt: row.completedAt,
-      refunds,
+      refunds: refunds.map(({ returnReferenceId, ...refund }) => ({
+        ...refund,
+        referenced: returnReferenceId === row.id,
+      })),
       lines: row.lines
         .map((line) => ({
           id: line.id,
@@ -109,7 +127,10 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
         AND (${exceptReturnId ?? null}::uuid IS NULL OR sr.return_id <> ${exceptReturnId ?? null}::uuid)
         AND NOT EXISTS (
           SELECT 1 FROM refunds r
-          WHERE r.payment_id = (part->>'paymentId')::uuid AND r.return_reference_id = sr.return_id
+          WHERE r.payment_id = (part->>'paymentId')::uuid
+            AND (r.return_reference_id = sr.return_id
+              OR r.refund_id = ANY(sr.refund_ids)
+              OR r.idempotency_key = 'sales-return:' || sr.return_id::text || ':' || r.payment_id::text)
         )
       GROUP BY 1`;
     return new Map(rows.map((row) => [row.payment_id, Number(row.reserved)]));
@@ -375,7 +396,14 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
             select: {
               variantId: true,
               quantity: true,
-              options: { select: { optionValueId: true, quantity: true } },
+              options: {
+                select: {
+                  optionValueId: true,
+                  quantity: true,
+                  isDefaultApplied: true,
+                  unitPriceVnd: true,
+                },
+              },
             },
           },
         },
@@ -385,6 +413,9 @@ export function createPrismaReturnRepository(db: Database): ReturnRepository {
         where: { replacementOrderId: orderId, id: { not: returnId } },
       });
       return { ...order, linked: linked > 0 };
+    },
+    async stockPosted(returnId) {
+      return (await db.customerReturnStockPosting.count({ where: { id: returnId } })) > 0;
     },
     async settlePoints(orderId, note, at) {
       const rows = await db.loyaltyTransaction.findMany({ where: { orderId } });
