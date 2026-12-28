@@ -1043,7 +1043,10 @@ describe("RP access and exports", () => {
     ).text;
     const last = sales.trim().split("\r\n").at(-1) ?? "";
     expect(
-      last.startsWith("Tổng cộng,4,7,265000,8900,15600,240500,15000,255500,60125,106000,134500,1"),
+      // … member, promotion, manual discounts, refunds, net …
+      last.startsWith(
+        "Tổng cộng,4,7,265000,8900,15600,0,0,240500,15000,255500,60125,106000,134500,1",
+      ),
     ).toBe(true);
     const pl = (
       await request(app)
